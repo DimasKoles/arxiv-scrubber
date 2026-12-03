@@ -1,0 +1,40 @@
+{#- Layout: the top navigation of the page shell (the shell itself is base.html). -#}
+{% macro language_switcher(csrf_token, lang="en", languages=("en", "uk", "ru"), next_path="/") %}
+<form method="post" action="/language" class="inline language-switcher">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="next" value="{{ next_path }}">
+  <label for="language">{{ _("Language") }}</label>
+  <select id="language" name="lang" onchange="this.form.submit()">
+    {% for option in languages %}<option value="{{ option }}"{% if option == lang %} selected{% endif %}>{{ option }}</option>{% endfor %}
+  </select>
+  <button type="submit">{{ _("Change language") }}</button>
+</form>
+{% endmacro %}
+
+{% macro top_nav(csrf_token, lang="en", languages=("en", "uk", "ru"), next_path="/") %}
+<div class="top-nav">
+  <input class="nav-toggle" id="primary-nav-toggle" type="checkbox" aria-controls="primary-navigation">
+  <label class="nav-summary" for="primary-nav-toggle">{{ _("Menu") }}</label>
+  <nav class="nav-content" id="primary-navigation" aria-label="{{ _("Primary navigation") }}">
+    <div class="nav-links">
+      <a href="/"{% if next_path == "/" or next_path.startswith("/digest/") %} aria-current="page"{% endif %}>{{ _("Digest") }}</a>
+      <a href="/search"{% if next_path.startswith("/search") %} aria-current="page"{% endif %}>{{ _("Search") }}</a>
+      <a href="/profile"{% if next_path == "/profile" %} aria-current="page"{% endif %}>{{ _("Profile") }}</a>
+      <a href="/claims"{% if next_path == "/claims" %} aria-current="page"{% endif %}>{{ _("Claims") }}</a>
+      <a href="/review/start"{% if next_path.startswith("/review/") %} aria-current="page"{% endif %}>{{ _("Review") }}</a>
+      <a href="/imports/new"{% if next_path.startswith("/imports") %} aria-current="page"{% endif %}>{{ _("Import") }}</a>
+      <a href="/drafts"{% if next_path.startswith("/drafts") %} aria-current="page"{% endif %}>{{ _("Drafts") }}</a>
+      <a href="/feedback"{% if next_path == "/feedback" %} aria-current="page"{% endif %}>{{ _("Feedback") }}</a>
+      <a href="/connections"{% if next_path.startswith("/connections") %} aria-current="page"{% endif %}>{{ _("Connections") }}</a>
+      <a href="/settings"{% if next_path == "/settings" %} aria-current="page"{% endif %}>{{ _("Settings") }}</a>
+      <a href="/schedule"{% if next_path == "/schedule" %} aria-current="page"{% endif %}>{{ _("Schedule") }}</a>
+      <a href="/status"{% if next_path == "/status" %} aria-current="page"{% endif %}>{{ _("Status") }}</a>
+    </div>
+    <form method="post" action="/signout" class="inline signout-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit">{{ _("Sign out") }}</button>
+    </form>
+    {{ language_switcher(csrf_token, lang, languages, next_path) }}
+  </nav>
+</div>
+{% endmacro %}

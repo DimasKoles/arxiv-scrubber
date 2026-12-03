@@ -1,0 +1,4 @@
+{% from "components/feedback_buttons.html" import feedback_buttons %}
+{{ feedback_buttons("screening-" ~ screening_id, "/screenings/" ~ screening_id,
+                    (("relevant", _("Relevant")), ("not_relevant", _("Not relevant"))), mark, csrf_token) }}
+{% if error is defined %}<p class="error-text">{{ error }}</p>{% endif %}

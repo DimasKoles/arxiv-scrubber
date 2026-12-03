@@ -1,0 +1,4 @@
+<span id="{{ role }}-model-field">
+  <input id="{{ role }}_model" name="{{ role }}_model" type="text" value="{{ model }}" maxlength="200" required>
+  {% if model and not evaluated %}<span class="badge">{{ _("not evaluated") }}</span>{% endif %}
+</span>

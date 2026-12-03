@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "components/banner.html" import banner %}
+{% from "components/empty_state.html" import empty_state %}
+{% from "components/paper_groups.html" import paper_groups %}
+{% block title %}{{ _("Digest") }} · {{ "arxiv_scrubber" }}{% endblock %}
+{% block content %}
+<section class="page page-digest">
+<h1>{{ _("Digest") }}</h1>
+<p class="day-nav">{% if previous_date %}<a href="/digest/{{ previous_date }}">{{ "<" }}</a>{% endif %} {{ announce_date }} {% if next_date %}<a href="/digest/{{ next_date }}">{{ ">" }}</a>{% endif %}</p>
+{% include "digest_status.html" %}
+{% if budget_reached %}{{ banner("warning", _("Budget reached; some papers were not deep-analysed.")) }}{% endif %}
+{% if state == "ready" and entries %}
+  {{ paper_groups(entries, csrf_token) }}
+{% elif state == "ready" %}
+  {{ empty_state(_("No screened papers in this announcement")) }}
+{% endif %}
+</section>
+{% endblock %}

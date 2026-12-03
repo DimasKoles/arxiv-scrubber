@@ -1,0 +1,260 @@
+"""Initial-review estimate, confirmation, status, and results pages."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
+from fastapi.responses import RedirectResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from arxiv_scrubber.adapters.store.models import Feedback, Paper, Review, Screening
+from arxiv_scrubber.domain.errors import ReviewInvalid
+from arxiv_scrubber.domain.messages import Message
+from arxiv_scrubber.domain.relevance import Group, order_key
+from arxiv_scrubber.domain.review import ReviewStatus
+from arxiv_scrubber.services.review import confirm, estimate_calls, highlights, rerun, start_estimate
+from arxiv_scrubber.web.deps import get_session, require_researcher
+from arxiv_scrubber.web.messages import render_message
+from arxiv_scrubber.web.templating import render, translator
+
+router = APIRouter(dependencies=[Depends(require_researcher)])
+
+
+@dataclass(frozen=True)
+class ReviewEntry:
+    """The fields the review templates need for one screened paper."""
+
+    paper_id: int
+    arxiv_id: str
+    title: str
+    screening_id: int
+    topic_score: int | None
+    method_score: int | None
+    reason: str | None
+    full_text_read: bool
+    status: str | None
+    mark: str | None
+
+
+def _parse_date(value: str) -> date | None:
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _usd(value: str) -> Decimal | None:
+    if not value.strip():
+        return None
+    try:
+        return Decimal(value)
+    except InvalidOperation:
+        raise ReviewInvalid(Message("review.limit_positive")) from None
+
+
+def _date_values() -> dict[str, str]:
+    end = datetime.now(UTC).date()
+    return {"period_start": (end - timedelta(days=30)).isoformat(), "period_end": end.isoformat()}
+
+
+def _start_page(
+    request: Request, values: dict[str, str], errors: dict[str, str], *, status_code: int = 200
+) -> Response:
+    return render(
+        request,
+        "review/start.html",
+        status_code=status_code,
+        show_nav=True,
+        values=values,
+        errors=errors,
+    )
+
+
+@router.get("/review/start")
+def review_start_form(request: Request) -> Response:
+    """Show the period form, prefilled with the last thirty days."""
+    return _start_page(request, _date_values(), {})
+
+
+@router.post("/review/start")
+def start_review(
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    period_start: Annotated[str, Form()] = "",
+    period_end: Annotated[str, Form()] = "",
+) -> Response:
+    """Create an estimate only after the period is syntactically valid."""
+    values = {"period_start": period_start, "period_end": period_end}
+    start, end = _parse_date(period_start), _parse_date(period_end)
+    if start is None or end is None:
+        gettext = translator(request).gettext
+        errors = {
+            name: gettext("Enter a date in YYYY-MM-DD format.")
+            for name, value in values.items()
+            if _parse_date(value) is None
+        }
+        return _start_page(request, values, errors, status_code=422)
+    try:
+        review = start_estimate(session, start, end, now=datetime.now(UTC))
+        session.commit()
+    except ReviewInvalid as error:
+        session.rollback()
+        return _start_page(
+            request, values, {"period_end": render_message(error.message, translator(request))}, status_code=422
+        )
+    return RedirectResponse(f"/review/{review.id}", status_code=303)
+
+
+def _entries(session: Session, review_id: int, group: Group) -> list[ReviewEntry]:
+    rows = session.execute(
+        select(Screening, Paper, Feedback.mark)
+        .join(Paper, Paper.id == Screening.paper_id)
+        .outerjoin(Feedback, Feedback.screening_id == Screening.id)
+        .where(Screening.review_id == review_id, Screening.grp == group.value)
+    ).all()
+    entries = [
+        ReviewEntry(
+            paper_id=paper.id,
+            arxiv_id=paper.arxiv_id,
+            title=paper.title,
+            screening_id=screening.id,
+            topic_score=screening.topic_score,
+            method_score=screening.method_score,
+            reason=screening.reason,
+            full_text_read=bool(screening.full_text_read),
+            status=_limit_label(screening.status),
+            mark=mark,
+        )
+        for screening, paper, mark in rows
+    ]
+    return sorted(
+        entries,
+        key=lambda entry: (order_key(entry.topic_score or 0, entry.method_score or 0), entry.screening_id),
+    )
+
+
+def _limit_label(status: str) -> str | None:
+    return {
+        "not_judged_limit": "not judged — review limit reached",
+        "not_analysed_limit": "not analysed — review limit reached",
+    }.get(status)
+
+
+def _review_context(session: Session, review: Review) -> dict[str, Any]:
+    hidden = _entries(session, review.id, Group.NONE)
+    direct = _entries(session, review.id, Group.DIRECT)
+    other = _entries(session, review.id, Group.OTHER)
+    return {
+        "review": review,
+        "direct": direct,
+        "other": other,
+        "hidden": hidden,
+        "highlights": highlights(session, review.id),
+        "highlight_marks": dict(
+            session.execute(select(Feedback.verdict_id, Feedback.mark).where(Feedback.verdict_id.is_not(None))).all()
+        ),
+        "entry_count": len(direct) + len(other) + len(hidden),
+        "running": review.status in {ReviewStatus.ESTIMATING.value, ReviewStatus.RUNNING.value},
+    }
+
+
+def _estimate_page(
+    request: Request,
+    session: Session,
+    review: Review,
+    *,
+    errors: dict[str, str] | None = None,
+    limit: str = "",
+    status_code: int = 200,
+) -> Response:
+    return render(
+        request,
+        "review/estimate.html",
+        status_code=status_code,
+        show_nav=True,
+        review=review,
+        calls=estimate_calls(session, review),
+        errors=errors or {},
+        limit=limit,
+        running=review.status == ReviewStatus.ESTIMATING.value,
+    )
+
+
+@router.get("/review/{review_id}")
+def review_page(request: Request, review_id: int, session: Annotated[Session, Depends(get_session)]) -> Response:
+    """Show an estimate awaiting confirmation or the papers placed so far."""
+    review = session.get(Review, review_id)
+    if review is None:
+        raise HTTPException(status_code=404)
+    if review.status in {ReviewStatus.ESTIMATING.value, ReviewStatus.AWAITING_CONFIRMATION.value}:
+        return _estimate_page(request, session, review)
+    context = _review_context(session, review)
+    if request.headers.get("HX-Request"):
+        return render(request, "review/status.html", **context)
+    return render(request, "review/result.html", show_nav=True, **context)
+
+
+@router.get("/review/{review_id}/status")
+def review_status(request: Request, review_id: int, session: Annotated[Session, Depends(get_session)]) -> Response:
+    """Refresh only the estimate or review status region for HTMX."""
+    review = session.get(Review, review_id)
+    if review is None:
+        raise HTTPException(status_code=404)
+    if review.status in {ReviewStatus.ESTIMATING.value, ReviewStatus.AWAITING_CONFIRMATION.value}:
+        return render(
+            request,
+            "review/estimate_status.html",
+            review=review,
+            calls=estimate_calls(session, review),
+            running=review.status == "estimating",
+        )
+    return render(request, "review/status.html", **_review_context(session, review))
+
+
+@router.post("/review/{review_id}/confirm")
+def confirm_review(
+    request: Request,
+    review_id: int,
+    session: Annotated[Session, Depends(get_session)],
+    limit: Annotated[str, Form()] = "",
+) -> Response:
+    """Confirm the displayed estimate with a positive one-off limit."""
+    review = session.get(Review, review_id)
+    if review is None:
+        raise HTTPException(status_code=404)
+    try:
+        confirm(session, review_id, _usd(limit), now=datetime.now(UTC))
+        session.commit()
+    except ReviewInvalid as error:
+        session.rollback()
+        return _estimate_page(
+            request,
+            session,
+            review,
+            errors={"limit": render_message(error.message, translator(request))},
+            limit=limit,
+            status_code=422,
+        )
+    return RedirectResponse(f"/review/{review_id}", status_code=303)
+
+
+@router.post("/review/{review_id}/rerun")
+def rerun_review(request: Request, review_id: int, session: Annotated[Session, Depends(get_session)]) -> Response:
+    """Reuse the period of a finished review and request a fresh estimate."""
+    try:
+        review = rerun(session, review_id, now=datetime.now(UTC))
+        session.commit()
+    except (ReviewInvalid, ValueError) as error:
+        session.rollback()
+        detail = (
+            render_message(error.message, translator(request))
+            if isinstance(error, ReviewInvalid)
+            else "Something went wrong."
+        )
+        raise HTTPException(status_code=422, detail=detail) from error
+    return RedirectResponse(f"/review/{review.id}", status_code=303)

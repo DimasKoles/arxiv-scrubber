@@ -1,0 +1,12 @@
+{% from "components/banner.html" import banner %}
+{% from "components/polling_fragment.html" import polling_fragment %}
+{% call polling_fragment("search-status", "/search/" ~ search.id, running, "page-search") %}
+  {% if search.status == "failed" %}
+    {{ banner("error", search.last_error or _("The search failed.")) }}
+  {% elif running %}
+    <p>{% trans count=entries|length %}Search running: {{ count }} paper ranked so far.{% pluralize %}Search running: {{ count }} papers ranked so far.{% endtrans %}</p>
+  {% else %}
+    {% if search.last_error %}{{ banner("warning", search.last_error) }}{% endif %}
+    <p>{% trans count=entries|length %}Search ready: {{ count }} paper ranked.{% pluralize %}Search ready: {{ count }} papers ranked.{% endtrans %}</p>
+  {% endif %}
+{% endcall %}

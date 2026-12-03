@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry><id>http://arxiv.org/abs/2611.01234v2</id><published>2026-11-14T12:00:00Z</published><title>Recorded paper</title><summary>Recorded abstract.</summary><author><name>Ada Lovelace</name></author><category term="astro-ph.CO" /><category term="gr-qc" /></entry>
+</feed>

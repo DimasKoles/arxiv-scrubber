@@ -1,0 +1,45 @@
+services:
+  web:
+    build:
+      context: .
+      target: app
+    restart: unless-stopped
+    environment:
+      ARXIV_SCRUBBER_SESSION_HTTPS_ONLY: ${ARXIV_SCRUBBER_SESSION_HTTPS_ONLY:-false}
+      ARXIV_SCRUBBER_ENABLE_CODEX_SUBSCRIPTION: ${ARXIV_SCRUBBER_ENABLE_CODEX_SUBSCRIPTION:-0}
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - data:/data
+      - cli-secret:/cli-secret
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; assert urlopen('http://127.0.0.1:8000/healthz').read() == b'ok'"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+  worker:
+    build:
+      context: .
+      target: app
+    command: ["arxiv-scrubber", "worker"]
+    restart: unless-stopped
+    environment:
+      ARXIV_SCRUBBER_ENABLE_CODEX_SUBSCRIPTION: ${ARXIV_SCRUBBER_ENABLE_CODEX_SUBSCRIPTION:-0}
+    volumes:
+      - data:/data
+      - cli-secret:/cli-secret
+  cli-runner:
+    build:
+      context: .
+      target: cli-runner
+    profiles: ["subscription"]
+    restart: unless-stopped
+    volumes:
+      - cli-auth:/cli-auth
+      - cli-secret:/cli-secret
+
+volumes:
+  data:
+  cli-auth:
+  cli-secret:

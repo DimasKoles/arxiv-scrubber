@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "components/empty_state.html" import empty_state %}
+{% from "components/form_field.html" import form_field %}
+{% from "status_labels.html" import source_label %}
+{% block title %}{{ _("Research claims — arxiv_scrubber") }}{% endblock %}
+{% block content %}
+<section class="page page-claims">
+<h1>{{ _("Research claims") }}</h1>
+{% if claims %}
+  {% for claim in claims %}
+  <article class="claim-row">
+    <form method="post" action="/claims/{{ claim.id }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {{ form_field("text", _("Claim %(id)s", id=claim.id), values.get("claim-" ~ claim.id, claim.text), errors.get("claim-" ~ claim.id), kind="textarea", field_id="claim-" ~ claim.id) }}
+      <p>{% if claim.source_ref %}{{ _("Source: %(source)s %(ref)s", source=source_label(claim.source), ref=claim.source_ref) }}{% else %}{{ _("Source: %(source)s", source=source_label(claim.source)) }}{% endif %}</p>
+      <button type="submit">{{ _("Save changes") }}</button>
+    </form>
+    <form method="post" action="/claims/{{ claim.id }}/delete">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit">{{ _("Delete") }}</button>
+    </form>
+  </article>
+  {% endfor %}
+{% else %}
+  {{ empty_state(_("Add your first research claim")) }}
+{% endif %}
+<form method="post" action="/claims" class="form-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {{ form_field("text", _("New claim"), values.get("text", ""), errors.get("text"), kind="textarea") }}
+  {% if disclosure_needed %}
+  <p class="banner banner-info" role="status">{{ disclosure_message }}</p>
+  <label><input type="checkbox" name="disclosure_ack" value="yes"> {{ _("I understand") }}</label>
+  {% endif %}
+  <button type="submit">{{ _("Add claim") }}</button>
+</form>
+<p>{% trans start_link=('<a href="/review/start">' | safe), end_link=('</a>' | safe) %}{{ start_link }}Start your initial review{{ end_link }} when you are ready, or skip it for now.{% endtrans %}</p>
+</section>
+{% endblock %}

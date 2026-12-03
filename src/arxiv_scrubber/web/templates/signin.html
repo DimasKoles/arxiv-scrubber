@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% from "components/banner.html" import banner %}
+{% from "components/form_field.html" import form_field %}
+{% block title %}{{ _("Sign in — arxiv_scrubber") }}{% endblock %}
+{% block content %}
+<section class="page page-signin auth-page">
+<h1>{{ _("Sign in") }}</h1>
+{% if notice %}{{ banner(notice[0], notice[1]) }}{% endif %}
+<form method="post" action="/signin" class="form-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="next" value="{{ next_target }}">
+  {{ form_field("username", _("Username"), autocomplete="username") }}
+  {{ form_field("password", _("Password"), type="password", autocomplete="current-password") }}
+  <button type="submit">{{ _("Sign in") }}</button>
+</form>
+</section>
+{% endblock %}

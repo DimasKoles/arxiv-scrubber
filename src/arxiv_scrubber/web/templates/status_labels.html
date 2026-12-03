@@ -1,0 +1,58 @@
+{#- Display names for stored status, mark and job-type words; an unknown word shows as stored, underscores as spaces. -#}
+{% macro status_label(value) -%}
+{%- set labels = {
+  "pending": pgettext("status", "pending"),
+  "queued": pgettext("status", "queued"),
+  "running": pgettext("status", "running"),
+  "extracting": pgettext("status", "extracting"),
+  "processing": pgettext("status", "processing"),
+  "ready": pgettext("status", "ready"),
+  "found": pgettext("status", "found"),
+  "not_found": pgettext("status", "not found"),
+  "done": pgettext("status", "done"),
+  "failed": pgettext("status", "failed"),
+  "budget_reached": pgettext("status", "budget reached"),
+  "stored": pgettext("status", "stored"),
+  "unreadable": pgettext("status", "unreadable"),
+  "unavailable": pgettext("status", "unavailable"),
+  "no_announcement": pgettext("status", "no announcement"),
+  "limit_reached": pgettext("status", "limit reached"),
+} -%}
+{{- labels.get(value, value|replace("_", " ")) -}}
+{%- endmacro %}
+
+{% macro mark_label(value) -%}
+{%- set labels = {
+  "relevant": pgettext("mark", "relevant"),
+  "not_relevant": pgettext("mark", "not relevant"),
+  "agree": pgettext("mark", "agree"),
+  "disagree": pgettext("mark", "disagree"),
+} -%}
+{{- labels.get(value, value|replace("_", " ")) -}}
+{%- endmacro %}
+
+{% macro source_label(value) -%}
+{%- set labels = {
+  "manual": pgettext("claim source", "manual"),
+  "own_paper": pgettext("claim source", "own paper"),
+  "draft": pgettext("claim source", "draft"),
+} -%}
+{{- labels.get(value, value|replace("_", " ")) -}}
+{%- endmacro %}
+
+{% macro job_label(value) -%}
+{%- set labels = {
+  "poll_announcements": pgettext("job type", "poll announcements"),
+  "ingest_announcement": pgettext("job type", "ingest announcement"),
+  "embed_profile": pgettext("job type", "embed profile"),
+  "screen": pgettext("job type", "screen"),
+  "analyse_paper": pgettext("job type", "analyse paper"),
+  "extract_draft": pgettext("job type", "extract draft"),
+  "import_papers": pgettext("job type", "import papers"),
+  "search": pgettext("job type", "search"),
+  "housekeeping": pgettext("job type", "housekeeping"),
+  "review_estimate": pgettext("job type", "review estimate"),
+  "review_run": pgettext("job type", "review run"),
+} -%}
+{{- labels.get(value, value|replace("_", " ")) -}}
+{%- endmacro %}

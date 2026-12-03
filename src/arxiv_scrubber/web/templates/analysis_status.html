@@ -1,0 +1,9 @@
+{% from "components/polling_fragment.html" import polling_fragment %}
+{% set status_running = analysis_running if analysis_running is defined else running %}
+{% call polling_fragment("analysis-status", "/papers/" ~ (paper.id if paper is defined else paper_id), status_running, "page-paper") %}
+  {% if queued is defined %}
+    <p>{% if queued %}{{ _("Analysis queued") }}{% else %}{{ _("Analysis already queued") }}{% endif %}</p>
+  {% elif status_running %}
+    <p>{{ _("Analysis queued / running") }}</p>
+  {% endif %}
+{% endcall %}

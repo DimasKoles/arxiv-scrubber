@@ -1,0 +1,12 @@
+{#- ProposalList: checkbox list of proposals (id, text) and a confirm button posting proposal_ids[]. -#}
+{% macro proposal_list(proposals, action, csrf_token, confirm_label=None) %}
+<form method="post" action="{{ action }}" class="proposal-list">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <ul>
+    {% for proposal in proposals %}
+    <li><label><input type="checkbox" name="proposal_ids[]" value="{{ proposal.id }}"> {{ proposal.text }}</label></li>
+    {% endfor %}
+  </ul>
+  <button type="submit">{{ confirm_label or _("Confirm selected") }}</button>
+</form>
+{% endmacro %}

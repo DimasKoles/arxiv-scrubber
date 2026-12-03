@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}{{ _("%(name)s · arxiv_scrubber", name=draft.filename) }}{% endblock %}
+{% block content %}
+<section class="page page-drafts">
+<h1>{{ draft.filename }}</h1>
+<p><a href="/drafts">{{ _("All drafts") }}</a></p>
+{% include "drafts_status.html" %}
+<form method="post" action="/drafts/{{ draft.id }}/delete">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <button type="submit">{{ _("Delete draft") }}</button>
+</form>
+</section>
+{% endblock %}

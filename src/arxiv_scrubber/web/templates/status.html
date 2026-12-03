@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "components/empty_state.html" import empty_state %}
+{% from "status_labels.html" import status_label, job_label %}
+{% block title %}{{ _("Status — arxiv_scrubber") }}{% endblock %}
+{% block content %}
+<section class="page page-status">
+<h1>{{ _("Status") }}</h1>
+<section>
+  <h2>{{ _("Announcements") }}</h2>
+  {% if announcements %}
+  <ul>
+    {% for line in announcements %}
+    <li>{{ line.category }} {{ line.announce_date }} — {% if line.delay %}{{ _("ready in %(delay)s", delay=line.delay) }}{% else %}{{ status_label(line.status) }}{% endif %}{% if line.note %} — {{ line.note }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  {{ empty_state(_("No announcement processed yet")) }}
+  {% endif %}
+</section>
+{% if paused_jobs %}
+<p>{% trans count=paused_jobs, start_link='<a href="/connections">'|safe, end_link='</a>'|safe %}{{ count }} job paused until the next run: the model connection is not available. {{ start_link }}Check the connections{{ end_link }}.{% pluralize %}{{ count }} jobs paused until the next run: the model connection is not available. {{ start_link }}Check the connections{{ end_link }}.{% endtrans %}</p>
+<ul>
+  {% for line in paused_lines %}
+  <li>{{ _("Waiting: %(papers)s", papers=line) }}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+<p>{{ _("Next run: %(when)s", when=next_run) }}</p>
+{% for line in late_runs %}
+<p>{{ _("Ran late: %(details)s", details=line) }}</p>
+{% endfor %}
+<p>{{ _("Spend today %(spent)s / %(budget)s USD", spent=spent_usd, budget=budget_usd) }}</p>
+<p>{{ _("arXiv: %(arxiv)s · Provider: %(provider)s", arxiv=arxiv, provider=provider) }}</p>
+<section>
+  <h2>{{ _("Failed jobs") }}</h2>
+  {% if failed_jobs %}
+  <table>
+    <thead><tr><th>{{ _("Type") }}</th><th>{{ _("Attempts") }}</th><th>{{ _("Reason") }}</th><th>{{ _("Time") }}</th></tr></thead>
+    <tbody>
+      {% for job in failed_jobs %}
+      {% set error = job.last_error or "" %}
+      <tr><td>{{ job_label(job.type) }}</td><td>{{ job.attempts }}×</td><td class="job-error"><span class="job-error-summary">{{ error.split("\n", 1)[0][:200] }}</span>{% if error %}<details class="job-error-details"><summary>{{ _("Show full reason") }}</summary><pre>{{ error }}</pre></details>{% endif %}</td><td>{{ job.finished_at or job.created_at }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>{{ _("No failed jobs.") }}</p>
+  {% endif %}
+</section>
+</section>
+{% endblock %}

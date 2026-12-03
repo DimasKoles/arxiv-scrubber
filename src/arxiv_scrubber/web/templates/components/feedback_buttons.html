@@ -1,0 +1,19 @@
+{#- FeedbackButtons: two toggle buttons plus undo; each press swaps this fragment (id feedback-<fragment_id>).
+    base_url is the resource path (e.g. /screenings/3); marks are (value, label) pairs; current is the stored mark. -#}
+{% macro feedback_buttons(fragment_id, base_url, marks, current, csrf_token) %}
+<div class="feedback" id="feedback-{{ fragment_id }}">
+  {% for value, label in marks %}
+  <form method="post" action="{{ base_url }}/feedback" hx-post="{{ base_url }}/feedback" hx-target="#feedback-{{ fragment_id }}" hx-swap="outerHTML">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="mark" value="{{ value }}">
+    <button type="submit" aria-pressed="{{ 'true' if current == value else 'false' }}">{{ label }}</button>
+  </form>
+  {% endfor %}
+  {% if current %}
+  <form method="post" action="{{ base_url }}/feedback/delete" hx-post="{{ base_url }}/feedback/delete" hx-target="#feedback-{{ fragment_id }}" hx-swap="outerHTML">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit">{{ _("Undo") }}</button>
+  </form>
+  {% endif %}
+</div>
+{% endmacro %}

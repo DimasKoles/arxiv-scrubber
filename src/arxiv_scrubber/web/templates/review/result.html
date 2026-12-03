@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "components/empty_state.html" import empty_state %}
+{% block title %}{{ _("Initial review") }} · {{ "arxiv_scrubber" }}{% endblock %}
+{% block content %}
+<section class="page page-review">
+<h1>{% trans start=review.period_start, end=review.period_end %}Initial review: {{ start }} to {{ end }}{% endtrans %}</h1>
+{% include "review/status.html" %}
+{% if review.status in ("done", "limit_reached") %}
+<form method="post" action="/review/{{ review.id }}/rerun">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <button type="submit">{{ _("Rerun this review") }}</button>
+</form>
+{% endif %}
+{% if highlights %}
+<section class="group group-highlights" aria-labelledby="highlights-heading"><h2 id="highlights-heading">{{ _("Highlights") }}</h2>
+  {% for highlight in highlights %}
+  <article class="highlight highlight-{{ highlight.verdict }}"><p><strong>{% if highlight.verdict == "supports" %}{{ _("confirms") }}{% else %}{{ _("contradicts") }}{% endif %}</strong> — {{ highlight.claim_text }}</p>
+    <blockquote>{{ highlight.quote }}</blockquote><p>{{ highlight.explanation }}</p>
+    {% from "components/feedback_buttons.html" import feedback_buttons %}
+    {{ feedback_buttons("verdict-" ~ highlight.verdict_id, "/verdicts/" ~ highlight.verdict_id, (("agree", _("Agree")), ("disagree", _("Disagree"))), highlight_marks.get(highlight.verdict_id), csrf_token) }}
+  </article>
+  {% endfor %}
+</section>
+{% endif %}
+<section class="group group-direct"><div class="group-heading"><svg class="group-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg><h2>{{ _("Directly related") }}</h2></div>{% for entry in direct %}{% include "review/entry.html" %}{% else %}{{ empty_state(_("No directly related papers yet")) }}{% endfor %}</section>
+<section class="group group-other"><div class="group-heading"><svg class="group-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/></svg><h2>{{ _("Related otherwise") }}</h2></div>{% for entry in other %}{% include "review/entry.html" %}{% else %}{{ empty_state(_("No related papers otherwise")) }}{% endfor %}</section>
+<details class="group group-none"><summary>{% trans count=hidden|length %}Not relevant ({{ count }}){% endtrans %}</summary>{% for entry in hidden %}{% include "review/entry.html" %}{% endfor %}</details>
+</section>
+{% endblock %}

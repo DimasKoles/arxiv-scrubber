@@ -1,0 +1,316 @@
+"""The single reservation path for paid model calls."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from pydantic import BaseModel
+from sqlalchemy import case, func, select
+from sqlalchemy.orm import Session
+
+from arxiv_scrubber.adapters.llm.client import ChatModel, ModelOutputInvalid, PriceUnknown, ProviderUnavailable
+from arxiv_scrubber.adapters.store.db import utcnow_iso
+from arxiv_scrubber.adapters.store.models import Review, Setting, SpendEntry
+
+_REPAIR_INSTRUCTION_CHARS = len("Return only JSON matching the schema.\n\nInvalid reply:\n")
+
+
+class BudgetReached:
+    """Returned when a paid request cannot fit in today's remaining budget."""
+
+
+def committed_micros(session: Session, day: str, *, review_id: int | None = None) -> int:
+    """Return settled costs plus active reservations in a day or review scope."""
+    committed = case(
+        (SpendEntry.status == "settled", SpendEntry.actual_micros),
+        (SpendEntry.status == "reserved", SpendEntry.reserved_micros),
+        else_=0,
+    )
+    statement = select(func.coalesce(func.sum(committed), 0)).where(SpendEntry.cost_class == "priced")
+    if review_id is None:
+        statement = statement.where(SpendEntry.day == day, SpendEntry.review_id.is_(None))
+    else:
+        statement = statement.where(SpendEntry.review_id == review_id)
+    return int(session.scalar(statement) or 0)
+
+
+def _begin_write(session: Session) -> None:
+    """Take SQLite's write lock up front unless the session already holds it."""
+    connection = session.connection()
+    driver_connection = connection.connection.driver_connection
+    if driver_connection is None or not driver_connection.in_transaction:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+
+def reserve(
+    session: Session,
+    *,
+    day: str,
+    stage: str,
+    model: str,
+    estimate_micros: int,
+    job_id: int | None,
+    connection_id: int | None = None,
+    cost_class: str = "priced",
+    budget_micros: int | None = None,
+    review_id: int | None = None,
+) -> SpendEntry | None:
+    """Atomically reserve a call cost, or return ``None`` when it cannot fit."""
+    if estimate_micros < 0:
+        raise ValueError("estimate_micros must not be negative")
+    if cost_class not in {"priced", "free", "subscription"}:
+        raise ValueError("cost_class must be priced, free, or subscription")
+    _begin_write(session)
+    if review_id is None:
+        settings = session.get(Setting, 1)
+        if settings is None:
+            raise RuntimeError("Settings have not been created.")
+        budget = settings.daily_budget_micros if budget_micros is None else budget_micros
+    else:
+        review = session.get(Review, review_id)
+        if review is None:
+            raise RuntimeError("Review does not exist.")
+        if review.limit_micros is None:
+            raise RuntimeError("Review limit has not been set.")
+        budget = review.limit_micros
+    reserved_micros = estimate_micros if cost_class == "priced" else 0
+    if committed_micros(session, day, review_id=review_id) + reserved_micros > budget:
+        return None
+    entry = SpendEntry(
+        day=day,
+        stage=stage,
+        job_id=job_id,
+        review_id=review_id,
+        connection_id=connection_id,
+        model=model,
+        cost_class=cost_class,
+        reserved_micros=reserved_micros,
+        actual_micros=None,
+        input_tokens=None,
+        output_tokens=None,
+        status="reserved",
+        created_at=utcnow_iso(),
+        settled_at=None,
+    )
+    session.add(entry)
+    session.flush()
+    return entry
+
+
+def settle(
+    session: Session,
+    entry: SpendEntry,
+    actual_micros: int,
+    *,
+    input_tokens: int | None = None,
+    output_tokens: int | None = None,
+) -> bool:
+    """Record what the provider charged for a reserved request."""
+    if actual_micros < 0:
+        raise ValueError("actual_micros must not be negative")
+    _begin_write(session)
+    reclassified = entry.cost_class == "free" and actual_micros > 0
+    if reclassified:
+        entry.cost_class = "priced"
+    entry.actual_micros = actual_micros if entry.cost_class == "priced" else 0
+    entry.input_tokens = input_tokens
+    entry.output_tokens = output_tokens
+    entry.status = "settled"
+    entry.settled_at = utcnow_iso()
+    session.add(entry)
+    session.flush()
+    return reclassified
+
+
+def release(session: Session, entry: SpendEntry) -> None:
+    """Release a reservation whose request provably never reached the provider."""
+    _begin_write(session)
+    entry.status = "released"
+    entry.settled_at = utcnow_iso()
+    session.add(entry)
+    session.flush()
+
+
+def paid_call[T: BaseModel](
+    session: Session,
+    llm: ChatModel,
+    *,
+    stage: str,
+    model: str,
+    job_id: int | None,
+    system: str,
+    user: str,
+    schema: type[T],
+    max_tokens: int,
+    day: str | None = None,
+    budget_micros: int | None = None,
+    review_id: int | None = None,
+    connection_id: int | None = None,
+    cost_class: str = "priced",
+) -> T | BudgetReached | ModelOutputInvalid:
+    """Reserve, execute, and settle up to one original request and one repair.
+
+    Returns the parsed ``schema`` value, ``BudgetReached`` when a request does not fit today's budget, or
+    ``ModelOutputInvalid`` when the reply (and its repair, if one fit) did not match the schema; it never
+    raises ``ModelOutputInvalid``. A provider failure raises ``ProviderUnavailable``.
+
+    This function owns its ledger transactions: each reservation is committed before the model is called,
+    and each settlement or release is committed at once, so no write transaction stays open across an HTTP
+    call. The session's current transaction is therefore committed too; callers must not hold uncommitted
+    work they rely on across this call.
+
+    A reservation is released only when the request provably never reached the provider (a connect error)
+    or the provider answered with a 4xx or 5xx status. Any other failure after the request was sent is
+    settled at the reserved amount, as is a reply whose ``Usage.cost_micros`` is ``None`` (unknown cost).
+    """
+    ledger_day = day or datetime.now(UTC).date().isoformat()
+    first = _reserve_for_call(
+        session,
+        llm,
+        day=ledger_day,
+        stage=stage,
+        model=model,
+        job_id=job_id,
+        prompt_chars=len(system) + len(user),
+        max_tokens=max_tokens,
+        budget_micros=budget_micros,
+        review_id=review_id,
+        connection_id=connection_id,
+        cost_class=cost_class,
+    )
+    if first is None:
+        session.commit()
+        return BudgetReached()
+    session.commit()
+    try:
+        return _complete_and_settle(
+            session,
+            llm,
+            first,
+            model=model,
+            system=system,
+            user=user,
+            schema=schema,
+            max_tokens=max_tokens,
+            repair_of=None,
+        )
+    except ModelOutputInvalid as invalid:
+        repair = _reserve_for_call(
+            session,
+            llm,
+            day=ledger_day,
+            stage=stage,
+            model=model,
+            job_id=job_id,
+            prompt_chars=len(system) + len(user) + len(invalid.raw_reply) + _REPAIR_INSTRUCTION_CHARS,
+            max_tokens=max_tokens,
+            budget_micros=budget_micros,
+            review_id=review_id,
+            connection_id=connection_id,
+            cost_class=cost_class,
+        )
+        if repair is None:
+            session.commit()
+            return invalid
+        session.commit()
+        return _complete_and_settle(
+            session,
+            llm,
+            repair,
+            model=model,
+            system=system,
+            user=user,
+            schema=schema,
+            max_tokens=max_tokens,
+            repair_of=invalid.raw_reply,
+        )
+
+
+def _reserve_for_call(
+    session: Session,
+    llm: ChatModel,
+    *,
+    day: str,
+    stage: str,
+    model: str,
+    job_id: int | None,
+    prompt_chars: int,
+    max_tokens: int,
+    budget_micros: int | None,
+    review_id: int | None,
+    connection_id: int | None,
+    cost_class: str,
+) -> SpendEntry | None:
+    estimate = llm.estimate_micros(model=model, prompt_chars=prompt_chars, max_tokens=max_tokens)
+    if estimate is None:
+        raise PriceUnknown(model)
+    return reserve(
+        session,
+        day=day,
+        stage=stage,
+        model=model,
+        estimate_micros=estimate,
+        job_id=job_id,
+        connection_id=connection_id,
+        cost_class=cost_class,
+        budget_micros=budget_micros,
+        review_id=review_id,
+    )
+
+
+def _complete_and_settle[T: BaseModel](
+    session: Session,
+    llm: ChatModel,
+    entry: SpendEntry,
+    *,
+    model: str,
+    system: str,
+    user: str,
+    schema: type[T],
+    max_tokens: int,
+    repair_of: str | None,
+) -> T:
+    try:
+        result, usage = llm.complete_json(
+            model=model,
+            system=system,
+            user=user,
+            schema=schema,
+            max_tokens=max_tokens,
+            repair_of=repair_of,
+        )
+    except ModelOutputInvalid as error:
+        _settle_and_commit(
+            session, entry, error.usage.cost_micros, error.usage.prompt_tokens, error.usage.completion_tokens
+        )
+        raise
+    except ProviderUnavailable as error:
+        if error.never_billed:
+            release(session, entry)
+            session.commit()
+        else:
+            _settle_and_commit(session, entry, None)
+        raise
+    except BaseException:
+        _settle_and_commit(session, entry, None)
+        raise
+    _settle_and_commit(session, entry, usage.cost_micros, usage.prompt_tokens, usage.completion_tokens)
+    return result
+
+
+def _settle_and_commit(
+    session: Session,
+    entry: SpendEntry,
+    cost_micros: int | None,
+    input_tokens: int | None = None,
+    output_tokens: int | None = None,
+) -> None:
+    """Settle at the reported cost, or at the reserved amount when the cost is unknown."""
+    settle(
+        session,
+        entry,
+        entry.reserved_micros if cost_micros is None else cost_micros,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+    )
+    session.commit()

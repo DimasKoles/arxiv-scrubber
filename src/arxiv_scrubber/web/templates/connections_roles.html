@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Model roles") }} — {{ "arxiv_scrubber" }}{% endblock %}
+{% block content %}
+<section class="page page-connections">
+<h1>{{ _("Model roles") }}</h1>
+{% if not working %}
+{% set connect_link %}<a href="/connections">{{ _("Connect a model") }}</a>{% endset %}
+<p>{% trans %}Model roles need a working connection first. {{ connect_link }}.{% endtrans %}</p>
+{% else %}
+<p>{{ _("Reading summarises raw paper text and works well with a cheap model. Judging makes the scores and verdicts and works best with a strong model. The suggested models are already filled in.") }}</p>
+{% if errors.get("form") %}<p class="error-text" role="alert">{{ errors["form"] }}</p>{% endif %}
+<form method="post" action="/connections/roles">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% for row in rows %}
+  <fieldset>
+    <legend>{{ row.title }}</legend>
+    <div class="field{% if errors.get(row.role) %} field-error{% endif %}">
+      <label for="{{ row.role }}_connection">{{ _("Connection") }}</label>
+      <select id="{{ row.role }}_connection" name="{{ row.role }}_connection"
+              hx-get="/connections/roles/{{ row.role }}/model" hx-trigger="change" hx-target="#{{ row.role }}-model-field" hx-swap="outerHTML"
+              hx-include="this">
+        {% for connection in working %}
+        <option value="{{ connection.id }}"{% if connection.id == row.connection_id %} selected{% endif %}>{{ connection.label }} ({{ connection.title }})</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="{{ row.role }}_model">{{ _("Model") }}</label>
+      {% with role=row.role, model=row.model, evaluated=row.evaluated %}{% include "connections/_role_model.html" %}{% endwith %}
+    </div>
+    {% if errors.get(row.role) %}<p class="error-text" id="{{ row.role }}-error">{{ errors[row.role] }}</p>{% endif %}
+    {% if row.role == "judging_analysis" %}
+    <button type="submit" form="drop-analysis">{{ _("Use the judging model") }}</button>
+    {% endif %}
+  </fieldset>
+  {% endfor %}
+  <button type="submit">{{ _("Save") }}</button>
+</form>
+{% for row in rows if row.role == "judging_analysis" %}
+<form id="drop-analysis" method="post" action="/connections/roles/analysis/remove">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+</form>
+{% endfor %}
+{% endif %}
+</section>
+{% endblock %}

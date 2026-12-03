@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% from "components/form_field.html" import form_field %}
+{% block title %}{{ _("Settings — arxiv_scrubber") }}{% endblock %}
+{% block content %}
+<section class="page page-settings">
+<h1>{{ _("Settings") }} <small>{{ _("today %(spent)s of %(budget)s USD", spent=spent_usd, budget=budget_usd) }}</small></h1>
+<p>{% trans start_link='<a href="/connections">'|safe, end_link='</a>'|safe %}Keys and models are set on the {{ start_link }}Connections{{ end_link }} page.{% endtrans %}</p>
+<form method="post" action="/settings" class="form-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <fieldset><legend>{{ _("Budget") }}</legend>
+    {{ form_field("daily_budget_usd", _("Daily budget (USD)"), values["daily_budget_usd"], errors.get("daily_budget_usd"), type="text") }}
+  </fieldset>
+  <fieldset><legend>{{ _("Ranking") }}</legend>
+    {{ form_field("top_n", _("Top candidates (0–500)"), values["top_n"], errors.get("top_n"), type="number") }}
+    {{ form_field("analysis_threshold", _("Threshold (0–100)"), values["analysis_threshold"], errors.get("analysis_threshold"), type="number") }}
+  </fieldset>
+  <fieldset><legend>{{ _("Language") }}</legend>
+    <label><input type="checkbox" name="explanations_follow_ui" value="on"{% if values["explanations_follow_ui"] %} checked{% endif %}> {{ _("Write explanations in my language") }}</label>
+  </fieldset>
+  <button type="submit">{{ _("Save") }}</button>
+</form>
+</section>
+{% endblock %}

@@ -1,0 +1,52 @@
+{% from "components/banner.html" import banner %}
+{% from "components/polling_fragment.html" import polling_fragment %}
+{% from "components/status_badge.html" import status_badge %}
+{% from "status_labels.html" import status_label %}
+{% call polling_fragment("import-status", "/imports/" ~ record.id, running, "page-imports") %}
+  {% for kind, message in flash %}{{ banner(kind, message) }}{% endfor %}
+  {% if record.status == "failed" %}
+    {{ banner("error", record.last_error or _("The import failed.")) }}
+  {% endif %}
+  {% if running %}
+    <p>{{ _("Import running.") }}</p>
+    <ul>
+    {% for item in items %}
+      <li>{{ item.arxiv_id }} {{ status_badge(status_label(item.status)) }}</li>
+    {% endfor %}
+    </ul>
+  {% else %}
+    {% if not_found %}
+      {{ banner("warning", _("Not found: %(ids)s", ids=not_found|join(", "))) }}
+    {% endif %}
+    {% if disclosure_needed %}
+      {{ banner("info", disclosure_message) }}
+    {% endif %}
+    <form method="post" action="/imports/{{ record.id }}/confirm" class="proposal-list">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {% for item in items if item.status != "not_found" %}
+      <section>
+        <h2>{{ item.arxiv_id }} {% if item.status == "budget_reached" %}{{ status_badge(status_label("budget_reached")) }} {{ _("try again tomorrow") }}{% endif %}</h2>
+        {% for p in proposals[item.arxiv_id] %}
+        {% if loop.first or proposals[item.arxiv_id][loop.index0 - 1].kind != p.kind %}<h3>{{ {"topic": _("Topics"), "claim": _("Claims"), "method": _("Methods")}[p.kind] }}</h3>{% endif %}
+        {% if p.kind == "method" %}
+        <p><label><input type="checkbox" name="proposal_ids[]" value="{{ p.id }}"{% if p.id in selected %} checked{% endif %}> {{ _("Add") }}</label>
+          <input type="text" name="method_text_{{ p.id }}" value="{{ edits.get(p.id, p.text) }}" aria-label="{{ _("Method") }}"></p>
+        {% else %}
+        <p><label><input type="checkbox" name="proposal_ids[]" value="{{ p.id }}"{% if p.id in selected %} checked{% endif %}> {{ p.text }}</label></p>
+        {% endif %}
+        {% else %}
+        {% if item.status == "found" and record.status == "ready" %}<p>{{ _("No proposals could be read for this paper.") }}</p>{% endif %}
+        {% endfor %}
+      </section>
+      {% endfor %}
+      {% if disclosure_needed %}
+      <label><input type="checkbox" name="disclosure_ack" value="yes"> {{ _("I understand") }}</label>
+      {% endif %}
+      {% if methods_disclosure_needed %}
+      {{ banner("info", methods_disclosure_message) }}
+      <label><input type="checkbox" name="methods_disclosure_ack" value="yes"> {{ _("I understand") }}</label>
+      {% endif %}
+      {% if proposals.values()|map("length")|sum %}<button type="submit">{{ _("Add selected") }}</button>{% endif %}
+    </form>
+  {% endif %}
+{% endcall %}

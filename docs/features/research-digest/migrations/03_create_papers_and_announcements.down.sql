@@ -1,0 +1,10 @@
+DROP TABLE IF EXISTS vec_papers;
+DROP INDEX IF EXISTS ix_announcement_papers_paper;
+DROP TABLE IF EXISTS announcement_papers;
+DROP TABLE IF EXISTS paper_texts;
+DROP INDEX IF EXISTS ux_paper_versions_paper_version;
+DROP TABLE IF EXISTS paper_versions;
+DROP TABLE IF EXISTS papers;
+DROP INDEX IF EXISTS ix_announcements_status;
+DROP INDEX IF EXISTS ux_announcements_date_category;
+DROP TABLE IF EXISTS announcements;

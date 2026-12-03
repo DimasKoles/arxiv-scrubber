@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% from "components/banner.html" import banner %}
+{% from "components/empty_state.html" import empty_state %}
+{% from "components/status_badge.html" import status_badge %}
+{% from "components/verdict_card.html" import verdict_card %}
+{% block title %}{{ paper.title }} · {{ "arxiv_scrubber" }}{% endblock %}
+{% block content %}
+<section class="page page-paper">
+<h1>{{ paper.title }}</h1>
+<p class="paper-links"><a href="https://arxiv.org/abs/{{ paper.arxiv_id }}" rel="noopener noreferrer">{% trans id=paper.arxiv_id, version=paper.version %}arXiv:{{ id }}v{{ version }}{% endtrans %}</a> · <a href="https://arxiv.org/pdf/{{ paper.arxiv_id }}v{{ paper.version }}" rel="noopener noreferrer">{{ _("pdf") }}</a></p>
+<p class="paper-meta">{{ paper.authors }}{% if paper.categories %} · {{ paper.categories }}{% endif %}{% if paper.score is not none %} · {% trans score=paper.score %}score {{ score }}{% endtrans %}{% endif %}{% if paper.reason %} — {{ paper.reason }}{% endif %}</p>
+{% include "analysis_status.html" with context %}
+{% if paper.screening_status == "screened_only_budget" %}
+  {{ banner("info", _("Screened only — budget reached")) }}
+{% elif paper.screening_status == "ranked_only_budget" %}
+  {{ banner("info", _("Screened only — ranked only due to budget reached")) }}
+{% elif paper.screening_status in ("ranked", "scored") %}
+  {{ banner("info", _("Screened only")) }}
+{% elif paper.screening_status == "analysis_failed" %}
+  {{ banner("error", _("Analysis could not be completed")) }}
+{% endif %}
+{% if paper.screening_status in ("ranked", "scored", "screened_only_budget", "ranked_only_budget", "analysis_failed") or verdicts|selectattr("stale_reason")|list %}
+  <form method="post" action="/papers/{{ paper.id }}/reanalyse" hx-post="/papers/{{ paper.id }}/reanalyse" hx-target="#analysis-status" hx-swap="outerHTML">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit">{% if paper.screening_status == "analysis_failed" %}{{ _("Try again") }}{% elif paper.screening_status in ("ranked", "scored", "screened_only_budget", "ranked_only_budget") %}{{ _("Analyse now") }}{% else %}{{ _("Analyse again") }}{% endif %}</button>
+  </form>
+{% endif %}
+{% if verdicts %}
+  <div class="verdict-list">{% for verdict in verdicts %}{{ verdict_card(verdict, csrf_token) }}{% endfor %}</div>
+{% elif paper.screening_status == "analysed" %}
+  {{ empty_state(_("This paper does not touch any of your claims")) }}
+{% endif %}
+</section>
+{% endblock %}

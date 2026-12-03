@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Connect a model") }} — {{ "arxiv_scrubber" }}{% endblock %}
+{% block content %}
+<section class="page page-connections">
+<p><a href="/connections">{{ _("← All options") }}</a></p>
+{% include "connections/_dialog.html" %}
+</section>
+{% endblock %}

@@ -1,0 +1,568 @@
+"""Connection wizard and roles page tests (AC-01, AC-02, AC-04, AC-06, AC-08, AC-15) with recorded provider fakes."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from arxiv_scrubber.adapters.store.models import AIConnection, RoleBinding
+from arxiv_scrubber.cli_runner.client import DeviceCode
+from arxiv_scrubber.web.connections import CARD_ORDER, cli_runner_client, provider_client
+
+from .web_helpers import csrf_from
+
+KEY = "sk-wizard-key-1234"
+HAIKU = "anthropic/claude-haiku-5.5"
+TERRA = "openai/gpt-6.1-terra"
+RAW = "raw-provider-text-that-must-not-show"
+
+
+def _provider(
+    models: list[dict[str, object]] | None = None,
+    chat: Callable[[httpx.Request], httpx.Response] | None = None,
+    list_status: int = 200,
+) -> httpx.Client:
+    listed = (
+        models if models is not None else [{"id": HAIKU, "pricing": {"prompt": "0.000001", "completion": "0.000002"}}]
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(list_status, json={"data": listed}, text=RAW if list_status != 200 else None)
+        if chat is not None:
+            return chat(request)
+        reply = {
+            "choices": [{"message": {"content": '{"ok": true}'}}],
+            "usage": {"prompt_tokens": 9, "completion_tokens": 3},
+        }
+        return httpx.Response(200, json=reply)
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def _use(client: TestClient, provider: httpx.Client) -> None:
+    client.app.dependency_overrides[provider_client] = lambda: provider  # type: ignore[attr-defined]
+
+
+def _add(client: TestClient, preset: str = "openrouter", **fields: str) -> httpx.Response:
+    data = {"csrf_token": csrf_from(client, "/connections"), "preset": preset, "label": "", "api_key": KEY, **fields}
+    return client.post("/connections", data=data)
+
+
+def _connections(sessions: sessionmaker[Session]) -> list[AIConnection]:
+    with sessions() as session:
+        rows = list(session.scalars(select(AIConnection).order_by(AIConnection.id)))
+        session.expunge_all()
+        return rows
+
+
+def _bindings(sessions: sessionmaker[Session]) -> dict[str, tuple[int, str, int]]:
+    with sessions() as session:
+        return {b.role: (b.connection_id, b.model, b.evaluated) for b in session.scalars(select(RoleBinding))}
+
+
+def test_cards_are_listed_in_order_with_the_free_gemini_key_recommended(signed_in: TestClient) -> None:
+    text = signed_in.get("/connections").text
+
+    positions = [
+        text.index(title)
+        for title in (
+            "Free Gemini key",
+            "OpenRouter key",
+            "OpenAI key",
+            "Anthropic key",
+            "Free models via OpenRouter",
+            "Other compatible endpoint",
+        )
+    ]
+    assert positions == sorted(positions)
+    assert "recommended, free" in text
+    assert "ChatGPT subscription" not in text
+    assert 'hx-get="/connections/new/codex_chatgpt"' not in text
+    assert text.index("Advanced") < text.index("Other compatible endpoint")
+    assert CARD_ORDER[0] == "gemini"
+
+
+def test_codex_wizard_is_hidden_and_its_routes_are_not_found_without_the_experimental_flag(
+    signed_in: TestClient,
+) -> None:
+    assert signed_in.get("/connections/new/codex_chatgpt").status_code == 404
+    assert (
+        signed_in.post(
+            "/connections/codex/start", data={"csrf_token": csrf_from(signed_in, "/connections")}
+        ).status_code
+        == 404
+    )
+    assert signed_in.get("/connections/1/codex-status").status_code == 404
+
+
+@pytest.fixture
+def codex_subscription(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ARXIV_SCRUBBER_ENABLE_CODEX_SUBSCRIPTION", "1")
+
+
+def test_codex_card_is_shown_with_the_experimental_flag(signed_in: TestClient, codex_subscription: None) -> None:
+    text = signed_in.get("/connections").text
+
+    assert "ChatGPT subscription" in text
+    assert 'hx-get="/connections/new/codex_chatgpt"' in text
+
+
+class _CliRunner:
+    def start_sign_in(self) -> DeviceCode:
+        return DeviceCode("https://auth.openai.example/device", "ABCD-EFGH")
+
+    def signed_in(self) -> bool:
+        return True
+
+    def run(self, *, model: str, system: str, user: str, schema: dict[str, object]) -> str:
+        assert model == "gpt-5.6-terra"
+        return '{"ok": true}'
+
+
+class _PollingCliRunner(_CliRunner):
+    def __init__(self) -> None:
+        self.statuses = iter((False, True))
+
+    def signed_in(self) -> bool:
+        return next(self.statuses)
+
+
+class _ExpiredCodeRunner(_CliRunner):
+    def signed_in(self) -> bool:
+        return False
+
+    def device_code_expired(self) -> bool:
+        return True
+
+
+def test_chatgpt_wizard_uses_device_sign_in_and_tests_the_subscription(
+    signed_in: TestClient, sessions: sessionmaker[Session], codex_subscription: None
+) -> None:
+    signed_in.app.dependency_overrides[cli_runner_client] = _CliRunner  # type: ignore[attr-defined]
+
+    instructions = signed_in.get("/connections/new/codex_chatgpt", headers={"HX-Request": "true"})
+    assert "docker compose --profile subscription up -d --build" in instructions.text
+    assert "device-code sign-in in its security settings" in instructions.text
+    assert (
+        "Experimental: Codex apply_patch can use the sign-in and shared-secret files as a read oracle (ARXI-158)"
+        in instructions.text
+    )
+    started = signed_in.post("/connections/codex/start", data={"csrf_token": csrf_from(signed_in, "/connections")})
+    assert "ABCD-EFGH" in started.text and "auth.openai.example/device" in started.text
+    connection = _connections(sessions)[0]
+
+    complete = signed_in.get(f"/connections/{connection.id}/codex-status")
+    assert "It works. The model gpt-5.6-terra answered." in complete.text
+    assert _bindings(sessions) == {
+        "reading": (connection.id, "gpt-5.6-terra", 0),
+        "judging": (connection.id, "gpt-5.6-terra", 0),
+    }
+
+
+def test_chatgpt_wizard_keeps_the_device_code_visible_until_the_runner_reports_signed_in(
+    signed_in: TestClient, sessions: sessionmaker[Session], codex_subscription: None
+) -> None:
+    runner = _PollingCliRunner()
+    signed_in.app.dependency_overrides[cli_runner_client] = lambda: runner  # type: ignore[attr-defined]
+
+    started = signed_in.post("/connections/codex/start", data={"csrf_token": csrf_from(signed_in, "/connections")})
+    [connection] = _connections(sessions)
+
+    assert f"/connections/{connection.id}/codex-status?device_url=" in started.text
+    waiting = signed_in.get(
+        f"/connections/{connection.id}/codex-status",
+        params={"device_url": "https://auth.openai.example/device", "device_code": "ABCD-EFGH"},
+    )
+    assert "ABCD-EFGH" in waiting.text
+    assert f"/connections/{connection.id}/codex-status?" in waiting.text
+
+    complete = signed_in.get(
+        f"/connections/{connection.id}/codex-status",
+        params={"device_url": "https://auth.openai.example/device", "device_code": "ABCD-EFGH"},
+    )
+    assert "It works. The model gpt-5.6-terra answered." in complete.text
+
+
+def test_chatgpt_wizard_tells_the_researcher_to_start_again_when_the_device_code_expires(
+    signed_in: TestClient, sessions: sessionmaker[Session], codex_subscription: None
+) -> None:
+    signed_in.app.dependency_overrides[cli_runner_client] = _ExpiredCodeRunner  # type: ignore[attr-defined]
+
+    started = signed_in.post("/connections/codex/start", data={"csrf_token": csrf_from(signed_in, "/connections")})
+    [connection] = _connections(sessions)
+    expired = signed_in.get(
+        f"/connections/{connection.id}/codex-status",
+        params={"device_url": "https://auth.openai.example/device", "device_code": "ABCD-EFGH"},
+    )
+
+    assert "ABCD-EFGH" in started.text
+    assert "sign-in code expired" in expired.text
+    assert "Start ChatGPT sign-in" in expired.text
+
+
+def test_chatgpt_reauthentication_reuses_the_existing_connection_and_resumes_its_roles(
+    signed_in: TestClient, sessions: sessionmaker[Session], codex_subscription: None
+) -> None:
+    signed_in.app.dependency_overrides[cli_runner_client] = _CliRunner  # type: ignore[attr-defined]
+
+    first = signed_in.post("/connections/codex/start", data={"csrf_token": csrf_from(signed_in, "/connections")})
+    [connection] = _connections(sessions)
+    signed_in.get(f"/connections/{connection.id}/codex-status")
+    again = signed_in.post("/connections/codex/start", data={"csrf_token": csrf_from(signed_in, "/connections")})
+
+    assert "ABCD-EFGH" in first.text and "ABCD-EFGH" in again.text
+    assert [row.id for row in _connections(sessions)] == [connection.id]
+    assert _bindings(sessions)["judging"][0] == connection.id
+
+
+def test_chatgpt_connection_can_be_retested_from_its_saved_connection(
+    signed_in: TestClient, sessions: sessionmaker[Session], codex_subscription: None
+) -> None:
+    signed_in.app.dependency_overrides[cli_runner_client] = _CliRunner  # type: ignore[attr-defined]
+    signed_in.post("/connections/codex/start", data={"csrf_token": csrf_from(signed_in, "/connections")})
+    [connection] = _connections(sessions)
+
+    response = signed_in.post(
+        f"/connections/{connection.id}/test", data={"csrf_token": csrf_from(signed_in, "/connections")}
+    )
+
+    assert "It works. The model gpt-5.6-terra answered." in response.text
+
+
+@pytest.mark.parametrize(
+    ("preset", "link", "fragments"),
+    [
+        ("gemini", "https://aistudio.google.com/apikey", ["Free.", "per minute and per day", "may keep what is sent"]),
+        ("openrouter", "https://openrouter.ai/settings/keys", ["per call", "credit balance", "model’s provider"]),
+        ("openai", "https://platform.openai.com/api-keys", ["per call", "rate limits", "not used for training"]),
+        ("anthropic", "https://console.anthropic.com/settings/keys", ["per call", "credit", "not used for training"]),
+        ("openrouter_free", "https://openrouter.ai/settings/keys", ["Free.", "per-minute", "keep and train"]),
+        ("compatible", None, ["Depends on the service", "Whatever the service sets", "check its policy"]),
+    ],
+)
+def test_each_card_opens_numbered_steps_with_key_link_cost_limits_and_data_policy(
+    signed_in: TestClient, preset: str, link: str | None, fragments: list[str]
+) -> None:
+    response = signed_in.get(f"/connections/new/{preset}", headers={"HX-Request": "true"})
+
+    text = response.text
+    assert response.status_code == 200
+    assert "<html" not in text  # a pop-up fragment, not a page
+    assert '<ol class="steps">' in text and "<li>" in text
+    if link:
+        assert f'href="{link}"' in text
+    for fragment in fragments:
+        assert fragment in text
+    assert "Cost" in text and "Limits" in text and "Your data" in text
+    assert 'name="api_key"' in text and ">Test<" in text
+    assert ('name="base_url"' in text) == (preset == "compatible")
+
+
+def test_a_card_is_also_a_plain_page_without_htmx(signed_in: TestClient) -> None:
+    response = signed_in.get("/connections/new/gemini")
+    assert response.status_code == 200
+    assert "<html" in response.text and "Free Gemini key" in response.text
+    assert signed_in.get("/connections/new/nope").status_code == 404
+
+
+def test_free_options_show_gemini_first_and_the_router_as_fallback_with_a_notice(signed_in: TestClient) -> None:
+    text = signed_in.get("/connections").text
+    assert text.index("Free Gemini key") < text.index("Free models via OpenRouter")
+
+    router = signed_in.get("/connections/new/openrouter_free", headers={"HX-Request": "true"}).text
+    assert "changes from request to request" in router
+    assert "may keep or train on what is sent" in router
+    gemini = signed_in.get("/connections/new/gemini", headers={"HX-Request": "true"}).text
+    assert "changes from request to request" not in gemini
+
+
+def test_subscription_line_explains_the_terms_and_offers_no_gemini_or_claude_card(
+    signed_in: TestClient, codex_subscription: None
+) -> None:
+    text = signed_in.get("/connections").text
+    assert "Why not my Gemini or Claude subscription?" in text
+    assert "terms do not allow" in text and "account blocked" in text
+    assert 'hx-get="/connections/new/gemini"' in text and 'hx-get="/connections/new/anthropic"' in text
+    assert "Gemini subscription" not in text.replace("my Gemini or Claude subscription", "")
+    assert "Claude subscription" not in text.replace("my Gemini or Claude subscription", "")
+
+
+def test_a_working_test_says_which_model_answered_what_it_costs_and_binds_the_defaults(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(signed_in, _provider())
+
+    response = _add(signed_in, label="My router")
+
+    assert response.status_code == 200
+    assert "It works." in response.text and f"The model {HAIKU} answered." in response.text
+    assert "Calls cost money" in response.text
+    assert KEY not in response.text
+    [connection] = _connections(sessions)
+    assert (connection.label, connection.status, connection.cost_class) == ("My router", "working", "priced")
+    assert _bindings(sessions) == {"reading": (connection.id, HAIKU, 1), "judging": (connection.id, TERRA, 1)}
+
+
+def test_a_free_connection_is_reported_as_free(signed_in: TestClient) -> None:
+    free = [{"id": "openrouter/free", "pricing": {"prompt": "0", "completion": "0"}}]
+    _use(signed_in, _provider(models=free))
+
+    text = _add(signed_in, "openrouter_free").text
+
+    assert "Calls through this connection are free." in text
+
+
+def test_the_gemini_key_is_counted_as_a_safety_cap(signed_in: TestClient) -> None:
+    _use(signed_in, _provider(models=[{"id": "models/gemini-2.5-flash"}]))
+
+    text = _add(signed_in, "gemini").text
+
+    assert "gemini-2.5-flash answered" in text
+    assert "counted only as a safety cap" in text
+
+
+@pytest.mark.parametrize(
+    ("provider", "message"),
+    [
+        (_provider(list_status=401), "did not accept this key"),
+        (_provider(chat=lambda _: httpx.Response(402, text=RAW)), "no credit left"),
+        (
+            _provider(chat=lambda _: httpx.Response(429, text="You exceeded your current quota")),
+            "free limit is used up",
+        ),
+        (
+            _provider(models=[{"id": "other/model", "pricing": {"prompt": "1", "completion": "1"}}]),
+            "does not offer the model",
+        ),
+        (_provider(chat=lambda _: httpx.Response(503, text=RAW)), "did not answer in time"),
+    ],
+)
+def test_each_failure_is_named_with_a_next_step_and_is_not_saved_as_working(
+    signed_in: TestClient, sessions: sessionmaker[Session], provider: httpx.Client, message: str
+) -> None:
+    _use(signed_in, provider)
+
+    response = _add(signed_in)
+
+    assert response.status_code == 200
+    assert message in response.text
+    assert RAW not in response.text and KEY not in response.text
+    assert "saved as not working" in response.text
+    [connection] = _connections(sessions)
+    assert connection.status == "failing"
+    assert _bindings(sessions) == {}
+
+
+def test_a_failing_new_connection_leaves_the_working_one_and_its_roles_in_use(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in, label="First")
+    before = _bindings(sessions)
+    _use(signed_in, _provider(list_status=401))
+
+    text = _add(signed_in, label="Second").text
+
+    assert "did not accept this key" in text
+    first, second = _connections(sessions)
+    assert (first.status, second.status) == ("working", "failing")
+    assert _bindings(sessions) == before
+
+
+def test_a_failing_connection_can_be_tested_again_and_deleted(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(signed_in, _provider(list_status=401))
+    _add(signed_in)
+    [connection] = _connections(sessions)
+    _use(signed_in, _provider())
+    token = csrf_from(signed_in, "/connections")
+
+    again = signed_in.post(f"/connections/{connection.id}/test", data={"csrf_token": token})
+    assert "It works." in again.text
+    assert _connections(sessions)[0].status == "working"
+
+    refused = signed_in.post(f"/connections/{connection.id}/delete", data={"csrf_token": token})
+    assert "is in use" in refused.text
+    assert len(_connections(sessions)) == 1
+
+
+def test_invalid_input_is_explained_without_saving(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    response = _add(signed_in, "compatible", base_url="ftp://nowhere")
+
+    assert response.status_code == 422
+    assert "starting with http:// or https://" in response.text
+    assert _connections(sessions) == []
+    assert _add(signed_in, api_key=" ").status_code == 422
+
+
+def test_saved_keys_are_shown_masked_only(signed_in: TestClient) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in)
+
+    page = signed_in.get("/connections").text
+
+    assert KEY not in page
+    assert "sk-…1234" in page
+    assert KEY not in signed_in.get("/connections/roles").text
+
+
+def test_visitor_gets_only_the_sign_in_page_for_every_new_route(account: TestClient) -> None:
+    for path in ("/connections", "/connections/new/gemini", "/connections/roles", "/connections/roles/reading/model"):
+        response = account.get(path)
+        assert (response.status_code, response.headers["location"].split("?")[0]) == (303, "/signin"), path
+    for path in ("/connections", "/connections/1/test", "/connections/1/delete", "/connections/roles"):
+        response = account.post(path, data={"api_key": KEY})
+        assert (response.status_code, response.headers["location"].split("?")[0]) == (303, "/signin"), path
+    assert account.post("/connections/roles/analysis/remove").status_code == 303
+
+
+def test_roles_page_without_a_working_connection_explains_it_needs_one(signed_in: TestClient) -> None:
+    text = signed_in.get("/connections/roles").text
+
+    assert "need a working connection first" in text
+    assert 'href="/connections"' in text
+    assert 'name="reading_model"' not in text
+
+
+def test_roles_page_shows_the_bound_models_prefilled_with_defaults_and_saves_changes(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in)
+    [connection] = _connections(sessions)
+
+    page = signed_in.get("/connections/roles").text
+    assert f'value="{HAIKU}"' in page and f'value="{TERRA}"' in page
+    assert "not evaluated" not in page
+    assert "Analysis decision" not in page
+
+    response = signed_in.post(
+        "/connections/roles",
+        data={
+            "csrf_token": csrf_from(signed_in, "/connections/roles"),
+            "reading_connection": str(connection.id),
+            "reading_model": "my/cheap-model",
+            "judging_connection": str(connection.id),
+            "judging_model": TERRA,
+        },
+    )
+
+    assert response.status_code == 200 and "Model roles saved." in response.text
+    assert _bindings(sessions) == {
+        "reading": (connection.id, "my/cheap-model", 0),
+        "judging": (connection.id, TERRA, 1),
+    }
+    assert "not evaluated" in response.text
+
+
+def test_defaults_of_a_not_evaluated_preset_carry_the_tag_and_follow_the_chosen_connection(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(signed_in, _provider(models=[{"id": "models/gemini-2.5-flash"}]))
+    _add(signed_in, "gemini")
+    [connection] = _connections(sessions)
+
+    page = signed_in.get("/connections/roles").text
+    assert 'value="gemini-2.5-flash"' in page and 'value="gemini-2.5-pro"' in page
+    assert page.count("not evaluated") == 2
+    assert _bindings(sessions)["judging"] == (connection.id, "gemini-2.5-pro", 0)
+
+    fragment = signed_in.get(f"/connections/roles/judging/model?judging_connection={connection.id}")
+    assert 'value="gemini-2.5-pro"' in fragment.text and "not evaluated" in fragment.text
+
+
+def test_roles_cannot_be_bound_to_a_failing_connection_or_an_empty_model(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in)
+    _use(signed_in, _provider(list_status=401))
+    _add(signed_in)
+    working, failing = _connections(sessions)
+    before = _bindings(sessions)
+    data = {
+        "csrf_token": csrf_from(signed_in, "/connections/roles"),
+        "reading_connection": str(failing.id),
+        "reading_model": "m",
+        "judging_connection": str(working.id),
+        "judging_model": " ",
+    }
+
+    response = signed_in.post("/connections/roles", data=data)
+
+    assert response.status_code == 422
+    assert 'id="reading-error"' in response.text and 'id="judging-error"' in response.text
+    assert _bindings(sessions) == before
+
+
+def test_the_analysis_row_appears_only_when_kept_and_can_be_removed(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in)
+    [connection] = _connections(sessions)
+    with sessions.begin() as session:
+        session.add(
+            RoleBinding(role="judging_analysis", connection_id=connection.id, model="old-analysis", evaluated=0)
+        )
+
+    page = signed_in.get("/connections/roles").text
+    assert "Analysis decision" in page and 'value="old-analysis"' in page
+    assert "Use the judging model" in page
+
+    removed = signed_in.post(
+        "/connections/roles/analysis/remove", data={"csrf_token": csrf_from(signed_in, "/connections/roles")}
+    )
+
+    assert removed.status_code == 200 and "Analysis decision" not in removed.text
+    assert set(_bindings(sessions)) == {"reading", "judging"}
+
+
+def test_mutating_routes_require_the_csrf_token(signed_in: TestClient) -> None:
+    for path in ("/connections", "/connections/roles", "/connections/1/test", "/connections/roles/analysis/remove"):
+        assert signed_in.post(path, data={"csrf_token": "wrong"}).status_code == 403, path
+
+
+def test_a_compatible_endpoint_binds_its_tested_model_to_both_roles_as_not_evaluated(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(signed_in, _provider(models=[{"id": "available-model", "pricing": {"prompt": "0", "completion": "0"}}]))
+
+    _add(signed_in, "compatible", base_url="https://llm.example.com/v1")
+
+    [connection] = _connections(sessions)
+    assert connection.status == "working"
+    assert _bindings(sessions) == {
+        "reading": (connection.id, "available-model", 0),
+        "judging": (connection.id, "available-model", 0),
+    }
+    page = signed_in.get("/connections/roles").text
+    assert page.count('value="available-model"') == 2 and page.count("not evaluated") == 2
+
+
+def test_an_invalid_role_row_saves_none_of_the_roles(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in)
+    [connection] = _connections(sessions)
+    before = _bindings(sessions)
+
+    response = signed_in.post(
+        "/connections/roles",
+        data={
+            "csrf_token": csrf_from(signed_in, "/connections/roles"),
+            "reading_connection": str(connection.id),
+            "reading_model": "changed/reading-model",
+            "judging_connection": str(connection.id),
+            "judging_model": "x" * 201,
+        },
+    )
+
+    assert response.status_code == 422
+    assert _bindings(sessions) == before

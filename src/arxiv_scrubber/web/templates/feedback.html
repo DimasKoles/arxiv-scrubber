@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "components/empty_state.html" import empty_state %}
+{% from "components/form_field.html" import form_field %}
+{% from "status_labels.html" import mark_label %}
+{% block title %}{{ _("Feedback · arxiv_scrubber") }}{% endblock %}
+{% block content %}
+<section class="page page-feedback">
+<h1>{{ _("Feedback") }}</h1>
+<section class="metric-grid" aria-label="{{ _("Quality figures") }}">
+  <p>{{ _("Precision top-10:") }} {% if figures.relevance_total %}{{ figures.relevant }}/{{ figures.relevance_total }} ({{ (figures.relevant * 100 // figures.relevance_total) }}%){% else %}{{ _("no data yet") }}{% endif %}</p>
+  <p>{{ _("Agreement:") }} {% if figures.agreement_total %}{{ figures.agree }}/{{ figures.agreement_total }} ({{ (figures.agree * 100 // figures.agreement_total) }}%){% else %}{{ _("no data yet") }}{% endif %}</p>
+  <p>{{ _("Missed papers this month: %(count)s", count=figures.missed_this_month) }}</p>
+</section>
+<section>
+  <h2>{{ _("Report a missed paper") }}</h2>
+  <form method="post" action="/feedback/missed" class="form-card">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {{ form_field("arxiv_id", _("arXiv identifier"), values.arxiv_id, errors.get("arxiv_id")) }}
+    {{ form_field("note", _("Note"), values.note, errors.get("note"), kind="textarea", required=False) }}
+    <button type="submit">{{ _("Report") }}</button>
+  </form>
+</section>
+{% if marks %}
+<section>
+  <h2>{{ _("Marks") }}</h2>
+  <ul>
+  {% for item in marks %}
+    <li>{{ mark_label(item.mark) }} “{{ item.label }}”
+      <form method="post" action="{{ item.delete_url }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit">{{ _("Undo") }}</button>
+      </form>
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+{% else %}
+{{ empty_state(_("Mark digest entries to tune ranking")) }}
+{% endif %}
+{% if reports %}
+<section>
+  <h2>{{ _("Missed reports") }}</h2>
+  <ul>{% for report in reports %}<li>{{ report.arxiv_id }}{% if report.note %} — {{ report.note }}{% endif %}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+</section>
+{% endblock %}

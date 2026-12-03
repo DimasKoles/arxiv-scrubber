@@ -1,0 +1,18 @@
+{#- FormField: label, input/textarea/select, inline error. For a select pass options as (value, label) pairs. -#}
+{% macro form_field(name, label, value="", error=None, type="text", kind="input", options=(), required=True, autocomplete=None, field_id=None) %}
+<div class="field{% if error %} field-error{% endif %}">
+  <label for="{{ field_id or name }}">{{ label }}</label>
+  {% if kind == "textarea" %}
+  <textarea id="{{ field_id or name }}" name="{{ name }}" rows="4"{% if required %} required{% endif %}>{{ value }}</textarea>
+  {% elif kind == "select" %}
+  <select id="{{ field_id or name }}" name="{{ name }}">
+    {% for option_value, option_label in options %}
+    <option value="{{ option_value }}"{% if option_value == value %} selected{% endif %}>{{ option_label }}</option>
+    {% endfor %}
+  </select>
+  {% else %}
+  <input id="{{ field_id or name }}" name="{{ name }}" type="{{ type }}" value="{{ value }}"{% if required %} required{% endif %}{% if autocomplete %} autocomplete="{{ autocomplete }}"{% endif %}>
+  {% endif %}
+  {% if error %}<p class="error-text" id="{{ field_id or name }}-error">{{ error }}</p>{% endif %}
+</div>
+{% endmacro %}

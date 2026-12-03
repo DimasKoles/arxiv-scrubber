@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "components/empty_state.html" import empty_state %}
+{% from "components/form_field.html" import form_field %}
+{% from "status_labels.html" import status_label %}
+{% block title %}{{ _("Drafts · arxiv_scrubber") }}{% endblock %}
+{% block content %}
+<section class="page page-drafts">
+<h1>{{ _("Drafts") }}</h1>
+{% if drafts %}
+  <ul class="draft-list">
+  {% for draft in drafts %}
+    <li>{{ draft.filename }} · {{ (draft.size_bytes / 1048576)|round(1) }} {{ _("MB") }} · {% if draft.status == "stored" %}{{ _("consent needed") }}{% else %}{{ status_label(draft.status) }}{% endif %} <a href="/drafts/{{ draft.id }}">{{ _("view") }}</a></li>
+  {% endfor %}
+  </ul>
+{% else %}
+  {{ empty_state(_("Upload an unpublished draft to extract claims")) }}
+{% endif %}
+<form method="post" action="/drafts" enctype="multipart/form-data" class="form-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="field{% if errors.get('file') %} field-error{% endif %}">
+    <label for="file">{{ _("PDF draft (up to 50 MB)") }}</label>
+    <input id="file" name="file" type="file" accept="application/pdf,.pdf" required>
+    {% if errors.get("file") %}<p class="error-text" id="file-error">{{ errors["file"] }}</p>{% endif %}
+  </div>
+  <button type="submit">{{ _("Upload") }}</button>
+</form>
+</section>
+{% endblock %}

@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% from "components/empty_state.html" import empty_state %}
+{% block content %}
+<section class="page page-home">
+{{ empty_state(_("Build your research profile to tell arxiv_scrubber which papers matter to you."), _("Build your research profile"), "/profile") }}
+</section>
+{% endblock %}

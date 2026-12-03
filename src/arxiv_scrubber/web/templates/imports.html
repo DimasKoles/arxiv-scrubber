@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% from "components/form_field.html" import form_field %}
+{% block title %}{{ _("Import my papers · arxiv_scrubber") }}{% endblock %}
+{% block content %}
+<section class="page page-imports">
+<h1>{{ _("Import from my arXiv papers") }}</h1>
+<p>{{ _("Enter the arXiv identifiers of your own papers, separated by spaces or commas.") }}</p>
+<form method="post" action="/imports" class="form-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {{ form_field("arxiv_ids", _("arXiv identifiers"), values.arxiv_ids, errors.get("arxiv_ids"), kind="textarea") }}
+  <button type="submit">{{ _("Import") }}</button>
+</form>
+</section>
+{% endblock %}

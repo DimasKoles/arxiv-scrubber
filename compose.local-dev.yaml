@@ -1,0 +1,7 @@
+services:
+  web:
+    command: ["arxiv-scrubber", "web", "--host", "127.0.0.1"]
+    environment:
+      ARXIV_SCRUBBER_LOCAL_DEVELOPMENT: "true"
+    network_mode: host
+    ports: !reset []

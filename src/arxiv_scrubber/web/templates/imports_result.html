@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Import result · arxiv_scrubber") }}{% endblock %}
+{% block content %}
+<section class="page page-imports">
+<h1>{{ _("Import from my arXiv papers") }}</h1>
+{% include "imports_status.html" %}
+</section>
+{% endblock %}

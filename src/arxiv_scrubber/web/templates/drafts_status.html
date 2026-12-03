@@ -1,0 +1,55 @@
+{% from "components/banner.html" import banner %}
+{% from "components/polling_fragment.html" import polling_fragment %}
+{% from "components/proposal_list.html" import proposal_list %}
+{% from "status_labels.html" import status_label %}
+{% call polling_fragment("draft-status", "/drafts/" ~ draft.id, running, "page-drafts") %}
+  {% if consent_needed %}
+    {% set recipient = target.label if target else (provider or _("the model provider")) %}
+    {% if consent_given %}
+    {{ banner("info", _("You agreed to send this draft to %(recipient)s. It has not been sent yet.", recipient=recipient)) }}
+    {% else %}
+    {{ banner("info", _("This draft is not analysed: a draft is never sent to %(recipient)s without your consent.", recipient=recipient)) }}
+    {% if target %}<p>{{ target.policy }}</p>{% endif %}
+    {% endif %}
+    <form method="post" action="/drafts/{{ draft.id }}/consent">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="confirm" value="yes">
+      {% if errors.get("consent") %}<p class="error-text">{{ errors["consent"] }}</p>{% endif %}
+      <button type="submit">{{ _("Send this draft to %(recipient)s", recipient=recipient) }}</button>
+    </form>
+  {% elif draft.status == "unreadable" %}
+    {{ banner("error", _("Could not read this file: %(reason)s", reason=draft.error or _("unknown reason"))) }}
+  {% elif draft.status == "failed" %}
+    {{ banner("error", _("Claim extraction failed: %(reason)s", reason=draft.error or _("unknown reason"))) }}
+  {% elif running %}
+    <p>{{ _("Extracting claims…") }}</p>
+  {% elif proposals %}
+    {% if errors.get("proposals") %}<p class="error-text">{{ errors["proposals"] }}</p>{% endif %}
+    <form method="post" action="/drafts/{{ draft.id }}/confirm" class="proposal-list">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <ul>
+        {% for proposal in proposals %}
+        {% if proposal.kind == "method" %}
+        <li><label><input type="checkbox" name="proposal_ids[]" value="{{ proposal.id }}"> {{ _("Method") }}</label>
+          <input type="text" name="method_text_{{ proposal.id }}" value="{{ (edits or {}).get(proposal.id, proposal.text) }}" aria-label="{{ _("Method") }}"></li>
+        {% else %}
+        <li><label><input type="checkbox" name="proposal_ids[]" value="{{ proposal.id }}"> {{ proposal.text }}</label></li>
+        {% endif %}
+        {% endfor %}
+      </ul>
+      {% if disclosure_needed %}
+      <p class="banner banner-info" role="status">{{ disclosure_message }}</p>
+      <label><input type="checkbox" name="disclosure_ack" value="yes"> {{ _("I understand") }}</label>
+      {% endif %}
+      {% if methods_disclosure_needed %}
+      <p class="banner banner-info" role="status">{{ methods_disclosure_message }}</p>
+      <label><input type="checkbox" name="methods_disclosure_ack" value="yes"> {{ _("I understand") }}</label>
+      {% endif %}
+      <button type="submit">{{ _("Confirm selected") }}</button>
+    </form>
+  {% elif draft.status == "done" %}
+    <p>{{ _("No proposed claims left for this draft.") }}</p>
+  {% else %}
+    <p>{{ _("Status: %(status)s", status=status_label(draft.status)) }}</p>
+  {% endif %}
+{% endcall %}

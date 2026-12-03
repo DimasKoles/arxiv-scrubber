@@ -1,0 +1,11 @@
+{% from "components/banner.html" import banner %}
+{% from "components/polling_fragment.html" import polling_fragment %}
+{% call polling_fragment("digest-status", "/digest/" ~ announce_date, state == "processing", "page-digest") %}
+  {% if state == "processing" %}
+    {{ banner("info", _("Today's announcement is being processed")) }}
+  {% elif state == "unavailable" %}
+    {{ banner("warning", _("arXiv unavailable, will retry")) }}
+  {% elif state == "no_announcement" %}
+    {{ banner("info", _("No announcement today")) }}
+  {% endif %}
+{% endcall %}

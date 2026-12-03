@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% from "components/banner.html" import banner %}
+{% from "components/empty_state.html" import empty_state %}
+{% from "components/paper_groups.html" import paper_groups %}
+{% block title %}{{ _("Search result") }} · {{ "arxiv_scrubber" }}{% endblock %}
+{% block content %}
+<section class="page page-search">
+<h1>{% trans start=search.period_start, end=search.period_end %}Search: {{ start }}..{{ end }}{% endtrans %}</h1>
+{% include "search_status.html" %}
+{% if budget_reached %}{{ banner("warning", _("Budget reached; remaining papers are ranked only.")) }}{% endif %}
+{% if entries %}
+  {{ paper_groups(entries, csrf_token) }}
+{% elif search.status == "ready" %}
+  {{ empty_state(_("No papers in the subscribed categories in this period")) }}
+{% endif %}
+</section>
+{% endblock %}

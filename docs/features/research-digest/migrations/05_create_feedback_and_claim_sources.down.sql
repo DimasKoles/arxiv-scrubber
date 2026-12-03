@@ -1,0 +1,12 @@
+DROP INDEX IF EXISTS ix_proposals_draft;
+DROP INDEX IF EXISTS ix_proposals_import;
+DROP TABLE IF EXISTS proposals;
+DROP TABLE IF EXISTS drafts;
+DROP INDEX IF EXISTS ux_import_items_import_arxiv;
+DROP TABLE IF EXISTS import_items;
+DROP TABLE IF EXISTS imports;
+DROP TABLE IF EXISTS missed_reports;
+DROP INDEX IF EXISTS ix_feedback_paper;
+DROP INDEX IF EXISTS ux_feedback_verdict;
+DROP INDEX IF EXISTS ux_feedback_screening;
+DROP TABLE IF EXISTS feedback;

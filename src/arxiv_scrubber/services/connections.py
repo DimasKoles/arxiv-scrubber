@@ -1,0 +1,376 @@
+"""AI connections: create, test and delete, with cost-class detection (ADR-0017, ADR-0019)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal
+from urllib.parse import urlparse
+
+import httpx
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from arxiv_scrubber.adapters.llm.cli import CliChat, CliModelUnavailable
+from arxiv_scrubber.adapters.llm.client import (
+    LimitReached,
+    ModelOutputInvalid,
+    OpenAICompatibleChat,
+    PriceUnknown,
+    ProviderUnavailable,
+    SignInExpired,
+)
+from arxiv_scrubber.adapters.llm.presets import PRESETS, offered_presets
+from arxiv_scrubber.adapters.store.db import utcnow_iso
+from arxiv_scrubber.adapters.store.models import AIConnection, Job, RoleBinding, SpendEntry
+from arxiv_scrubber.cli_runner.client import CliRunnerClient
+from arxiv_scrubber.domain.errors import ConnectionInvalid
+from arxiv_scrubber.domain.messages import Message
+from arxiv_scrubber.services.budget import BudgetReached, paid_call
+
+TEST_TIMEOUT_SECONDS = 15.0
+_LABEL_MAX = 80
+_TEST_MAX_TOKENS = 64
+
+# Fixed plain-language message keys stored in ``last_error``; the page translates them. Provider text never
+# reaches them.
+BAD_KEY = "connection.error.bad_key"
+NO_CREDIT = "connection.error.no_credit"
+FREE_LIMIT_USED = "connection.error.free_limit_used"
+MODEL_UNAVAILABLE = "connection.error.model_unavailable"
+NO_ANSWER = "connection.error.no_answer"
+BAD_REPLY = "connection.error.bad_reply"
+NO_KNOWN_PRICE = "connection.error.no_known_price"
+BUDGET_REACHED = "connection.error.budget_reached"
+CLI_NOT_RUNNING = "connection.error.cli_not_running"
+SIGN_IN_EXPIRED = "connection.error.sign_in_expired"
+
+
+class _Ping(BaseModel):
+    ok: bool
+
+
+@dataclass(frozen=True)
+class ProbeResult:
+    ok: bool
+    # The message key of the failure; ``None`` on success.
+    error: str | None = None
+    model: str | None = None
+    cost_class: str | None = None
+    # A bounded, redacted CLI message used only for an unavailable subscription model.
+    detail: str | None = None
+
+
+class _Failed(Exception):
+    def __init__(self, key: str) -> None:
+        super().__init__(key)
+        self.key = key
+
+
+def create(session: Session, *, preset: str, label: str, api_key: str, base_url: str | None = None) -> AIConnection:
+    """Save an untested API connection; ``test`` decides whether it works and what it costs."""
+    chosen = offered_presets().get(preset)
+    if chosen is None or preset == "codex_chatgpt":
+        raise ConnectionInvalid(Message("connection.preset_required"))
+    label = label.strip()
+    if not 1 <= len(label) <= _LABEL_MAX:
+        raise ConnectionInvalid(Message("connection.label_length", {"max": _LABEL_MAX}))
+    api_key = api_key.strip()
+    if not api_key:
+        raise ConnectionInvalid(Message("connection.key_required"))
+    if chosen.base_url is None:
+        base_url = (base_url or "").strip()
+        if urlparse(base_url).scheme not in {"http", "https"} or not urlparse(base_url).hostname:
+            raise ConnectionInvalid(Message("connection.address_invalid"))
+    else:
+        base_url = None
+    connection = AIConnection(
+        kind="api",
+        preset=preset,
+        label=label,
+        base_url=base_url,
+        api_key=api_key,
+        status="untested",
+        created_at=utcnow_iso(),
+    )
+    session.add(connection)
+    session.commit()
+    return connection
+
+
+def create_cli(session: Session, *, label: str = "ChatGPT subscription") -> AIConnection:
+    """Return the subscription connection without ever accepting a password or API key."""
+    label = label.strip()
+    if not 1 <= len(label) <= _LABEL_MAX:
+        raise ConnectionInvalid(Message("connection.label_length", {"max": _LABEL_MAX}))
+    existing = session.scalar(
+        select(AIConnection)
+        .join(RoleBinding, RoleBinding.connection_id == AIConnection.id)
+        .where(AIConnection.kind == "cli", AIConnection.preset == "codex_chatgpt")
+        .order_by(AIConnection.id)
+        .limit(1)
+    )
+    if existing is None:
+        existing = session.scalar(
+            select(AIConnection)
+            .where(AIConnection.kind == "cli", AIConnection.preset == "codex_chatgpt")
+            .order_by(AIConnection.id)
+            .limit(1)
+        )
+    if existing is not None:
+        return existing
+    connection = AIConnection(
+        kind="cli",
+        preset="codex_chatgpt",
+        label=label,
+        base_url=None,
+        api_key=None,
+        status="untested",
+        created_at=utcnow_iso(),
+    )
+    session.add(connection)
+    session.commit()
+    return connection
+
+
+def test(session: Session, connection_id: int, *, client: httpx.Client | None = None) -> ProbeResult:
+    """Check that a connection works and decide whether its calls cost money.
+
+    The connection is listed, its price established (a known price, or a provider-reported zero), and one tiny
+    schema-checked call is made through the spend ledger. The outcome is stored on this connection only: a
+    failing test never touches another connection or any role binding, so a working connection stays in use.
+    """
+    connection = session.get(AIConnection, connection_id)
+    if connection is None or connection.kind != "api":
+        raise ConnectionInvalid(Message("connection.missing"))
+    preset = PRESETS[connection.preset]
+    llm = OpenAICompatibleChat(
+        preset.base_url or connection.base_url or "",
+        connection.api_key or "",
+        client=client,
+        preset=preset,
+        timeout=TEST_TIMEOUT_SECONDS,
+        attempts=1,
+    )
+    try:
+        model, cost_class = _probe(session, connection, llm, preset.reading_model)
+    except _Failed as failure:
+        error = failure.key
+    except LimitReached as limit:
+        error = NO_CREDIT if limit.reason == "credit" else FREE_LIMIT_USED
+    except ProviderUnavailable as unavailable:
+        error = _classify(unavailable)
+    except PriceUnknown:
+        error = NO_KNOWN_PRICE
+    except ModelOutputInvalid:
+        # ``paid_call`` raises it when the repair attempt also fails.
+        error = BAD_REPLY
+    else:
+        connection.cost_class = cost_class
+        connection.status = "working"
+        connection.last_error = None
+        connection.tested_at = utcnow_iso()
+        _resume_paused_jobs(session, connection.id)
+        session.commit()
+        return ProbeResult(ok=True, model=model, cost_class=cost_class)
+    connection.status = "failing"
+    connection.last_error = error
+    connection.tested_at = utcnow_iso()
+    session.commit()
+    return ProbeResult(ok=False, error=error)
+
+
+def test_cli(session: Session, connection_id: int, *, runner: CliRunnerClient) -> ProbeResult:
+    """Run the one short subscription probe through the bound Codex judging model."""
+    connection = session.get(AIConnection, connection_id)
+    if connection is None or connection.kind != "cli":
+        raise ConnectionInvalid(Message("connection.missing"))
+    model = PRESETS[connection.preset].judging_model
+    if model is None:
+        raise ConnectionInvalid(Message("connection.judging_model_missing"))
+    detail: str | None = None
+    try:
+        result = paid_call(
+            session,
+            CliChat(runner),
+            stage="extract",
+            model=model,
+            job_id=None,
+            system='Reply with the JSON object {"ok": true}.',
+            user="ping",
+            schema=_Ping,
+            max_tokens=_TEST_MAX_TOKENS,
+            connection_id=connection.id,
+            cost_class="subscription",
+        )
+        if isinstance(result, (BudgetReached, ModelOutputInvalid)):
+            raise _Failed(BAD_REPLY)
+    except LimitReached:
+        error = FREE_LIMIT_USED
+    except SignInExpired:
+        error = SIGN_IN_EXPIRED
+    except CliModelUnavailable as unavailable:
+        error, detail = MODEL_UNAVAILABLE, str(unavailable)
+    except ProviderUnavailable as unavailable:
+        error = CLI_NOT_RUNNING if unavailable.never_billed else NO_ANSWER
+    except _Failed as failure:
+        error = failure.key
+    else:
+        connection.cost_class = "subscription"
+        connection.status = "working"
+        connection.last_error = None
+        connection.tested_at = utcnow_iso()
+        _resume_paused_jobs(session, connection.id)
+        session.commit()
+        return ProbeResult(ok=True, model=model, cost_class="subscription")
+    connection.status = "failing"
+    connection.last_error = error
+    connection.tested_at = utcnow_iso()
+    session.commit()
+    return ProbeResult(ok=False, error=error, detail=detail)
+
+
+def _resume_paused_jobs(session: Session, connection_id: int) -> None:
+    """Run now the paused digest work whose current role is served by this working connection.
+
+    A job is not tied to the connection that paused it, so one paused for another connection runs and pauses again
+    at once; limit errors are never billed, so that costs nothing.
+    """
+    roles = set(session.scalars(select(RoleBinding.role).where(RoleBinding.connection_id == connection_id)))
+    types: set[str] = set()
+    if "judging" in roles:
+        types.add("screen")
+    if roles & {"reading", "judging", "judging_analysis"}:
+        types.add("analyse_paper")
+    if not types:
+        return
+    now = utcnow_iso()
+    for job in session.scalars(
+        select(Job).where(Job.type.in_(types), Job.status == "queued", Job.paused_reason.is_not(None))
+    ):
+        job.next_run_at, job.paused_reason = now, None
+
+
+ROLES = ("reading", "judging")
+ANALYSIS_ROLE = "judging_analysis"
+_MODEL_MAX = 200
+
+
+def default_model(preset_key: str, role: str) -> tuple[str, bool] | None:
+    """Return the preset's recommended model for a role and whether the offline evaluation covered it."""
+    preset = PRESETS[preset_key]
+    if role == "reading":
+        model, evaluated = preset.reading_model, preset.reading_evaluated
+    else:
+        model, evaluated = preset.judging_model, preset.judging_evaluated
+    return None if model is None else (model, evaluated)
+
+
+def bind_defaults(session: Session, connection: AIConnection, tested_model: str | None = None) -> None:
+    """Bind the connection's recommended models to every role that has no binding yet (ADR-0020).
+
+    A preset with no recommendation (the compatible endpoint) falls back to the model its test used, which the
+    offline evaluation does not cover.
+    """
+    for role in ROLES:
+        chosen = default_model(connection.preset, role)
+        if chosen is None and tested_model is not None and len(tested_model) <= _MODEL_MAX:
+            chosen = (tested_model, False)
+        if chosen is None or session.get(RoleBinding, role) is not None:
+            continue
+        session.add(RoleBinding(role=role, connection_id=connection.id, model=chosen[0], evaluated=int(chosen[1])))
+    session.flush()
+    _resume_paused_jobs(session, connection.id)
+    session.commit()
+
+
+def bind_role(session: Session, role: str, connection_id: int, model: str, *, commit: bool = True) -> None:
+    """Bind a role to a working API connection and a model name; only the preset's default counts as evaluated.
+
+    Digest work paused for want of the role resumes at once.
+
+    With ``commit=False`` the caller commits, so several roles can be saved all together or not at all.
+    """
+    if role not in ROLES and role != ANALYSIS_ROLE:
+        raise ConnectionInvalid(Message("connection.role_invalid"))
+    connection = session.get(AIConnection, connection_id)
+    if connection is None or connection.kind not in {"api", "cli"} or connection.status != "working":
+        raise ConnectionInvalid(Message("connection.working_required"))
+    model = model.strip()
+    if not 1 <= len(model) <= _MODEL_MAX:
+        raise ConnectionInvalid(Message("connection.model_required"))
+    chosen = default_model(connection.preset, "reading" if role == "reading" else "judging")
+    evaluated = int(chosen is not None and chosen[0] == model and chosen[1])
+    binding = session.get(RoleBinding, role)
+    if binding is None:
+        session.add(RoleBinding(role=role, connection_id=connection_id, model=model, evaluated=evaluated))
+    else:
+        binding.connection_id, binding.model, binding.evaluated = connection_id, model, evaluated
+    session.flush()
+    _resume_paused_jobs(session, connection_id)  # the connection is working: resume digest work paused for the role
+    if commit:
+        session.commit()
+
+
+def drop_analysis_override(session: Session) -> None:
+    """Remove the migrated analysis binding so analysis uses the judging model (ADR-0020)."""
+    binding = session.get(RoleBinding, ANALYSIS_ROLE)
+    if binding is not None:
+        session.delete(binding)
+        session.commit()
+
+
+def delete(session: Session, connection_id: int) -> None:
+    """Delete a connection that no role uses."""
+    connection = session.get(AIConnection, connection_id)
+    if connection is None:
+        raise ConnectionInvalid(Message("connection.missing"))
+    bound = session.scalar(select(RoleBinding.role).where(RoleBinding.connection_id == connection_id).limit(1))
+    if bound is not None:
+        raise ConnectionInvalid(Message("connection.in_use"))
+    session.delete(connection)
+    session.commit()
+
+
+def _probe(
+    session: Session, connection: AIConnection, llm: OpenAICompatibleChat, default_model: str | None
+) -> tuple[str, str]:
+    models = llm.list_models()
+    model = default_model or (models[0] if models else None)
+    if model is None or model not in models:
+        raise _Failed(MODEL_UNAVAILABLE)
+    price = llm.price_per_token(model)
+    if price is None:
+        raise _Failed(NO_KNOWN_PRICE)
+    cost_class = "free" if price == (Decimal(0), Decimal(0)) else "priced"
+    # The ledger's stage list has no test stage; the test call is a reading-sized call, so it is ledgered as one.
+    result = paid_call(
+        session,
+        llm,
+        stage="extract",
+        model=model,
+        job_id=None,
+        system='Reply with the JSON object {"ok": true}.',
+        user="ping",
+        schema=_Ping,
+        max_tokens=_TEST_MAX_TOKENS,
+        connection_id=connection.id,
+        cost_class=cost_class,
+    )
+    if isinstance(result, BudgetReached):
+        raise _Failed(BUDGET_REACHED)
+    if isinstance(result, ModelOutputInvalid):
+        raise _Failed(BAD_REPLY)
+    # A free connection whose call reports a price settles as priced, and is then a priced connection (ADR-0019).
+    entry = session.scalars(
+        select(SpendEntry).where(SpendEntry.connection_id == connection.id).order_by(SpendEntry.id.desc()).limit(1)
+    ).one()
+    return model, entry.cost_class
+
+
+def _classify(error: ProviderUnavailable) -> str:
+    if error.status_code in {401, 403}:
+        return BAD_KEY
+    if error.status_code in {400, 404, 422}:
+        return MODEL_UNAVAILABLE
+    return NO_ANSWER

@@ -1,0 +1,25 @@
+{#- Layout shell. HTMX 2.0.4 is vendored at static/htmx.min.js (unpkg.com/htmx.org@2.0.4/dist/htmx.min.js);
+    the integrity value is the published SRI hash for that exact file. -#}
+{% from "components/layout.html" import language_switcher, top_nav %}
+{% from "components/banner.html" import banner %}
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}arxiv_scrubber{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/htmx.min.js" integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+"></script>
+</head>
+<body hx-headers='{{ {"X-CSRF-Token": csrf_token}|tojson }}'>
+<a class="skip-link" href="#main-content">{{ _("Skip to content") }}</a>
+{% if show_nav %}<header class="site-header">{{ top_nav(csrf_token, lang, languages, request.url.path) }}</header>{% else %}
+  <header class="site-header"><div class="top-nav">{{ language_switcher(csrf_token, lang, languages, request.url.path) }}</div></header>
+{% endif %}
+<main id="main-content" tabindex="-1">
+  {% if local_development %}{{ banner("warning", _("Local development mode: password sign-in is disabled.")) }}{% endif %}
+  <div class="flash">{% for kind, message in flash %}{{ banner(kind, message) }}{% endfor %}</div>
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>

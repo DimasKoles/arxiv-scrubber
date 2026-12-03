@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% from "connections/texts.html" import blurb %}
+{% block title %}{{ _("AI connection") }} — {{ "arxiv_scrubber" }}{% endblock %}
+{% block content %}
+<section class="page page-connections">
+<h1>{{ _("AI connection") }}</h1>
+<p>{{ _("Pick how the app reaches a language model. Each option opens short step-by-step instructions.") }}</p>
+
+<section>
+  <h2>{{ _("Choose an option") }}</h2>
+  <ul class="cards">
+    {% for key in card_order %}
+    <li class="paper-entry">
+      <h3>{{ titles[key] }}{% if key == "gemini" %} <span class="badge">{{ _("recommended, free") }}</span>{% endif %}</h3>
+      <p>{{ blurb(key) }}</p>
+      <a href="/connections/new/{{ key }}" hx-get="/connections/new/{{ key }}" hx-target="#popup" hx-swap="innerHTML">{{ _("Show the steps") }}</a>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+
+{% if subscription_enabled %}
+<section>
+  <h2>{{ _("Subscriptions") }}</h2>
+  <ul class="cards">
+    <li class="paper-entry">
+      <h3>{{ titles["codex_chatgpt"] }}</h3>
+      <p>{{ _("Use the official Codex CLI with your ChatGPT plan. No API key or password is entered here.") }}</p>
+      <a href="/connections/new/codex_chatgpt" hx-get="/connections/new/codex_chatgpt" hx-target="#popup" hx-swap="innerHTML">{{ _("Show the steps") }}</a>
+    </li>
+  </ul>
+  {% set gemini_link %}<a href="/connections/new/gemini" hx-get="/connections/new/gemini" hx-target="#popup" hx-swap="innerHTML">{{ _("free Gemini key") }}</a>{% endset %}
+  {% set anthropic_link %}<a href="/connections/new/anthropic" hx-get="/connections/new/anthropic" hx-target="#popup" hx-swap="innerHTML">{{ _("Anthropic key") }}</a>{% endset %}
+  <p>{% trans %}Why not my Gemini or Claude subscription? Those providers’ terms do not allow using a subscription from a personal self-hosted app, and trying it could get your account blocked. Use the {{ gemini_link }} or a paid {{ anthropic_link }} instead.{% endtrans %}</p>
+</section>
+{% endif %}
+
+<details>
+  <summary>{{ _("Advanced") }}</summary>
+  <ul class="cards">
+    <li class="paper-entry">
+      <h3>{{ titles["compatible"] }}</h3>
+      <p>{{ blurb("compatible") }}</p>
+      <a href="/connections/new/compatible" hx-get="/connections/new/compatible" hx-target="#popup" hx-swap="innerHTML">{{ _("Show the steps") }}</a>
+    </li>
+  </ul>
+</details>
+
+<div id="popup"></div>
+
+<section>
+  <h2>{{ _("Your connections") }}</h2>
+  {% if lines %}
+  <table>
+    <thead><tr><th>{{ _("Name") }}</th><th>{{ _("Option") }}</th><th>{{ _("Key") }}</th><th>{{ _("State") }}</th><th>{{ _("Cost") }}</th><th></th></tr></thead>
+    <tbody>
+      {% for line in lines %}
+      <tr>
+        <td data-label="{{ _("Name") }}">{{ line.label }}</td>
+        <td data-label="{{ _("Option") }}">{{ line.title }}</td>
+        <td data-label="{{ _("Key") }}">{{ line.masked_key }}</td>
+        <td data-label="{{ _("State") }}">{{ _("works") if line.status == "working" else (_("not working") if line.status == "failing" else _("not tested")) }}</td>
+        <td data-label="{{ _("Cost") }}">{{ _("free") if line.cost_class == "free" else (_("costs money") if line.cost_class == "priced" else (_("subscription") if line.cost_class == "subscription" else "")) }}</td>
+        <td class="connection-actions">
+          <form method="post" action="/connections/{{ line.id }}/test" hx-post="/connections/{{ line.id }}/test" hx-target="#popup" hx-swap="innerHTML" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit">{{ _("Test again") }}</button>
+          </form>
+          <form method="post" action="/connections/{{ line.id }}/delete" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit">{{ _("Delete") }}</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p><a href="/connections/roles">{{ _("Model roles") }}</a></p>
+  {% else %}
+  <p>{{ _("No connection yet. Start with the free Gemini key above.") }}</p>
+  {% endif %}
+</section>
+</section>
+{% endblock %}

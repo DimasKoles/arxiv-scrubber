@@ -1,0 +1,28 @@
+{#- PaperGroups: Directly related, Related otherwise and an Earlier scoring section (digest rows stored before
+    two-axis judging, shown only when present) and a collapsed Not relevant section. entries are already
+    arranged (see web/groups.py) and each has group ("direct", "other", "earlier" or "none"); the PaperEntry fields apply. -#}
+{% from "components/paper_entry.html" import paper_entry %}
+{% macro paper_groups(entries, csrf_token) %}
+{% set direct = entries | selectattr("group", "equalto", "direct") | list %}
+{% set other = entries | selectattr("group", "equalto", "other") | list %}
+{% set earlier = entries | selectattr("group", "equalto", "earlier") | list %}
+{% set rest = entries | selectattr("group", "equalto", "none") | list %}
+<section class="group group-direct">
+  <div class="group-heading"><svg class="group-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg><h2>{{ _("Directly related") }}</h2></div>
+  {% for entry in direct %}{{ paper_entry(entry, csrf_token) }}{% else %}<p>{{ _("Nothing in this group") }}</p>{% endfor %}
+</section>
+<section class="group group-other">
+  <div class="group-heading"><svg class="group-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/></svg><h2>{{ _("Related otherwise") }}</h2></div>
+  {% for entry in other %}{{ paper_entry(entry, csrf_token) }}{% else %}<p>{{ _("Nothing in this group") }}</p>{% endfor %}
+</section>
+{% if earlier %}
+<section class="group group-earlier">
+  <div class="group-heading"><svg class="group-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 8v4l3 2m6-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/></svg><h2>{{ _("Earlier scoring") }}</h2></div>
+  {% for entry in earlier %}{{ paper_entry(entry, csrf_token) }}{% endfor %}
+</section>
+{% endif %}
+<details class="group group-none"{% if not direct and not other and not earlier %} open{% endif %}>
+  <summary>{% trans count=rest | length %}Not relevant ({{ count }}){% endtrans %}</summary>
+  {% for entry in rest %}{{ paper_entry(entry, csrf_token) }}{% endfor %}
+</details>
+{% endmacro %}

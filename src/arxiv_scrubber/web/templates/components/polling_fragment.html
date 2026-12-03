@@ -1,0 +1,6 @@
+{#- PollingFragment: while running, the region re-fetches itself every 3 s; once finished it renders without the trigger. -#}
+{% macro polling_fragment(fragment_id, url, running, page_class="") %}
+<div id="{{ fragment_id }}" class="polling-fragment{% if page_class %} {{ page_class }}{% endif %}"{% if running %} hx-get="{{ url }}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+  {{ caller() }}
+</div>
+{% endmacro %}

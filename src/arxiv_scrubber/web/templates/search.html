@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "components/form_field.html" import form_field %}
+{% from "components/status_badge.html" import status_badge %}
+{% block title %}{{ _("Search past papers") }} · {{ "arxiv_scrubber" }}{% endblock %}
+{% block content %}
+<section class="page page-search">
+<h1>{{ _("Search past papers") }}</h1>
+<p>{{ _("Search up to 12 months of your subscribed arXiv categories.") }}</p>
+<form method="post" action="/search" class="form-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {{ form_field("period_start", _("From"), values.period_start, errors.get("period_start"), type="date") }}
+  {{ form_field("period_end", _("To"), values.period_end, errors.get("period_end"), type="date") }}
+  <button type="submit">{{ _("Search") }}</button>
+</form>
+{% if searches %}
+<h2>{{ _("Past searches") }}</h2>
+<ul class="search-list">
+{% for search in searches %}
+  <li>{{ search.period_start }}..{{ search.period_end }} {{ status_badge(search.status) }} <a href="/search/{{ search.id }}">{{ _("Open") }}</a></li>
+{% endfor %}
+</ul>
+{% endif %}
+</section>
+{% endblock %}

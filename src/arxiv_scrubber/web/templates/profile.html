@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% from "components/form_field.html" import form_field %}
+{% block title %}{{ _("Interest profile — arxiv_scrubber") }}{% endblock %}
+{% block content %}
+<section class="page page-profile">
+<h1>{{ _("Interest profile") }}</h1>
+<p>{{ _("Add the topics, methods, and claims that define your work. Then estimate your first review; it starts only after you confirm the estimate and set a one-off limit.") }}</p>
+{% if not values.get("categories") %}<p class="banner banner-info" role="status">{{ _("Choose at least one category") }}</p>{% endif %}
+<form method="post" action="/profile" class="form-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <fieldset>
+    <legend>{{ _("Research interests") }}</legend>
+  <div class="field{% if errors.get('categories') %} field-error{% endif %}">
+    <label for="categories">{{ _("arXiv categories, one per line or separated by commas") }}</label>
+    <textarea id="categories" name="categories[]" rows="3" required>{{ values.get("categories", "") }}</textarea>
+    {% if errors.get("categories") %}<p class="error-text" id="categories-error">{{ errors["categories"] }}</p>{% endif %}
+  </div>
+  {{ form_field("topics", _("Topics (one per line)"), values.get("topics", ""), errors.get("topics"), kind="textarea", required=False) }}
+  {{ form_field("keywords", _("Keywords (one per line)"), values.get("keywords", ""), errors.get("keywords"), kind="textarea", required=False) }}
+  </fieldset>
+  <fieldset>
+    <legend>{{ _("Research methods") }}</legend>
+  {{ form_field("methods", _("Methods (one per line)"), values.get("methods", ""), errors.get("methods"), kind="textarea", required=False) }}
+  {{ form_field("method_categories", _("Method categories (one per line)"), values.get("method_categories", ""), errors.get("method_categories"), kind="textarea", required=False) }}
+  {% if values.get("method_categories") and not values.get("methods") %}
+  <p class="banner banner-info" role="status">{{ _("Method categories contribute papers only once at least one method is listed.") }}</p>
+  {% endif %}
+  {% if disclosure_needed %}
+  <p class="banner banner-info" role="status">{{ methods_disclosure_message }}</p>
+    <label><input type="checkbox" name="methods_disclosure_ack" value="yes"> {{ _("I understand") }}</label>
+  {% endif %}
+  </fieldset>
+  <button type="submit">{{ _("Save") }}</button>
+  <a href="/imports/new">{{ _("Import from my arXiv papers") }}</a>
+</form>
+{% if latest_review and latest_review.status in ("done", "limit_reached") %}
+<form method="post" action="/review/{{ latest_review.id }}/rerun">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <button type="submit">{{ _("Rerun your initial review") }}</button>
+</form>
+{% else %}
+<p><a href="/review/start">{{ _("Start your initial review") }}</a></p>
+{% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,405 @@
+"""Initial-review pages (AC-05, AC-06, AC-08, AC-09, AC-12, AC-15, AC-17)."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from arxiv_scrubber.adapters.store.models import (
+    AIConnection,
+    Claim,
+    Feedback,
+    Job,
+    Paper,
+    PaperText,
+    PaperVersion,
+    Review,
+    RoleBinding,
+    Screening,
+    Setting,
+    Verdict,
+)
+
+from .web_helpers import csrf_from
+
+STAMP = "2026-01-01T00:00:00Z"
+
+
+def _ready_for_review(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        settings = session.get(Setting, 1)
+        assert settings is not None
+        settings.model_screen = "screen"
+        settings.model_analyse = "analyse"
+        session.add(Claim(text="The effect is real.", source="manual", created_at=STAMP, updated_at=STAMP))
+        from arxiv_scrubber.adapters.store.models import ProfileTopic
+
+        session.add(ProfileTopic(kind="topic", text="cosmology", created_at=STAMP, updated_at=STAMP))
+
+
+def _paper(session: Session, number: int, title: str) -> Paper:
+    paper = Paper(
+        arxiv_id=f"2601.{number:05d}",
+        latest_version=1,
+        title=title,
+        abstract="Abstract",
+        authors="[]",
+        categories='["astro-ph.CO"]',
+        submitted_at=STAMP,
+        created_at=STAMP,
+        updated_at=STAMP,
+    )
+    session.add(paper)
+    session.flush()
+    return paper
+
+
+def _review_fixture(sessions: sessionmaker[Session]) -> int:
+    with sessions.begin() as session:
+        review = Review(
+            period_start="2026-01-01",
+            period_end="2026-01-31",
+            status="done",
+            estimate_papers=3,
+            estimate_low_micros=1_000_000,
+            estimate_high_micros=2_000_000,
+            limit_micros=3_000_000,
+            profile_fingerprint="profile",
+            last_error=None,
+            created_at=STAMP,
+            started_at=STAMP,
+            finished_at=STAMP,
+        )
+        session.add(review)
+        session.flush()
+        direct, other, hidden = (
+            _paper(session, 1, "Direct paper"),
+            _paper(session, 2, "Other paper"),
+            _paper(session, 3, "Hidden paper"),
+        )
+        session.add_all(
+            (
+                Screening(
+                    paper_id=direct.id,
+                    review_id=review.id,
+                    paper_version=1,
+                    rank_similarity=0.8,
+                    score=95,
+                    topic_score=95,
+                    method_score=60,
+                    relation="same_problem",
+                    grp="direct",
+                    reason="Directly studies the topic.",
+                    full_text_read=1,
+                    status="analysed",
+                    created_at=STAMP,
+                    updated_at=STAMP,
+                ),
+                Screening(
+                    paper_id=other.id,
+                    review_id=review.id,
+                    paper_version=1,
+                    rank_similarity=0.7,
+                    score=80,
+                    topic_score=35,
+                    method_score=80,
+                    relation="studies_method",
+                    grp="other",
+                    reason="Tests the method.",
+                    full_text_read=0,
+                    status="scored",
+                    created_at=STAMP,
+                    updated_at=STAMP,
+                ),
+                Screening(
+                    paper_id=hidden.id,
+                    review_id=review.id,
+                    paper_version=1,
+                    rank_similarity=0.1,
+                    score=10,
+                    topic_score=10,
+                    method_score=5,
+                    relation="unrelated",
+                    grp="none",
+                    reason="Outside the profile.",
+                    full_text_read=0,
+                    status="scored",
+                    created_at=STAMP,
+                    updated_at=STAMP,
+                ),
+            )
+        )
+        claim = Claim(text="The effect is real.", source="manual", created_at=STAMP, updated_at=STAMP)
+        session.add(claim)
+        session.flush()
+        version = PaperVersion(paper_id=direct.id, version=1, created_at=STAMP)
+        session.add(version)
+        session.flush()
+        quote = "The effect is real in this experiment"
+        session.add(PaperText(paper_version_id=version.id, source="html", text=f"{quote}.", fetched_at=STAMP))
+        session.add(
+            Verdict(
+                paper_version_id=version.id,
+                claim_id=claim.id,
+                verdict="supports",
+                quote=quote,
+                explanation="The measurement directly tests the claim. Its result agrees with the claim.",
+                model="analyse",
+                stale_reason=None,
+                created_at=STAMP,
+            )
+        )
+        return review.id
+
+
+def _start_form(client: TestClient, **values: str) -> dict[str, str]:
+    return {
+        "csrf_token": csrf_from(client, "/review/start"),
+        "period_start": "2026-01-01",
+        "period_end": "2026-01-31",
+    } | values
+
+
+def test_start_estimate_and_confirmation_require_a_valid_period_and_limit(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _ready_for_review(sessions)
+
+    form = signed_in.get("/review/start")
+    invalid = signed_in.post("/review/start", data=_start_form(signed_in, period_end="2025-12-31"))
+    started = signed_in.post("/review/start", data=_start_form(signed_in))
+
+    assert form.status_code == 200
+    assert "Initial review" in form.text
+    assert invalid.status_code == 422
+    assert "cannot be earlier" in invalid.text
+    assert started.status_code == 303
+    with sessions.begin() as session:
+        review = session.scalar(select(Review))
+        assert review is not None
+        review.status = "awaiting_confirmation"
+        review.estimate_papers = 12
+        review.estimate_low_micros = 1_000_000
+        review.estimate_high_micros = 2_000_000
+        review_id = review.id
+
+    estimate = signed_in.get(f"/review/{review_id}")
+    missing_limit = signed_in.post(
+        f"/review/{review_id}/confirm", data={"csrf_token": csrf_from(signed_in, f"/review/{review_id}"), "limit": ""}
+    )
+    confirmed = signed_in.post(
+        f"/review/{review_id}/confirm",
+        data={"csrf_token": csrf_from(signed_in, f"/review/{review_id}"), "limit": "3.00"},
+    )
+
+    assert "12 papers" in estimate.text
+    assert "$1.00–$2.00" in estimate.text
+    assert missing_limit.status_code == 422
+    assert "one-off review limit is required" in missing_limit.text
+    assert confirmed.status_code == 303
+    with sessions() as session:
+        review = session.get(Review, review_id)
+        assert review is not None and review.status == "running" and review.limit_micros == 3_000_000
+        assert session.scalar(select(Job).where(Job.type == "review_run")) is not None
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("get", "/review/start"),
+        ("post", "/review/start"),
+        ("get", "/review/999"),
+        ("get", "/review/999/status"),
+        ("post", "/review/999/confirm"),
+        ("post", "/review/999/rerun"),
+    ],
+)
+def test_visitor_only_reaches_signin_for_every_review_route(account: TestClient, method: str, path: str) -> None:
+    response = getattr(account, method)(path)
+
+    assert response.status_code == 303
+    assert response.headers["location"].startswith("/signin")
+
+
+def test_review_renders_highlights_groups_hidden_entries_and_saves_feedback(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    review_id = _review_fixture(sessions)
+
+    page = signed_in.get(f"/review/{review_id}")
+
+    assert page.status_code == 200
+    assert page.text.index("Highlights") < page.text.index("Directly related") < page.text.index("Related otherwise")
+    assert "confirms" in page.text
+    assert "The effect is real" in page.text
+    assert "Full text read" in page.text
+    assert "Not relevant (1)" in page.text
+    assert "Hidden paper" in page.text
+    with sessions() as session:
+        screening = session.scalar(select(Screening).where(Screening.review_id == review_id, Screening.grp == "direct"))
+        verdict = session.scalar(select(Verdict))
+        assert screening is not None
+        assert verdict is not None
+        screening_id = screening.id
+        verdict_id = verdict.id
+    marked = signed_in.post(
+        f"/screenings/{screening_id}/feedback",
+        data={"csrf_token": csrf_from(signed_in, f"/review/{review_id}"), "mark": "relevant"},
+        headers={"HX-Request": "true"},
+    )
+    assert marked.status_code == 200
+    agreed = signed_in.post(
+        f"/verdicts/{verdict_id}/feedback",
+        data={"csrf_token": csrf_from(signed_in, f"/review/{review_id}"), "mark": "agree"},
+        headers={"HX-Request": "true"},
+    )
+    assert agreed.status_code == 200
+    with sessions() as session:
+        assert session.scalar(select(Feedback).where(Feedback.screening_id == screening_id)) is not None
+        assert session.scalar(select(Feedback).where(Feedback.verdict_id == verdict_id)) is not None
+
+
+@pytest.mark.parametrize(
+    ("period_start", "period_end", "message"),
+    [
+        ("2026-01-01", "2025-12-31", "cannot be earlier"),
+        ("2026-01-01", "2100-01-01", "cannot be in the future"),
+        ("2025-01-01", "2026-11-01", "limited to 12 months"),
+    ],
+)
+def test_start_rejects_each_invalid_period(
+    signed_in: TestClient, sessions: sessionmaker[Session], period_start: str, period_end: str, message: str
+) -> None:
+    _ready_for_review(sessions)
+    response = signed_in.post(
+        "/review/start", data=_start_form(signed_in, period_start=period_start, period_end=period_end)
+    )
+
+    assert response.status_code == 422
+    assert message in response.text
+    with sessions() as session:
+        assert session.scalars(select(Review)).all() == []
+
+
+@pytest.mark.parametrize(("limit", "message"), [("", "required"), ("0", "positive"), ("-1", "positive")])
+def test_confirmation_rejects_missing_or_non_positive_limits(
+    signed_in: TestClient, sessions: sessionmaker[Session], limit: str, message: str
+) -> None:
+    _ready_for_review(sessions)
+    with sessions.begin() as session:
+        review = Review(
+            period_start="2026-01-01",
+            period_end="2026-01-31",
+            status="awaiting_confirmation",
+            estimate_papers=1,
+            estimate_low_micros=1,
+            estimate_high_micros=2,
+            limit_micros=None,
+            profile_fingerprint=None,
+            last_error=None,
+            created_at=STAMP,
+            started_at=None,
+            finished_at=None,
+        )
+        session.add(review)
+        session.flush()
+        review_id = review.id
+
+    response = signed_in.post(
+        f"/review/{review_id}/confirm",
+        data={"csrf_token": csrf_from(signed_in, f"/review/{review_id}"), "limit": limit},
+    )
+
+    assert response.status_code == 422
+    assert message in response.text
+    with sessions() as session:
+        review = session.get(Review, review_id)
+        assert review is not None and review.status == "awaiting_confirmation"
+
+
+def test_start_explains_missing_onboarding_requirements(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        settings = session.get(Setting, 1)
+        assert settings is not None
+        settings.model_screen = settings.model_analyse = None
+    no_models = signed_in.post("/review/start", data=_start_form(signed_in))
+    assert no_models.status_code == 422
+    assert "model role has no working connection" in no_models.text
+    assert "Connections page" in no_models.text
+
+    with sessions.begin() as session:
+        settings = session.get(Setting, 1)
+        assert settings is not None
+        settings.model_screen = "screen"
+        settings.model_analyse = "analyse"
+    no_interest = signed_in.post("/review/start", data=_start_form(signed_in))
+    assert no_interest.status_code == 422
+    assert "topic or method" in no_interest.text
+
+    _ready_for_review(sessions)
+    with sessions.begin() as session:
+        settings = session.get(Setting, 1)
+        assert settings is not None
+        settings.provider_api_key = None
+    no_key = signed_in.post("/review/start", data=_start_form(signed_in))
+
+    assert no_key.status_code == 422
+    assert "provider and its key" in no_key.text
+
+
+def test_review_ended_at_a_provider_limit_shows_the_reason(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    review_id = _review_fixture(sessions)
+    with sessions.begin() as session:
+        review = session.get(Review, review_id)
+        assert review is not None
+        review.status, review.last_error = "limit_reached", "analysis model sign-in expired"
+
+    page = signed_in.get(f"/review/{review_id}/status").text
+
+    assert "Review limit reached" in page and "analysis model sign-in expired" in page
+
+
+def test_estimate_page_shows_calls_for_a_connection_without_a_per_call_price(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    with sessions.begin() as session:
+        session.add(
+            AIConnection(
+                id=1,
+                kind="api",
+                preset="openai",
+                label="My subscription",
+                base_url=None,
+                api_key="key",
+                cost_class="subscription",
+                status="working",
+                last_error=None,
+                tested_at=None,
+                created_at="2026-01-01T00:00:00Z",
+            )
+        )
+        session.flush()
+        session.add(RoleBinding(role="judging", connection_id=1, model="m", evaluated=1))
+        review = Review(
+            period_start="2026-01-01",
+            period_end="2026-01-31",
+            status="awaiting_confirmation",
+            estimate_papers=80,
+            estimate_low_micros=0,
+            estimate_high_micros=0,
+            created_at="2026-01-01T00:00:00Z",
+        )
+        session.add(review)
+        session.flush()
+        review_id = review.id
+
+    page = signed_in.get(f"/review/{review_id}")
+    fragment = signed_in.get(f"/review/{review_id}/status", headers={"HX-Request": "true"})
+
+    for text in (page.text, fragment.text):
+        assert "About 10 calls for judging through My subscription" in text
+        assert "Estimated cost" not in text

@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% from "components/form_field.html" import form_field %}
+{% block title %}{{ _("Initial review") }} · {{ "arxiv_scrubber" }}{% endblock %}
+{% block content %}
+<section class="page page-review">
+<h1>{{ _("Initial review") }}</h1>
+<p>{{ _("Choose a recent period. We will estimate its paper count and cost before anything starts.") }}</p>
+<p>{{ _("No model call is made on this page. After confirmation, the review appears here as papers are processed. Your first daily digest appears after the next arXiv announcement is processed.") }}</p>
+<form method="post" action="/review/start" class="form-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {{ form_field("period_start", _("From"), values.period_start, errors.get("period_start"), type="date") }}
+  {{ form_field("period_end", _("To"), values.period_end, errors.get("period_end"), type="date") }}
+  <button type="submit">{{ _("Estimate review") }}</button>
+</form>
+</section>
+{% endblock %}

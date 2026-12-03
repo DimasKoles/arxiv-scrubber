@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Review estimate") }} · {{ "arxiv_scrubber" }}{% endblock %}
+{% block content %}
+<section class="page page-review">
+<h1>{{ _("Review estimate") }}</h1>
+<p>{% trans start=review.period_start, end=review.period_end %}{{ start }} to {{ end }}{% endtrans %}</p>
+{% include "review/estimate_status.html" %}
+</section>
+{% endblock %}

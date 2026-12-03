@@ -1,0 +1,7 @@
+{#- EmptyState: a centred sentence and one action link. -#}
+{% macro empty_state(message, action_label=None, action_url=None) %}
+<div class="empty-state">
+  <p>{{ message }}</p>
+  {% if action_label and action_url %}<p><a href="{{ action_url }}">{{ action_label }}</a></p>{% endif %}
+</div>
+{% endmacro %}

@@ -1,0 +1,87 @@
+{#- Plain-language instruction texts per option (preset key) and per connection-test message key. -#}
+{% macro blurb(key) %}
+{%- if key == "gemini" %}{{ _("Recommended. Free, no payment details needed.") }}
+{%- elif key == "openrouter" %}{{ _("One key for many models. You pay per call from prepaid credit.") }}
+{%- elif key == "openai" %}{{ _("Pay per call with your own OpenAI account.") }}
+{%- elif key == "anthropic" %}{{ _("Pay per call with your own Anthropic account.") }}
+{%- elif key == "openrouter_free" %}{{ _("Free fallback. The model changes from request to request.") }}
+{%- else %}{{ _("Any service that speaks the OpenAI chat format, including one you run yourself.") }}
+{%- endif %}
+{% endmacro %}
+
+{% macro steps(key) %}
+{%- if key == "gemini" %}
+<li>{{ _("Open the Google AI Studio key page with the link above and sign in with a Google account.") }}</li>
+<li>{{ _("Press “Create API key” and pick any project (or let it create one).") }}</li>
+<li>{{ _("Copy the key and paste it into the field below. No payment details are needed.") }}</li>
+{%- elif key == "openrouter" %}
+<li>{{ _("Open the OpenRouter keys page with the link above and sign in.") }}</li>
+<li>{{ _("Add a few dollars of credit on the Credits page; calls are paid from it.") }}</li>
+<li>{{ _("Press “Create key”, copy it and paste it into the field below.") }}</li>
+{%- elif key == "openai" %}
+<li>{{ _("Open the OpenAI API keys page with the link above and sign in.") }}</li>
+<li>{{ _("Make sure the account has prepaid credit under Billing; a ChatGPT subscription does not cover API calls.") }}</li>
+<li>{{ _("Press “Create new secret key”, copy it and paste it into the field below.") }}</li>
+{%- elif key == "anthropic" %}
+<li>{{ _("Open the Anthropic Console keys page with the link above and sign in.") }}</li>
+<li>{{ _("Make sure the account has credit under Billing; a Claude subscription does not cover API calls.") }}</li>
+<li>{{ _("Press “Create key”, copy it and paste it into the field below.") }}</li>
+{%- elif key == "openrouter_free" %}
+<li>{{ _("Open the OpenRouter keys page with the link above and sign in. No credit is needed for free models.") }}</li>
+<li>{{ _("Press “Create key”, copy it and paste it into the field below.") }}</li>
+<li>{{ _("Prefer the free Gemini key when you can: its model does not change between requests.") }}</li>
+{%- elif key == "codex_chatgpt" %}
+{%- set command %}<code>{{ "docker compose --profile subscription up -d --build" }}</code>{% endset %}
+<li>{% trans %}Start the optional subscription profile with {{ command }}.{% endtrans %}</li>
+<li>{{ _("If ChatGPT asks, allow device-code sign-in in its security settings.") }}</li>
+<li>{{ _("Press “Start ChatGPT sign-in”, open the provider link, and enter the displayed code. No password is typed into this app.") }}</li>
+{%- else %}
+{%- set suffix %}<code>{{ "/v1" }}</code>{% endset %}
+<li>{% trans %}Find the service’s address for OpenAI-compatible chat (it usually ends in {{ suffix }}) and paste it below.{% endtrans %}</li>
+<li>{{ _("Create an API key in the service’s account settings and paste it below.") }}</li>
+{%- endif %}
+{% endmacro %}
+
+{% macro cost(key) %}
+{%- if key == "gemini" %}{{ _("Free. No payment details needed.") }}
+{%- elif key == "openrouter_free" %}{{ _("Free.") }}
+{%- elif key == "compatible" %}{{ _("Depends on the service; the test reports whether calls cost money.") }}
+{%- elif key == "codex_chatgpt" %}{{ _("Included in the ChatGPT plan; it uses the plan's own limits.") }}
+{%- else %}{{ _("You pay per call from your own account. Calls count against your daily budget.") }}
+{%- endif %}
+{% endmacro %}
+
+{% macro limits(key) %}
+{%- if key == "gemini" %}{{ _("The free tier allows a limited number of requests per minute and per day. When it is used up, work waits and continues when the limit resets.") }}
+{%- elif key == "openrouter_free" %}{{ _("Free models have small per-minute and per-day request limits. When they are used up, work waits.") }}
+{%- elif key == "compatible" %}{{ _("Whatever the service sets.") }}
+{%- elif key == "codex_chatgpt" %}{{ _("ChatGPT plan limits. Work waits when the limit is used up or sign-in expires.") }}
+{%- else %}{{ _("Your credit balance and the provider’s rate limits. When credit runs out, work waits until you add more.") }}
+{%- endif %}
+{% endmacro %}
+
+{% macro policy(key) %}
+{%- if key == "gemini" %}{{ _("On the free tier Google may keep what is sent and use it to improve its products, including human review. Do not send anything you could not share with Google.") }}
+{%- elif key == "openrouter_free" %}{{ _("Free models may keep and train on what is sent. Which model answers can change from request to request, and each has its own policy.") }}
+{%- elif key == "openrouter" %}{{ _("OpenRouter passes your text to the model’s provider, whose own policy applies; many keep prompts for a short time, and some paid models do not train on them.") }}
+{%- elif key == "openai" %}{{ _("OpenAI states that API data is not used for training by default, but it may be kept for a limited time for abuse monitoring.") }}
+{%- elif key == "anthropic" %}{{ _("Anthropic states that API data is not used for training by default, but it may be kept for a limited time for safety checks.") }}
+{%- elif key == "codex_chatgpt" %}{{ _("The official Codex CLI receives the prompt in its isolated container. It has no access to this app's data volume.") }}
+{%- else %}{{ _("Whoever runs the service decides what is kept or used for training; check its policy.") }}
+{%- endif %}
+{% endmacro %}
+
+{% macro error(key) %}
+{%- if key == "connection.error.bad_key" %}{{ _("The provider did not accept this key. Copy it again from the key page, make sure nothing is cut off, and test again.") }}
+{%- elif key == "connection.error.no_credit" %}{{ _("The account has no credit left. Add credit on the provider’s billing page, then press Test again.") }}
+{%- elif key == "connection.error.free_limit_used" %}{{ _("The free limit is used up for now. Wait until it resets (usually within a day), or pick another option.") }}
+{%- elif key == "connection.error.model_unavailable" %}{{ _("The provider does not offer the model this option needs, or the address is wrong. Check the address, or pick another option.") }}
+{%- elif key == "connection.error.no_answer" %}{{ _("The provider did not answer in time. Check your internet connection and the address, then press Test again.") }}
+{%- elif key == "connection.error.bad_reply" %}{{ _("The model answered in a form the app cannot use. Pick another option or another model.") }}
+{%- elif key == "connection.error.no_known_price" %}{{ _("The app cannot tell what this provider charges, so it cannot keep your budget safe. Pick another option.") }}
+{%- elif key == "connection.error.budget_reached" %}{{ _("Today’s budget is already used up, so the test call was not made. Raise the budget in Settings or test again tomorrow.") }}
+{%- elif key == "connection.error.cli_not_running" %}{{ _("The subscription runner is not running. Start it with the command in the steps, then try again.") }}
+{%- elif key == "connection.error.sign_in_expired" %}{{ _("The ChatGPT sign-in has expired. Start sign-in again, then test it.") }}
+{%- else %}{{ _("The test did not pass. Check the key and try again.") }}
+{%- endif %}
+{% endmacro %}

@@ -1,0 +1,77 @@
+{% from "connections/texts.html" import steps, cost, limits, policy, error as error_text %}
+<div id="popup-box" class="popup" role="dialog" aria-modal="true" aria-labelledby="popup-title">
+  <h2 id="popup-title">{{ title }}</h2>
+  {% if preset.key == "openrouter_free" %}
+  <p class="banner banner-warning" role="note">{{ _("The model that answers changes from request to request, and free models may keep or train on what is sent.") }}</p>
+  {% endif %}
+  {% if preset.key_page_url %}
+  {% set key_page_link %}<a href="{{ preset.key_page_url }}" target="_blank" rel="noopener noreferrer">{{ preset.key_page_url }}</a>{% endset %}
+  <p>{% trans %}Key page: {{ key_page_link }}{% endtrans %}</p>
+  {% endif %}
+  <ol class="steps">{{ steps(preset.key) }}</ol>
+  <dl class="consent">
+    <dt>{{ _("Cost") }}</dt><dd>{{ cost(preset.key) }}</dd>
+    <dt>{{ _("Limits") }}</dt><dd>{{ limits(preset.key) }}</dd>
+    <dt>{{ _("Your data") }}</dt><dd>{{ policy(preset.key) }}</dd>
+  </dl>
+  {% if preset.key == "codex_chatgpt" %}
+    <p class="banner banner-warning" role="note">{{ _("Experimental: Codex apply_patch can use the sign-in and shared-secret files as a read oracle (ARXI-158).") }}</p>
+    {% if device_code is not none %}
+    {% set sign_in_link %}<a href="{{ device_code.url }}" target="_blank" rel="noopener noreferrer">{{ _("the OpenAI sign-in page") }}</a>{% endset %}
+    {% set sign_in_code %}<strong>{{ device_code.code }}</strong>{% endset %}
+    <p class="banner banner-info" role="status">{% trans %}Open {{ sign_in_link }} and enter code {{ sign_in_code }}. This page checks when it is complete.{% endtrans %}</p>
+    <div hx-get="/connections/{{ connection_id }}/codex-status?device_url={{ device_code.url | urlencode }}&amp;device_code={{ device_code.code | urlencode }}" hx-trigger="load delay:2s, every 3s" hx-target="#popup-box" hx-swap="outerHTML"></div>
+    {% elif result is none %}
+    <form method="post" action="/connections/codex/start" hx-post="/connections/codex/start" hx-target="#popup-box" hx-swap="outerHTML">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit">{{ _("Start ChatGPT sign-in") }}</button>
+      <button type="button" class="button-secondary" onclick="document.getElementById('popup-box').remove()">{{ _("Close") }}</button>
+    </form>
+    {% endif %}
+  {% else %}
+  <form method="post" action="/connections" hx-post="/connections" hx-target="#popup-box" hx-swap="outerHTML">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="preset" value="{{ preset.key }}">
+    <div class="field">
+      <label for="label">{{ _("Name") }}</label>
+      <input id="label" name="label" type="text" value="{{ label }}" maxlength="80" placeholder="{{ title }}">
+    </div>
+    {% if preset.base_url is none %}
+    <div class="field">
+      <label for="base_url">{{ _("Address") }}</label>
+      <input id="base_url" name="base_url" type="url" value="{{ base_url }}" placeholder="https://…/v1" required>
+    </div>
+    {% endif %}
+    <div class="field">
+      <label for="api_key">{{ _("Key") }}</label>
+      <input id="api_key" name="api_key" type="password" value="" autocomplete="off" required>
+    </div>
+    <button type="submit">{{ _("Test") }}</button>
+    <button type="button" class="button-secondary" onclick="document.getElementById('popup-box').remove()">{{ _("Close") }}</button>
+  </form>
+  {% endif %}
+  <div id="test-result" aria-live="polite">
+    {% if error %}
+    <p class="banner banner-error" role="alert">{{ error }}</p>
+    {% elif result is not none and result.ok %}
+    <p class="banner banner-info" role="status">{{ _("It works. The model %(model)s answered.", model=result.model) }}
+      {% if result.cost_class == "free" %}{{ _("Calls through this connection are free.") }}
+      {% elif result.cost_class == "subscription" %}{{ _("Calls use the subscription's own limits and do not count against your money budget.") }}
+      {% else %}{{ _("Calls cost money and count against your daily budget.") }}{% if preset.key == "gemini" %} {{ _("The key itself is free; its calls are counted only as a safety cap in case billing is turned on for it.") }}{% endif %}
+      {% endif %}</p>
+    <p><a href="/connections/roles">{{ _("Choose which models read and judge") }}</a></p>
+    {% elif result is not none %}
+    <p class="banner banner-error" role="alert">{{ result.detail if result.detail else error_text(result.error) }}</p>
+    <p>{{ _("This connection is saved as not working; nothing that already works was changed.") }}
+      <button type="submit" form="retest-{{ connection_id }}">{{ _("Test again") }}</button></p>
+    {% if preset.key == "codex_chatgpt" %}<form id="retest-{{ connection_id }}" method="post" action="/connections/codex/start"
+          hx-post="/connections/codex/start" hx-target="#popup-box" hx-swap="outerHTML">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    </form>{% else %}<form id="retest-{{ connection_id }}" method="post" action="/connections/{{ connection_id }}/test"
+          hx-post="/connections/{{ connection_id }}/test" hx-target="#popup-box" hx-swap="outerHTML">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    </form>
+    {% endif %}
+    {% endif %}
+  </div>
+</div>

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>arxiv_scrubber design system</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <main>
+    <h1>Design system</h1>
+    <p>Static reference for the shared tokens and component states. Your system colour preference selects the light or dark token set.</p>
+
+    <section aria-labelledby="tokens">
+      <h2 id="tokens">Tokens</h2>
+      <div class="paper-entry">
+        <p><strong>Colour roles:</strong> canvas, surface, muted surface, text, muted text, primary, link, border, focus, danger, warning, success, information, and the four verdict roles.</p>
+        <p><strong>Type:</strong> xs, sm, base, lg, xl, 2xl. <strong>Space:</strong> 1, 2, 3, 4, 5, 6, 8. <strong>Radius:</strong> sm, md, lg. <strong>Motion:</strong> fast and standard.</p>
+      </div>
+    </section>
+
+    <section aria-labelledby="feedback">
+      <h2 id="feedback">Feedback and field states</h2>
+      <p class="banner banner-info" role="status"><svg class="banner-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 9v4m0 4h.01M10.3 3.9 2.8 17a2 2 0 0 0 1.7 3h15a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg><span>Informational status</span></p>
+      <p class="banner banner-warning" role="status"><svg class="banner-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 9v4m0 4h.01M10.3 3.9 2.8 17a2 2 0 0 0 1.7 3h15a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg><span>Warning status</span></p>
+      <p class="banner banner-error" role="alert"><svg class="banner-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 9v4m0 4h.01M10.3 3.9 2.8 17a2 2 0 0 0 1.7 3h15a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg><span>Error status</span></p>
+      <div class="field"><label for="styleguide-name">Default field</label><input id="styleguide-name" value="Researcher"></div>
+      <div class="field field-error"><label for="styleguide-error">Field with error</label><input id="styleguide-error" value=""><p class="error-text">A value is required.</p></div>
+    </section>
+
+    <section aria-labelledby="content">
+      <h2 id="content">Research content</h2>
+      <section class="group group-direct"><div class="group-heading"><svg class="group-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg><h2>Directly related</h2></div>
+        <article class="paper-entry"><span class="score">Topic 84 · Method 76</span><h3><a href="#paper">Paper entry title</a></h3><p>arXiv: 2611.01234 <span class="badge badge-running">running</span></p><p class="reason">A concise rationale keeps the ranked result readable.</p><div class="feedback"><button aria-pressed="true">Relevant</button><button aria-pressed="false">Not relevant</button></div></article>
+      </section>
+      <section class="verdict-card verdict-supports"><p class="claim">A claim supported by quoted evidence</p><p><span class="badge badge-supports"><svg class="badge-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>supports</span> <small>paper version v2</small></p><blockquote>Quoted evidence has a distinct, comfortable reading measure.</blockquote></section>
+      <section class="verdict-card verdict-contradicts"><p class="claim">Contradicts</p><p><span class="badge badge-contradicts">contradicts</span></p></section>
+      <section class="verdict-card verdict-extends"><p class="claim">Extends</p><p><span class="badge badge-extends">extends</span></p></section>
+      <section class="verdict-card verdict-unclear"><p class="claim">Unclear</p><p><span class="badge badge-unclear">unclear</span></p></section>
+    </section>
+
+    <section class="empty-state"><h2>Empty state</h2><p>A concise explanation and a single action appear here.</p><p><a href="#action">Continue to setup</a></p></section>
+    <form class="proposal-list"><h2>Proposal list</h2><label><input type="checkbox" checked> First proposed claim</label><label><input type="checkbox"> Second proposed claim</label><button type="submit">Confirm selected</button></form>
+  </main>
+</body>
+</html>

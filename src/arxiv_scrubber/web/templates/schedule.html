@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Run schedule — arxiv_scrubber") }}{% endblock %}
+{% block content %}
+<section class="page page-schedule">
+<h1>{{ _("Run schedule") }}</h1>
+<p>{{ _("Choose when the digest may use a paid, free, or subscription connection.") }}</p>
+<ol class="progress-steps" aria-label="{{ _("Schedule progress") }}">
+  <li>{{ _("Choose times") }}</li><li>{{ _("Save schedule") }}</li><li>{{ _("Review next planned run") }}</li>
+</ol>
+<form method="post" action="/schedule" id="schedule-form" class="form-card"{% if browser_time_zone_prefill %} data-browser-time-zone-prefill="true"{% endif %}>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <fieldset>
+    <legend>{{ _("Daily run times") }}</legend>
+    <p id="run_times-error" class="field-error">{{ errors.get("run_times", "") }}</p>
+    {% for index in range(4) %}
+    <div class="field">
+      <label for="run-time-{{ index }}">{% if index == 0 %}{{ _("Run time %(number)s (required)", number=index + 1) }}{% else %}{{ _("Run time %(number)s", number=index + 1) }}{% endif %}</label>
+      <input id="run-time-{{ index }}" name="run_times[]" type="time" value="{{ values["run_times"][index] if index < values["run_times"]|length else "" }}"{% if index == 0 %} required{% endif %}>
+    </div>
+    {% endfor %}
+  </fieldset>
+  <div class="field">
+    <label for="time_zone">{{ _("Time zone") }}</label>
+    <input id="time_zone" name="time_zone" type="text" value="{{ values["time_zone"] }}" required>
+    {% if errors.get("time_zone") %}<p id="time_zone-error" class="field-error">{{ errors["time_zone"] }}</p>{% endif %}
+  </div>
+  <button type="submit">{{ _("Save schedule") }}</button>
+</form>
+
+<section>
+  <h2>{{ _("Next planned run") }}</h2>
+  <p>{{ next_run }}</p>
+  <form method="post" action="/schedule/run-now">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit">{{ _("Run now") }}</button>
+  </form>
+</section>
+
+<section>
+  <h2>{{ _("arXiv publication schedule") }}</h2>
+  <p>{{ _("arXiv announces Sunday through Thursday evenings at 20:00 US Eastern.") }}</p>
+  <p>{{ _("The feed usually refreshes after midnight US Eastern. There are no announcements on Friday or Saturday evenings.") }}</p>
+  <p><a href="{{ availability_url }}">{{ _("Holidays can shift this schedule; check arXiv availability.") }}</a></p>
+  <ul>
+    {% for publication in publications %}
+    <li>{{ _("Announcement: %(announced)s; feed: %(feed)s", announced=publication.announced, feed=publication.feed) }}</li>
+    {% endfor %}
+  </ul>
+</section>
+
+<script>
+  (() => {
+    const form = document.getElementById("schedule-form");
+    if (!form || form.dataset.browserTimeZonePrefill !== "true") return;
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const zoneInput = document.getElementById("time_zone");
+    if (!zone || !zoneInput) return;
+    const formatter = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: zone });
+    form.querySelectorAll('input[name="run_times[]"]').forEach((input) => {
+      if (!input.value) return;
+      const [hour, minute] = input.value.split(":").map(Number);
+      const instant = new Date();
+      instant.setUTCHours(hour, minute, 0, 0);
+      input.value = formatter.format(instant);
+    });
+    zoneInput.value = zone;
+  })();
+</script>
+</section>
+{% endblock %}

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Trimmed from https://rss.arxiv.org/rss/cs.AI captured 2026-11-26. -->
+<rss xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0">
+  <channel>
+    <title>cs.AI updates on arXiv.org</title>
+    <pubDate>Thu, 26 Nov 2026 00:00:00 -0500</pubDate>
+    <item>
+      <title>Context Scaling: A New Frontier of AI Scaling</title>
+      <link>https://arxiv.org/abs/2611.33160</link>
+      <description>arXiv:2611.33160v1 Announce Type: new
+Abstract: Many failures of deployed AI arise not from weak inference but from a mismatch between the state a task depends on and the context available when the system acts. Relevant user state, repository revisions, tool traces, sensor readings, or environment changes may be unavailable, distorted, or poorly selected. We call the effort to reduce this bottleneck context scaling.</description>
+      <guid isPermaLink="false">oai:arXiv.org:2611.33160v1</guid>
+      <category>cs.AI</category>
+      <pubDate>Thu, 26 Nov 2026 00:00:00 -0500</pubDate>
+      <arxiv:announce_type>new</arxiv:announce_type>
+      <dc:creator>Xipeng Qiu</dc:creator>
+    </item>
+    <item>
+      <title>Constraint-Aware Test-Time Scoring for LLM and VLM Candidate Selection</title>
+      <link>https://arxiv.org/abs/2611.33161</link>
+      <description>arXiv:2611.33161v1 Announce Type: new
+Abstract: When an LLM or VLM produces several candidate answers, picking the best one usually relies on the model's own confidence, a learned judge model, or a domain check. Each has a known weakness: an answer can be fluent but insecure, mathematically plausible but physically infeasible, or rated highly by a judge while quietly breaking a task requirement.</description>
+      <guid isPermaLink="false">oai:arXiv.org:2611.33161v1</guid>
+      <category>cs.AI</category>
+      <pubDate>Thu, 26 Nov 2026 00:00:00 -0500</pubDate>
+      <arxiv:announce_type>new</arxiv:announce_type>
+      <dc:creator>Rangarajan Ramesh, Yongchao Huang</dc:creator>
+    </item>
+  </channel>
+</rss>

@@ -1,0 +1,20 @@
+{#- PaperEntry: one ranked row. entry has paper_id, arxiv_id, title, reason, score (None = ranked only),
+    status (label or None), screening_id and mark. topic_score and method_score (None without two-axis judging)
+    replace the single score. -#}
+{% from "components/status_badge.html" import status_badge %}
+{% from "components/feedback_buttons.html" import feedback_buttons %}
+{% macro paper_entry(entry, csrf_token) %}
+<article class="paper-entry">
+  {% if entry.topic_score is not none and entry.method_score is not none %}
+  <span class="score">{% trans topic=entry.topic_score, method=entry.method_score %}Topic {{ topic }} · Method {{ method }}{% endtrans %}</span>
+  {% else %}
+  <span class="score">{{ entry.score if entry.score is not none else entry.shown_score }}{% if entry.score is none %} {{ status_badge("ranked only") }}{% endif %}</span>
+  {% endif %}
+  <h3><a href="/papers/{{ entry.paper_id }}">{{ entry.title }}</a></h3>
+  <p><a href="https://arxiv.org/abs/{{ entry.arxiv_id }}" rel="noopener noreferrer">{% trans id=entry.arxiv_id %}arXiv:{{ id }}{% endtrans %}</a>
+    {% if entry.status %}{{ status_badge(entry.status) }}{% endif %}</p>
+  {% if entry.reason %}<p class="reason">{{ entry.reason }}</p>{% endif %}
+  {{ feedback_buttons("screening-" ~ entry.screening_id, "/screenings/" ~ entry.screening_id,
+                      (("relevant", _("Relevant")), ("not_relevant", _("Not relevant"))), entry.mark, csrf_token) }}
+</article>
+{% endmacro %}
