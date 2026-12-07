@@ -256,7 +256,7 @@ def test_setup_creates_the_account_once_then_404(client: TestClient, sessions: s
         assert session.scalars(select(ProfileCategory.category)).all() == ["astro-ph.CO"]
         setting = session.get(Setting, 1)
         assert setting is not None
-        assert setting.provider_base_url == "https://api.example.test/v1"
+        assert setting.provider_base_url is None
         assert setting.daily_budget_micros == 2_000_000
     assert client.get("/").status_code == 200  # signed in by setup
     client.cookies.clear()
@@ -270,17 +270,13 @@ def test_setup_creates_the_account_once_then_404(client: TestClient, sessions: s
         assert researcher.username == "researcher"
 
 
-def test_setup_stores_the_default_models(client: TestClient, sessions: sessionmaker[Session]) -> None:
+def test_setup_does_not_store_legacy_default_models(client: TestClient, sessions: sessionmaker[Session]) -> None:
     complete_setup(client)
 
     with sessions() as session:
         settings = session.get(Setting, 1)
         assert settings is not None
-        assert (settings.model_screen, settings.model_analyse, settings.model_extract) == (
-            "openai/gpt-6.1-terra",
-            "openai/gpt-6.1-terra",
-            "anthropic/claude-haiku-5.5",
-        )
+        assert (settings.model_screen, settings.model_analyse, settings.model_extract) == (None, None, None)
 
 
 @pytest.mark.parametrize(
@@ -289,7 +285,6 @@ def test_setup_stores_the_default_models(client: TestClient, sessions: sessionma
         ({"password_confirm": "different password!"}, "password_confirm"),
         ({"password": "short", "password_confirm": "short"}, "password"),
         ({"categories[]": ""}, "categories"),
-        ({"provider_base_url": "ftp://example.test"}, "provider_base_url"),
         ({"username": "  "}, "username"),
     ],
 )
@@ -302,8 +297,6 @@ def test_setup_validation_re_renders_with_422_and_saves_nothing(
         "username": "researcher",
         "password": PASSWORD,
         "password_confirm": PASSWORD,
-        "provider_base_url": "https://api.example.test/v1",
-        "provider_api_key": "sk-secret-key",
         "categories[]": "astro-ph.CO",
     } | changes
     response = client.post("/setup", data=data)
@@ -411,3 +404,11 @@ def test_signed_in_home_renders_navigation_without_secrets(signed_in: TestClient
     for label in ("Digest", "Search", "Profile", "Claims", "Drafts", "Feedback", "Settings", "Status", "Sign out"):
         assert label in page
     assert "sk-secret-key" not in page
+
+
+def test_language_switcher_uses_language_names(signed_in: TestClient) -> None:
+    page = signed_in.get("/").text
+
+    assert ">English<" in page
+    assert ">Українська<" in page
+    assert ">Русский<" in page

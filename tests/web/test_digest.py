@@ -105,6 +105,17 @@ def test_digest_shows_processing_and_unavailable_and_no_announcement_states(
     assert "No announcement today" in absent_day.text
 
 
+def test_digest_marks_days_restored_from_the_export_api(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        announcement = _announcement("2026-11-27")
+        announcement.source = "backfill"
+        session.add(announcement)
+
+    response = signed_in.get("/digest/2026-11-27")
+
+    assert "This day was restored from arXiv search" in response.text
+
+
 def test_digest_marks_both_budget_limited_states(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
     with sessions.begin() as session:
         announcement = _announcement("2026-11-27")

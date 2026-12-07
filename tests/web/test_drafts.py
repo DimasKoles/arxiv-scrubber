@@ -21,7 +21,7 @@ from arxiv_scrubber.adapters.store.models import (
     RoleBinding,
 )
 
-from .web_helpers import csrf_from
+from .web_helpers import add_working_connection, csrf_from
 
 PDF = b"%PDF-1.4\n% not really readable\n"
 
@@ -40,6 +40,7 @@ def _draft_id(response: object) -> int:
 def test_upload_stores_the_draft_and_explains_that_consent_is_needed(
     signed_in: TestClient, sessions: sessionmaker[Session], config: object
 ) -> None:
+    add_working_connection(sessions)
     response = _upload(signed_in)
 
     assert response.status_code == 303  # type: ignore[attr-defined]

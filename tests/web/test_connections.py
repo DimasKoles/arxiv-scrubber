@@ -86,6 +86,8 @@ def test_cards_are_listed_in_order_with_the_free_gemini_key_recommended(signed_i
     assert 'hx-get="/connections/new/codex_chatgpt"' not in text
     assert text.index("Advanced") < text.index("Other compatible endpoint")
     assert CARD_ORDER[0] == "gemini"
+    assert "Step 2 of 3: connect a model" in text
+    assert "Free Gemini key" in text
 
 
 def test_codex_wizard_is_hidden_and_its_routes_are_not_found_without_the_experimental_flag(
@@ -149,10 +151,8 @@ def test_chatgpt_wizard_uses_device_sign_in_and_tests_the_subscription(
     instructions = signed_in.get("/connections/new/codex_chatgpt", headers={"HX-Request": "true"})
     assert "docker compose --profile subscription up -d --build" in instructions.text
     assert "device-code sign-in in its security settings" in instructions.text
-    assert (
-        "Experimental: Codex apply_patch can use the sign-in and shared-secret files as a read oracle (ARXI-158)"
-        in instructions.text
-    )
+    assert "Experimental: the Codex tool could read the saved sign-in file." in instructions.text
+    assert "ARXI-158" not in instructions.text
     started = signed_in.post("/connections/codex/start", data={"csrf_token": csrf_from(signed_in, "/connections")})
     assert "ABCD-EFGH" in started.text and "auth.openai.example/device" in started.text
     connection = _connections(sessions)[0]
@@ -303,6 +303,7 @@ def test_a_working_test_says_which_model_answered_what_it_costs_and_binds_the_de
     assert response.status_code == 200
     assert "It works." in response.text and f"The model {HAIKU} answered." in response.text
     assert "Calls cost money" in response.text
+    assert "Step 3 of 3: build your research profile." in response.text
     assert KEY not in response.text
     [connection] = _connections(sessions)
     assert (connection.label, connection.status, connection.cost_class) == ("My router", "working", "priced")

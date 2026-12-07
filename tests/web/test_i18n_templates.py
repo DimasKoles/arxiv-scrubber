@@ -119,7 +119,7 @@ def test_setup_and_its_validation_errors_are_translated(client: TestClient) -> N
     page = client.get("/setup")
     assert _unprefixed(page.text) == []
 
-    failed = _post(client, "/setup", "/setup", username=" ", password="short", provider_base_url="ftp://x")  # noqa: S106
+    failed = _post(client, "/setup", "/setup", username=" ", password="short")  # noqa: S106
     assert failed.status_code == 422
     assert f"{MARK}Enter a username.»" in failed.text
     assert f"{MARK}Use at least 12 characters.»" in failed.text

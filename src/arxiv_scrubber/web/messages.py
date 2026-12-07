@@ -45,10 +45,8 @@ MESSAGE_TEXTS: Mapping[str, str | tuple[str, str]] = {
     "review.limit_precision": "The one-off review limit may have at most two decimal places.",
     "review.finished_only": "Only a finished review can be run again.",
     "review.awaiting_confirmation": "This review is not waiting for confirmation.",
-    "review.provider_required": (
-        "Enter the language-model provider and its key in the settings before starting a review."
-    ),
-    "review.models_required": "Choose the language models in the settings before starting a review.",
+    "review.provider_required": ("Connect a model on the Connections page before starting a review."),
+    "review.models_required": "Choose the language models on the Connections page before starting a review.",
     "review.interest_required": "Add at least one topic or method to your interest profile before starting a review.",
     "review.active": "Another review is still in progress. Wait for it to finish.",
     "review.transition_invalid": "This review cannot move to that state.",
@@ -128,8 +126,8 @@ _EXTRACTED_MESSAGES = (
     _("The one-off review limit may have at most two decimal places."),
     _("Only a finished review can be run again."),
     _("This review is not waiting for confirmation."),
-    _("Enter the language-model provider and its key in the settings before starting a review."),
-    _("Choose the language models in the settings before starting a review."),
+    _("Connect a model on the Connections page before starting a review."),
+    _("Choose the language models on the Connections page before starting a review."),
     _("Add at least one topic or method to your interest profile before starting a review."),
     _("Another review is still in progress. Wait for it to finish."),
     _("This review cannot move to that state."),

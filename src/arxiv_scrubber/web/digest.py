@@ -140,6 +140,8 @@ def _context(session: Session, announce_date: str) -> dict[str, object]:
         and any(
             entry.status in {"ranked only — budget reached", "screened only — budget reached"} for entry in entries
         ),
+        "restored_from_search": state == "ready"
+        and any(announcement.source == "backfill" for announcement in announcements),
     }
 
 

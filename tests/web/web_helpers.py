@@ -5,6 +5,9 @@ from __future__ import annotations
 from re import search
 
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session, sessionmaker
+
+from arxiv_scrubber.adapters.store.models import AIConnection, RoleBinding
 
 PASSWORD = "correct horse battery"  # noqa: S105
 
@@ -25,9 +28,32 @@ def complete_setup(client: TestClient) -> None:
             "username": "researcher",
             "password": PASSWORD,
             "password_confirm": PASSWORD,
-            "provider_base_url": "https://api.example.test/v1",
-            "provider_api_key": "sk-secret-key",
             "categories[]": "astro-ph.CO",
         },
     )
     assert response.status_code == 303
+
+
+def add_working_connection(sessions: sessionmaker[Session]) -> None:
+    """Add the roles that setup previously initialized through legacy settings."""
+    with sessions.begin() as session:
+        connection = AIConnection(
+            kind="api",
+            preset="openai",
+            label="api.example.test",
+            base_url="https://api.example.test/v1",
+            api_key="key",
+            cost_class="priced",
+            status="working",
+            last_error=None,
+            tested_at=None,
+            created_at="2026-01-01T00:00:00Z",
+        )
+        session.add(connection)
+        session.flush()
+        session.add_all(
+            [
+                RoleBinding(role="reading", connection_id=connection.id, model="reader", evaluated=1),
+                RoleBinding(role="judging", connection_id=connection.id, model="judge", evaluated=1),
+            ]
+        )

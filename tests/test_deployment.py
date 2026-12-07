@@ -11,6 +11,12 @@ from pathlib import Path
 import pytest
 
 
+def test_compose_declares_a_stable_project_name() -> None:
+    compose = (Path(__file__).parents[1] / "compose.yaml").read_text(encoding="utf-8")
+
+    assert compose.startswith("name: arxiv-scrubber\n")
+
+
 def test_runtime_image_includes_staged_sql_migrations() -> None:
     """The web image carries the SQL files required by every Alembic revision."""
     dockerfile = (Path(__file__).parents[1] / "Dockerfile").read_text(encoding="utf-8")

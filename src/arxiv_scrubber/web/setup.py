@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 import secrets
 from typing import Annotated
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
@@ -15,7 +14,6 @@ from sqlalchemy.orm import Session
 
 from arxiv_scrubber.adapters.store.db import utcnow_iso
 from arxiv_scrubber.adapters.store.models import ProfileCategory, Researcher, Setting
-from arxiv_scrubber.config import DEFAULT_MODEL_ANALYSE, DEFAULT_MODEL_EXTRACT, DEFAULT_MODEL_SCREEN
 from arxiv_scrubber.domain.errors import ProfileInvalid
 from arxiv_scrubber.domain.profile import validate_profile
 from arxiv_scrubber.i18n import is_supported
@@ -40,7 +38,6 @@ def _validate(
     username: str,
     password: str,
     password_confirm: str,
-    provider_base_url: str,
     categories: list[str],
     *,
     require_password: bool,
@@ -56,9 +53,6 @@ def _validate(
         ) % {"count": MIN_PASSWORD_LENGTH}
     elif require_password and password != password_confirm:
         errors["password_confirm"] = _("The passwords do not match.")  # noqa: S105
-    url = urlsplit(provider_base_url.strip())
-    if url.scheme not in ("http", "https") or not url.netloc:
-        errors["provider_base_url"] = _("Enter an http:// or https:// address.")
     try:
         validate_profile(categories, [], [])
     except ProfileInvalid as error:
@@ -85,8 +79,6 @@ def setup(
     username: Annotated[str, Form()] = "",
     password: Annotated[str, Form()] = "",
     password_confirm: Annotated[str, Form()] = "",
-    provider_base_url: Annotated[str, Form()] = "",
-    provider_api_key: Annotated[str, Form()] = "",
     categories: Annotated[list[str] | None, Form(alias="categories[]")] = None,
 ) -> Response:
     """Create the account, the settings row and the subscribed categories, then sign in."""
@@ -98,12 +90,11 @@ def setup(
         username,
         password,
         password_confirm,
-        provider_base_url,
         codes,
         require_password=not local_development,
     )
     if errors:
-        values = {"username": username, "provider_base_url": provider_base_url, "categories": " ".join(codes)}
+        values = {"username": username, "categories": " ".join(codes)}
         return render(request, "setup.html", status_code=422, values=values, errors=errors)
     now = utcnow_iso()
     cookie_language = request.cookies.get("lang")
@@ -119,11 +110,6 @@ def setup(
     session.execute(
         insert(Setting).values(
             id=1,
-            provider_base_url=provider_base_url.strip(),
-            provider_api_key=provider_api_key or None,
-            model_screen=DEFAULT_MODEL_SCREEN,
-            model_analyse=DEFAULT_MODEL_ANALYSE,
-            model_extract=DEFAULT_MODEL_EXTRACT,
             updated_at=now,
         )
     )
@@ -135,4 +121,4 @@ def setup(
         _no_researcher(session)  # a concurrent setup won the race: 404; any other violation is a bug
         raise
     start_session(request, researcher, "UTC", local_development=local_development)
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse("/connections", status_code=303)

@@ -107,6 +107,7 @@ class Announcement(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     announce_date: Mapped[str] = mapped_column(Text)
     category: Mapped[str] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(Text, default="rss")
     status: Mapped[str] = mapped_column(Text)
     attempts: Mapped[int] = mapped_column(Integer)
     last_error: Mapped[str | None] = mapped_column(Text)

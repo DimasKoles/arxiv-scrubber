@@ -5,7 +5,7 @@
   <input type="hidden" name="next" value="{{ next_path }}">
   <label for="language">{{ _("Language") }}</label>
   <select id="language" name="lang" onchange="this.form.submit()">
-    {% for option in languages %}<option value="{{ option }}"{% if option == lang %} selected{% endif %}>{{ option }}</option>{% endfor %}
+    {% for option in languages %}<option value="{{ option }}"{% if option == lang %} selected{% endif %}>{{ {"en": _("English"), "uk": _("Українська"), "ru": _("Русский")}[option] }}</option>{% endfor %}
   </select>
   <button type="submit">{{ _("Change language") }}</button>
 </form>

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from arxiv_scrubber.adapters.store.models import AIConnection, Job, Paper, RoleBinding, Screening, Search
 
-from .web_helpers import csrf_from
+from .web_helpers import add_working_connection, csrf_from
 
 
 def _form(client: TestClient, **values: str) -> dict[str, str]:
@@ -37,6 +37,7 @@ def test_long_period_is_rejected_without_creating_a_search(
 def test_search_result_renders_ranked_entries_and_polls_while_running(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
+    add_working_connection(sessions)
     response = signed_in.post("/search", data=_form(signed_in))
     assert response.status_code == 303
     assert response.headers["location"] == "/search/1"
@@ -88,6 +89,7 @@ def test_search_result_renders_ranked_entries_and_polls_while_running(
 
 
 def test_failed_search_renders_partial_ranked_entries(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    add_working_connection(sessions)
     response = signed_in.post("/search", data=_form(signed_in))
     assert response.status_code == 303
 
@@ -134,6 +136,7 @@ def test_search_result_uses_the_same_groups_and_scores_as_the_review(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
     """AC-14: on-demand search results are grouped by topic and method score."""
+    add_working_connection(sessions)
     assert signed_in.post("/search", data=_form(signed_in)).status_code == 303
     stamp = "2026-01-02T00:00:00Z"
     with sessions.begin() as session:
@@ -196,6 +199,7 @@ def test_search_result_uses_the_same_groups_and_scores_as_the_review(
 def test_search_result_lists_model_scored_rows_before_ranked_only_rows_in_similarity_order(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
+    add_working_connection(sessions)
     signed_in.post("/search", data=_form(signed_in))
     stamp = "2026-01-02T00:00:00Z"
     with sessions.begin() as session:
@@ -243,6 +247,7 @@ def test_search_result_lists_model_scored_rows_before_ranked_only_rows_in_simila
 def test_search_ended_at_a_provider_limit_says_so_and_can_be_rerun(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
+    add_working_connection(sessions)
     assert signed_in.post("/search", data=_form(signed_in)).status_code == 303
     with sessions.begin() as session:
         search = session.get(Search, 1)

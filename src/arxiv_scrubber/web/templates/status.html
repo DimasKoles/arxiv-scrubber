@@ -10,7 +10,7 @@
   {% if announcements %}
   <ul>
     {% for line in announcements %}
-    <li>{{ line.category }} {{ line.announce_date }} — {% if line.delay %}{{ _("ready in %(delay)s", delay=line.delay) }}{% else %}{{ status_label(line.status) }}{% endif %}{% if line.note %} — {{ line.note }}{% endif %}</li>
+    <li>{{ line.category }} {{ line.announce_date }} — {% if line.delay %}{{ _("ready in %(delay)s", delay=line.delay) }}{% else %}{{ status_label(line.status) }}{% endif %}{% if line.restored %} — {{ _("restored from arXiv search") }}{% elif line.note %} — {{ line.note }}{% endif %}</li>
     {% endfor %}
   </ul>
   {% else %}
@@ -30,7 +30,7 @@
 <p>{{ _("Ran late: %(details)s", details=line) }}</p>
 {% endfor %}
 <p>{{ _("Spend today %(spent)s / %(budget)s USD", spent=spent_usd, budget=budget_usd) }}</p>
-<p>{{ _("arXiv: %(arxiv)s · Provider: %(provider)s", arxiv=arxiv, provider=provider) }}</p>
+<p>{{ _("arXiv: %(arxiv)s", arxiv=arxiv) }}{% if needs_connection %} · {{ _("Connect a model on the") }} <a href="/connections">{{ _("Connections") }}</a> {{ _("page.") }}{% else %} · {{ _("Provider: %(provider)s", provider=provider) }}{% endif %}</p>
 <section>
   <h2>{{ _("Failed jobs") }}</h2>
   {% if failed_jobs %}

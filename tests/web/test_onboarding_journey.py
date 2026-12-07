@@ -10,11 +10,13 @@ from arxiv_scrubber.adapters.store.models import Job, Setting
 from .web_helpers import csrf_from
 
 
-def test_setup_explains_the_connection_and_does_not_start_model_work(client, sessions: sessionmaker[Session]) -> None:
+def test_setup_redirects_to_connections_without_saving_legacy_provider_settings(
+    client, sessions: sessionmaker[Session]
+) -> None:
     page = client.get("/setup")
 
-    assert "Where the app sends language-model requests" in page.text
-    assert "https://api.openai.com/v1" in page.text
+    assert "Base URL" not in page.text
+    assert "API key" not in page.text
     assert "does not start a paid review" in page.text
 
     response = client.post(
@@ -24,15 +26,16 @@ def test_setup_explains_the_connection_and_does_not_start_model_work(client, ses
             "username": "researcher",
             "password": "correct horse battery",
             "password_confirm": "correct horse battery",
-            "provider_base_url": "https://api.example.test/v1",
-            "provider_api_key": "sk-test-key",
             "categories[]": "astro-ph.CO",
         },
     )
 
     assert response.status_code == 303
+    assert response.headers["location"] == "/connections"
     with sessions() as session:
-        assert session.get(Setting, 1) is not None
+        settings = session.get(Setting, 1)
+        assert settings is not None
+        assert settings.provider_base_url is None and settings.provider_api_key is None
         assert session.scalars(select(Job)).all() == []
 
 

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Trimmed recorded RSS response for astro-ph.CO, dated Friday 27 November 2026. -->
+<rss xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0">
+  <channel>
+    <title>astro-ph.CO updates on arXiv.org</title>
+    <pubDate>Fri, 27 Nov 2026 00:00:00 -0500</pubDate>
+    <item>
+      <title>Recorded Friday paper</title>
+      <description>arXiv:2611.99991v1 Announce Type: new
+Abstract: A recorded Friday listing item.</description>
+      <guid isPermaLink="false">oai:arXiv.org:2611.99991v1</guid>
+      <category>astro-ph.CO</category>
+      <pubDate>Fri, 27 Nov 2026 00:00:00 -0500</pubDate>
+      <arxiv:announce_type>new</arxiv:announce_type>
+      <dc:creator>Ada Lovelace</dc:creator>
+    </item>
+  </channel>
+</rss>

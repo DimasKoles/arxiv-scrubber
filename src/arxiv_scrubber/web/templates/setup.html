@@ -7,7 +7,7 @@
   <p class="eyebrow">{{ _("Setup") }}</p>
   <h1>{{ _("arxiv_scrubber — first-time setup") }}</h1>
   <ol class="progress-steps" aria-label="{{ _("Setup progress") }}">
-    <li>{{ _("Account") }}</li><li>{{ _("Model provider") }}</li><li>{{ _("Categories") }}</li>
+    <li>{{ _("Account") }}</li><li>{{ _("Categories") }}</li><li>{{ _("Connections") }}</li>
   </ol>
 </header>
 <form method="post" action="/setup" class="form-card">
@@ -18,12 +18,6 @@
       {{ form_field("password", _("Password (at least 12 characters)"), "", errors.get("password"), type="password", autocomplete="new-password") }}
       {{ form_field("password_confirm", _("Repeat password"), "", errors.get("password_confirm"), type="password", autocomplete="new-password") }}
     {% endif %}
-  </fieldset>
-  <fieldset><legend>{{ _("Model provider") }}</legend>
-    {{ form_field("provider_base_url", _("Base URL"), values.get("provider_base_url", ""), errors.get("provider_base_url"), type="url") }}
-    <p class="field-help">{{ _("Where the app sends language-model requests. For the OpenAI API, use https://api.openai.com/v1.") }}</p>
-    {{ form_field("provider_api_key", _("API key"), "", None, type="password", required=False, autocomplete="off") }}
-    <p class="field-help">{{ _("Use the key from that provider when it requires one. You can change the connection and choose models later in Settings.") }}</p>
   </fieldset>
   <fieldset><legend>{{ _("Categories") }}</legend>
     <div class="field{% if errors.get('categories') %} field-error{% endif %}">

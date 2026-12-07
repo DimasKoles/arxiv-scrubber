@@ -33,6 +33,14 @@ def _settings(sessions: sessionmaker[Session]) -> Setting:
         return settings
 
 
+def _set_legacy_provider(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        settings = session.get(Setting, 1)
+        assert settings is not None
+        settings.provider_base_url = "https://api.example.test/v1"
+        settings.provider_api_key = KEY
+
+
 def test_mask_key_shows_first_three_and_last_four() -> None:
     assert mask_key("sk-abcdefghij-a1f3") == "sk-…a1f3"
     assert mask_key("short") == "…"
@@ -71,6 +79,7 @@ def test_page_shows_todays_spend_against_budget(signed_in: TestClient, sessions:
 def test_save_stores_budget_and_thresholds_and_leaves_the_connection_alone(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
+    _set_legacy_provider(sessions)
     before = _settings(sessions)
     response = signed_in.post("/settings", data=_form(signed_in))
     assert response.status_code == 200
@@ -83,6 +92,7 @@ def test_save_stores_budget_and_thresholds_and_leaves_the_connection_alone(
 
 
 def test_posted_provider_fields_are_ignored(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    _set_legacy_provider(sessions)
     response = signed_in.post(
         "/settings", data=_form(signed_in, provider_base_url="https://evil.test/v1", provider_api_key="sk-other-9999")
     )

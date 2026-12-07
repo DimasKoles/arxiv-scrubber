@@ -25,7 +25,10 @@ curl --fail http://127.0.0.1:8000/healthz
 
 ## Upgrade
 
-Check out or pull the desired release and rerun the start command:
+The Compose project name is `arxiv-scrubber`, so its `arxiv-scrubber_data`
+volume is independent of the folder where the repository or release archive is
+kept. Check out or extract the desired release in any folder and rerun the
+start command:
 
 ```bash
 docker compose up -d --build
@@ -35,6 +38,25 @@ Before upgrading a database that is not already at the current schema revision,
 the web service saves a SQLite-consistent copy to `/data/backups/`. The ten most
 recent automatic backups are retained. If an upgrade must be rolled back, stop
 the stack, restore a backup, check out the earlier release, then start it again.
+
+### Migrate a v0.1.0 archive installation
+
+v0.1.0 archive installations used the archive folder name as the Compose
+project name. Do this before the first start of the new release. Run
+`docker volume ls` and find the old data volume, named `<folder>_data`, where
+`<folder>` is the old archive folder name. Stop the old stack by that project
+name, copy its data into the stable volume, then start the new release. The
+commands are single lines, so they work in PowerShell as well as in a POSIX
+shell. The old volume is not deleted; remove it yourself once the new
+installation shows your profile and digests.
+
+```bash
+docker volume ls
+docker compose -p <folder> down
+docker volume create arxiv-scrubber_data
+docker run --rm --mount source=<folder>_data,target=/from,readonly --mount source=arxiv-scrubber_data,target=/to alpine sh -c "cp -a /from/. /to/"
+docker compose up -d --build
+```
 
 ## Backup and restore
 

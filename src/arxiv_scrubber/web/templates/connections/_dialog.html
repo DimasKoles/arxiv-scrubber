@@ -15,7 +15,7 @@
     <dt>{{ _("Your data") }}</dt><dd>{{ policy(preset.key) }}</dd>
   </dl>
   {% if preset.key == "codex_chatgpt" %}
-    <p class="banner banner-warning" role="note">{{ _("Experimental: Codex apply_patch can use the sign-in and shared-secret files as a read oracle (ARXI-158).") }}</p>
+    <p class="banner banner-warning" role="note">{{ _("Experimental: the Codex tool could read the saved sign-in file. Keep this option off unless you accept that risk.") }}</p>
     {% if device_code is not none %}
     {% set sign_in_link %}<a href="{{ device_code.url }}" target="_blank" rel="noopener noreferrer">{{ _("the OpenAI sign-in page") }}</a>{% endset %}
     {% set sign_in_code %}<strong>{{ device_code.code }}</strong>{% endset %}
@@ -60,6 +60,7 @@
       {% else %}{{ _("Calls cost money and count against your daily budget.") }}{% if preset.key == "gemini" %} {{ _("The key itself is free; its calls are counted only as a safety cap in case billing is turned on for it.") }}{% endif %}
       {% endif %}</p>
     <p><a href="/connections/roles">{{ _("Choose which models read and judge") }}</a></p>
+    {% if needs_profile %}<p class="banner banner-info" role="status">{{ _("Step 3 of 3: build your research profile.") }} <a href="/profile">{{ _("Build your research profile") }}</a></p>{% endif %}
     {% elif result is not none %}
     <p class="banner banner-error" role="alert">{{ result.detail if result.detail else error_text(result.error) }}</p>
     <p>{{ _("This connection is saved as not working; nothing that already works was changed.") }}

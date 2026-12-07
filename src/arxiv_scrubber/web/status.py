@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
@@ -14,16 +14,21 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from arxiv_scrubber.adapters.store.models import (
+    AIConnection,
     Announcement,
     AnnouncementPaper,
     Job,
     Paper,
     PaperVersion,
+    ProfileCategory,
+    ProfileMethodCategory,
+    ProfileTopic,
     Screening,
     Setting,
     SpendEntry,
 )
 from arxiv_scrubber.domain.budget import micros_to_usd
+from arxiv_scrubber.domain.schedule import expected_announce_date, is_announce_day, previous_announce_date
 from arxiv_scrubber.services.budget import committed_micros
 from arxiv_scrubber.services.schedule import late_runs, next_run_time
 from arxiv_scrubber.web.deps import get_session, require_researcher
@@ -51,6 +56,7 @@ class AnnouncementLine:
     status: str
     delay: str | None
     note: str | None = None
+    restored: bool = False
 
 
 def format_delay(published_at: str | None, ready_at: str | None) -> str | None:
@@ -64,7 +70,7 @@ def format_delay(published_at: str | None, ready_at: str | None) -> str | None:
     return f"{minutes // 60}h{minutes % 60:02d}m"
 
 
-def _announcement_lines(session: Session) -> list[AnnouncementLine]:
+def _announcement_lines(session: Session, now: datetime) -> list[AnnouncementLine]:
     latest = (
         select(Announcement.category, func.max(Announcement.announce_date).label("day"))
         .group_by(Announcement.category)
@@ -75,12 +81,51 @@ def _announcement_lines(session: Session) -> list[AnnouncementLine]:
         .join(latest, (Announcement.category == latest.c.category) & (Announcement.announce_date == latest.c.day))
         .order_by(Announcement.category)
     )
-    return [
+    announcement_rows = list(rows)
+    lines = [
         AnnouncementLine(
-            row.category, row.announce_date, row.status, format_delay(row.published_at, row.ready_at), row.last_error
+            row.category,
+            row.announce_date,
+            row.status,
+            format_delay(row.published_at, row.ready_at),
+            row.last_error,
+            row.source == "backfill",
         )
-        for row in rows
+        for row in announcement_rows
     ]
+    return lines + _not_fetched_lines(session, now, announcement_rows)
+
+
+def _not_fetched_lines(session: Session, now: datetime, announcements: list[Announcement]) -> list[AnnouncementLine]:
+    """Show subscribed dates outside the five-day recovery window that have no stored result."""
+    expected = expected_announce_date(now)
+    oldest_recoverable = expected
+    for _ in range(4):
+        oldest_recoverable = previous_announce_date(oldest_recoverable)
+    categories = list(session.scalars(select(ProfileCategory.category)))
+    if session.scalar(select(ProfileTopic.id).where(ProfileTopic.kind == "method").limit(1)) is not None:
+        categories += session.scalars(select(ProfileMethodCategory.category))
+    created_at = {
+        row.category: date.fromisoformat(row.created_at[:10]) for row in session.scalars(select(ProfileCategory))
+    }
+    created_at.update(
+        {
+            row.category: date.fromisoformat(row.created_at[:10])
+            for row in session.scalars(select(ProfileMethodCategory))
+        }
+    )
+    stored = {
+        (row.category, row.announce_date)
+        for row in session.scalars(select(Announcement).where(Announcement.category.in_(set(categories))))
+    }
+    lines: list[AnnouncementLine] = []
+    for category in sorted(set(categories)):
+        current = created_at.get(category, oldest_recoverable)
+        while current < oldest_recoverable:
+            if is_announce_day(current) and (category, current.isoformat()) not in stored:
+                lines.append(AnnouncementLine(category, current.isoformat(), "not_fetched", None))
+            current += timedelta(days=1)
+    return lines
 
 
 def _waiting_papers(session: Session, job: Job, translations: Translations) -> str:
@@ -206,11 +251,15 @@ def status_page(request: Request, session: Annotated[Session, Depends(get_sessio
         ],
         paused_lines=paused_lines(session, translations),
         paused_jobs=session.scalar(select(func.count()).select_from(Job).where(Job.paused_reason.is_not(None))) or 0,
-        announcements=_announcement_lines(session),
+        announcements=_announcement_lines(session, datetime.now(UTC)),
         spent_usd=f"{micros_to_usd(committed_micros(session, today)):.2f}",
         budget_usd=f"{micros_to_usd(settings.daily_budget_micros):.2f}",
         arxiv=arxiv.text,
         provider=provider.text,
+        needs_connection=(
+            session.scalar(select(AIConnection.id).limit(1)) is None
+            and provider.text == translations.gettext("unknown")
+        ),
         next_run=next_run_line(settings, datetime.now(UTC)),
         late_runs=late_run_lines(session, translations),
         failed_jobs=failed_jobs,

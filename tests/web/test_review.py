@@ -31,6 +31,8 @@ def _ready_for_review(sessions: sessionmaker[Session]) -> None:
     with sessions.begin() as session:
         settings = session.get(Setting, 1)
         assert settings is not None
+        settings.provider_base_url = "https://api.example.test/v1"
+        settings.provider_api_key = "sk-review-key"
         settings.model_screen = "screen"
         settings.model_analyse = "analyse"
         session.add(Claim(text="The effect is real.", source="manual", created_at=STAMP, updated_at=STAMP))
@@ -332,6 +334,8 @@ def test_start_explains_missing_onboarding_requirements(signed_in: TestClient, s
     with sessions.begin() as session:
         settings = session.get(Setting, 1)
         assert settings is not None
+        settings.provider_base_url = "https://api.example.test/v1"
+        settings.provider_api_key = "sk-review-key"
         settings.model_screen = "screen"
         settings.model_analyse = "analyse"
     no_interest = signed_in.post("/review/start", data=_start_form(signed_in))
@@ -346,7 +350,7 @@ def test_start_explains_missing_onboarding_requirements(signed_in: TestClient, s
     no_key = signed_in.post("/review/start", data=_start_form(signed_in))
 
     assert no_key.status_code == 422
-    assert "provider and its key" in no_key.text
+    assert "Connect a model on the Connections page" in no_key.text
 
 
 def test_review_ended_at_a_provider_limit_shows_the_reason(

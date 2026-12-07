@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  arxiv-scrubber\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-03 22:41+0000\n"
+"POT-Creation-Date: 2026-12-06 21:12+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: uk\n"
@@ -57,7 +57,7 @@ msgid "OpenAI key"
 msgstr "Ключ OpenAI"
 
 #: src/arxiv_scrubber/web/connections.py:36
-#: src/arxiv_scrubber/web/templates/connections.html:33
+#: src/arxiv_scrubber/web/templates/connections.html:38
 msgid "Anthropic key"
 msgstr "Ключ Anthropic"
 
@@ -85,33 +85,33 @@ msgstr "Оцінювання"
 msgid "Analysis decision"
 msgstr "Рішення щодо аналізу"
 
-#: src/arxiv_scrubber/web/connections.py:178
+#: src/arxiv_scrubber/web/connections.py:195
 msgid "Start the subscription profile, then try again."
 msgstr "Запустіть профіль підписки й повторіть спробу."
 
-#: src/arxiv_scrubber/web/connections.py:207
+#: src/arxiv_scrubber/web/connections.py:224
 msgid "The subscription runner is not running."
 msgstr "Виконавець підписки не запущений."
 
-#: src/arxiv_scrubber/web/connections.py:215
+#: src/arxiv_scrubber/web/connections.py:232
 msgid "The sign-in code expired. Start again."
 msgstr "Код входу прострочено. Почніть знову."
 
-#: src/arxiv_scrubber/web/connections.py:270
+#: src/arxiv_scrubber/web/connections.py:296
 msgid "Connection deleted."
 msgstr "Підключення видалено."
 
-#: src/arxiv_scrubber/web/connections.py:330
+#: src/arxiv_scrubber/web/connections.py:356
 msgid "Model roles saved."
 msgstr "Ролі моделей збережено."
 
-#: src/arxiv_scrubber/web/connections.py:374
-#: src/arxiv_scrubber/web/messages.py:160
+#: src/arxiv_scrubber/web/connections.py:400
+#: src/arxiv_scrubber/web/messages.py:158
 msgid "Choose a connection that passed its test."
 msgstr "Виберіть підключення, яке пройшло перевірку."
 
-#: src/arxiv_scrubber/web/connections.py:376
-#: src/arxiv_scrubber/web/messages.py:161
+#: src/arxiv_scrubber/web/connections.py:402
+#: src/arxiv_scrubber/web/messages.py:159
 msgid "Enter the model name, for example the one suggested for this connection."
 msgstr ""
 "Введіть назву моделі, наприклад ту, що запропоновано для цього "
@@ -149,7 +149,7 @@ msgstr "недійсний ідентифікатор"
 msgid "Missed paper reported"
 msgstr "Про пропущену статтю повідомлено"
 
-#: src/arxiv_scrubber/web/imports.py:110 src/arxiv_scrubber/web/messages.py:163
+#: src/arxiv_scrubber/web/imports.py:110 src/arxiv_scrubber/web/messages.py:161
 #, python-format
 msgid "Added %(count)s method to your profile."
 msgid_plural "Added %(count)s methods to your profile."
@@ -157,7 +157,7 @@ msgstr[0] "До вашого профілю додано %(count)s метод."
 msgstr[1] "До вашого профілю додано %(count)s методи."
 msgstr[2] "До вашого профілю додано %(count)s методів."
 
-#: src/arxiv_scrubber/web/messages.py:101
+#: src/arxiv_scrubber/web/messages.py:99
 msgid ""
 "At least one arXiv category is needed because the digest only covers "
 "subscribed categories."
@@ -165,43 +165,43 @@ msgstr ""
 "Потрібна принаймні одна категорія arXiv, бо дайджест охоплює лише "
 "категорії, на які ви підписані."
 
-#: src/arxiv_scrubber/web/messages.py:102
+#: src/arxiv_scrubber/web/messages.py:100
 msgid "Each category must be a valid arXiv category code."
 msgstr "Кожна категорія має бути чинним кодом категорії arXiv."
 
-#: src/arxiv_scrubber/web/messages.py:103
+#: src/arxiv_scrubber/web/messages.py:101
 #, python-format
 msgid "Each %(kind)s must be between 1 and 500 characters."
 msgstr "Кожен елемент (%(kind)s) має містити від 1 до 500 символів."
 
-#: src/arxiv_scrubber/web/messages.py:104
+#: src/arxiv_scrubber/web/messages.py:102
 #, python-format
 msgid "Method '%(method)s' must be between 1 and 200 characters."
 msgstr "Метод «%(method)s» має містити від 1 до 200 символів."
 
-#: src/arxiv_scrubber/web/messages.py:105
+#: src/arxiv_scrubber/web/messages.py:103
 #, python-format
 msgid "Method '%(method)s' is duplicated."
 msgstr "Метод «%(method)s» повторюється."
 
-#: src/arxiv_scrubber/web/messages.py:106
+#: src/arxiv_scrubber/web/messages.py:104
 #, python-format
 msgid "Method category '%(category)s' is not a valid arXiv category code."
 msgstr "Категорія методів «%(category)s» не є чинним кодом категорії arXiv."
 
-#: src/arxiv_scrubber/web/messages.py:107
+#: src/arxiv_scrubber/web/messages.py:105
 #, python-format
 msgid "Method category '%(category)s' is duplicated."
 msgstr "Категорія методів «%(category)s» повторюється."
 
-#: src/arxiv_scrubber/web/messages.py:108
+#: src/arxiv_scrubber/web/messages.py:106
 #, python-format
 msgid "Method category '%(category)s' is already a subscribed category."
 msgstr ""
 "Категорія методів «%(category)s» уже є серед категорій, на які ви "
 "підписані."
 
-#: src/arxiv_scrubber/web/messages.py:109
+#: src/arxiv_scrubber/web/messages.py:107
 msgid ""
 "Methods are sent to the language-model provider whenever papers are "
 "judged."
@@ -209,7 +209,7 @@ msgstr ""
 "Методи надсилаються постачальнику мовної моделі щоразу, коли оцінюються "
 "статті."
 
-#: src/arxiv_scrubber/web/messages.py:111
+#: src/arxiv_scrubber/web/messages.py:109
 msgid ""
 "Methods are sent to the language-model provider whenever papers are "
 "judged. Please confirm that you understand."
@@ -217,7 +217,7 @@ msgstr ""
 "Методи надсилаються постачальнику мовної моделі щоразу, коли оцінюються "
 "статті. Підтвердьте, що ви це розумієте."
 
-#: src/arxiv_scrubber/web/messages.py:114
+#: src/arxiv_scrubber/web/messages.py:112
 msgid ""
 "Claim texts are sent to the external language-model provider during deep "
 "analysis."
@@ -225,7 +225,7 @@ msgstr ""
 "Тексти тверджень надсилаються зовнішньому постачальнику мовної моделі під"
 " час глибокого аналізу."
 
-#: src/arxiv_scrubber/web/messages.py:116
+#: src/arxiv_scrubber/web/messages.py:114
 msgid ""
 "Claim texts are sent to the external language-model provider during deep "
 "analysis. Please confirm that you understand."
@@ -233,67 +233,65 @@ msgstr ""
 "Тексти тверджень надсилаються зовнішньому постачальнику мовної моделі під"
 " час глибокого аналізу. Підтвердьте, що ви це розумієте."
 
-#: src/arxiv_scrubber/web/messages.py:119
+#: src/arxiv_scrubber/web/messages.py:117
 msgid "Enter a research claim."
 msgstr "Введіть твердження."
 
-#: src/arxiv_scrubber/web/messages.py:120
+#: src/arxiv_scrubber/web/messages.py:118
 msgid "A research claim must be at most 1000 characters."
 msgstr "Твердження має містити не більше 1000 символів."
 
-#: src/arxiv_scrubber/web/messages.py:121
+#: src/arxiv_scrubber/web/messages.py:119
 msgid "At most 12 months — the limit protects your spending budget"
 msgstr "Не більше 12 місяців — ліміт захищає ваш бюджет витрат"
 
-#: src/arxiv_scrubber/web/messages.py:122
+#: src/arxiv_scrubber/web/messages.py:120
 msgid "The search end date cannot be earlier than the start date."
 msgstr "Кінцева дата пошуку не може бути раніше за початкову."
 
-#: src/arxiv_scrubber/web/messages.py:123
+#: src/arxiv_scrubber/web/messages.py:121
 msgid "The review end date cannot be earlier than the start date."
 msgstr "Кінцева дата огляду не може бути раніше за початкову."
 
-#: src/arxiv_scrubber/web/messages.py:124
+#: src/arxiv_scrubber/web/messages.py:122
 msgid "The review end date cannot be in the future."
 msgstr "Кінцева дата огляду не може бути в майбутньому."
 
-#: src/arxiv_scrubber/web/messages.py:125
+#: src/arxiv_scrubber/web/messages.py:123
 msgid "Initial reviews are limited to 12 months."
 msgstr "Початкові огляди обмежені 12 місяцями."
 
-#: src/arxiv_scrubber/web/messages.py:126
+#: src/arxiv_scrubber/web/messages.py:124
 msgid "A one-off review limit is required."
 msgstr "Потрібен разовий ліміт огляду."
 
-#: src/arxiv_scrubber/web/messages.py:127
+#: src/arxiv_scrubber/web/messages.py:125
 msgid "The one-off review limit must be a positive amount."
 msgstr "Разовий ліміт огляду має бути додатною сумою."
 
-#: src/arxiv_scrubber/web/messages.py:128
+#: src/arxiv_scrubber/web/messages.py:126
 msgid "The one-off review limit may have at most two decimal places."
 msgstr "Разовий ліміт огляду може мати не більше двох знаків після коми."
 
-#: src/arxiv_scrubber/web/messages.py:129
+#: src/arxiv_scrubber/web/messages.py:127
 msgid "Only a finished review can be run again."
 msgstr "Повторно запустити можна лише завершений огляд."
 
-#: src/arxiv_scrubber/web/messages.py:130
+#: src/arxiv_scrubber/web/messages.py:128
 msgid "This review is not waiting for confirmation."
 msgstr "Цей огляд не очікує підтвердження."
 
-#: src/arxiv_scrubber/web/messages.py:131
+#: src/arxiv_scrubber/web/messages.py:129
+msgid "Connect a model on the Connections page before starting a review."
+msgstr "Підключіть модель на сторінці ШІ-підключень перед початком огляду."
+
+#: src/arxiv_scrubber/web/messages.py:130
 msgid ""
-"Enter the language-model provider and its key in the settings before "
-"starting a review."
-msgstr ""
-"Перед запуском огляду вкажіть у налаштуваннях постачальника мовної моделі"
-" та його ключ."
+"Choose the language models on the Connections page before starting a "
+"review."
+msgstr "Виберіть мовні моделі на сторінці ШІ-підключень перед початком огляду."
 
-#: src/arxiv_scrubber/web/messages.py:132
-msgid "Choose the language models in the settings before starting a review."
-msgstr "Перед запуском огляду виберіть мовні моделі в налаштуваннях."
-
-#: src/arxiv_scrubber/web/messages.py:133
+#: src/arxiv_scrubber/web/messages.py:131
 msgid ""
 "Add at least one topic or method to your interest profile before starting"
 " a review."
@@ -301,15 +299,15 @@ msgstr ""
 "Перед запуском огляду додайте до профілю інтересів принаймні одну тему "
 "або метод."
 
-#: src/arxiv_scrubber/web/messages.py:134
+#: src/arxiv_scrubber/web/messages.py:132
 msgid "Another review is still in progress. Wait for it to finish."
 msgstr "Інший огляд ще виконується. Дочекайтеся його завершення."
 
-#: src/arxiv_scrubber/web/messages.py:135
+#: src/arxiv_scrubber/web/messages.py:133
 msgid "This review cannot move to that state."
 msgstr "Цей огляд не може перейти в такий стан."
 
-#: src/arxiv_scrubber/web/messages.py:136
+#: src/arxiv_scrubber/web/messages.py:134
 #, python-format
 msgid ""
 "The %(role)s model role has no working connection. Configure it on the "
@@ -318,32 +316,32 @@ msgstr ""
 "Для ролі «%(role)s» немає робочого підключення. Налаштуйте його на "
 "сторінці «Підключення»."
 
-#: src/arxiv_scrubber/web/messages.py:137
+#: src/arxiv_scrubber/web/messages.py:135
 msgid "Enter at least one arXiv identifier."
 msgstr "Введіть принаймні один ідентифікатор arXiv."
 
-#: src/arxiv_scrubber/web/messages.py:138
+#: src/arxiv_scrubber/web/messages.py:136
 #, python-format
 msgid "Not a valid arXiv identifier: %(identifiers)s"
 msgstr "Недійсний ідентифікатор arXiv: %(identifiers)s"
 
-#: src/arxiv_scrubber/web/messages.py:139
+#: src/arxiv_scrubber/web/messages.py:137
 msgid "The file is larger than 50 MB."
 msgstr "Файл більший за 50 МБ."
 
-#: src/arxiv_scrubber/web/messages.py:140
+#: src/arxiv_scrubber/web/messages.py:138
 msgid "The file is empty."
 msgstr "Файл порожній."
 
-#: src/arxiv_scrubber/web/messages.py:141
+#: src/arxiv_scrubber/web/messages.py:139
 msgid "Only PDF documents are accepted."
 msgstr "Приймаються лише документи PDF."
 
-#: src/arxiv_scrubber/web/messages.py:142
+#: src/arxiv_scrubber/web/messages.py:140
 msgid "Select at least one proposed claim."
 msgstr "Виберіть принаймні одне запропоноване твердження."
 
-#: src/arxiv_scrubber/web/messages.py:143
+#: src/arxiv_scrubber/web/messages.py:141
 msgid ""
 "Check this provider's data policy: it may keep what you send or use it to"
 " train models."
@@ -351,7 +349,7 @@ msgstr ""
 "Перевірте політику щодо даних цього постачальника: він може зберігати "
 "надіслане або використовувати його для навчання моделей."
 
-#: src/arxiv_scrubber/web/messages.py:145
+#: src/arxiv_scrubber/web/messages.py:143
 msgid ""
 "The free-model router picks a different model for each request, and free "
 "models may keep what is sent to them or use it for training."
@@ -360,7 +358,7 @@ msgstr ""
 "запиту, а безкоштовні моделі можуть зберігати надіслане або "
 "використовувати його для навчання."
 
-#: src/arxiv_scrubber/web/messages.py:148
+#: src/arxiv_scrubber/web/messages.py:146
 msgid ""
 "On the free tier Google may keep what you send and use it to improve its "
 "products."
@@ -368,17 +366,17 @@ msgstr ""
 "У безкоштовному тарифі Google може зберігати надіслане й використовувати "
 "його для вдосконалення своїх продуктів."
 
-#: src/arxiv_scrubber/web/messages.py:149
+#: src/arxiv_scrubber/web/messages.py:147
 msgid "OpenAI may keep what you send for a limited time to check for abuse."
 msgstr "OpenAI може певний час зберігати надіслане для перевірки на зловживання."
 
-#: src/arxiv_scrubber/web/messages.py:150
+#: src/arxiv_scrubber/web/messages.py:148
 msgid "Anthropic may keep what you send for a limited time to check for abuse."
 msgstr ""
 "Anthropic може певний час зберігати надіслане для перевірки на "
 "зловживання."
 
-#: src/arxiv_scrubber/web/messages.py:151
+#: src/arxiv_scrubber/web/messages.py:149
 msgid ""
 "OpenRouter passes your draft to the model's provider, whose data policy "
 "applies."
@@ -386,7 +384,7 @@ msgstr ""
 "OpenRouter передає вашу чернетку постачальнику моделі, і діє політика "
 "щодо даних цього постачальника."
 
-#: src/arxiv_scrubber/web/messages.py:152
+#: src/arxiv_scrubber/web/messages.py:150
 msgid ""
 "The service behind this connection sets its own data policy; check it "
 "first."
@@ -394,42 +392,42 @@ msgstr ""
 "Сервіс за цим підключенням має власну політику щодо даних; спершу "
 "перевірте її."
 
-#: src/arxiv_scrubber/web/messages.py:153
+#: src/arxiv_scrubber/web/messages.py:151
 msgid "Choose one of the listed options."
 msgstr "Виберіть один із запропонованих варіантів."
 
-#: src/arxiv_scrubber/web/messages.py:154
+#: src/arxiv_scrubber/web/messages.py:152
 #, python-format
 msgid "Give the connection a name of 1 to %(max)s characters."
 msgstr "Дайте підключенню назву від 1 до %(max)s символів."
 
-#: src/arxiv_scrubber/web/messages.py:155
+#: src/arxiv_scrubber/web/messages.py:153
 msgid "Paste the key from the provider's page."
 msgstr "Вставте ключ зі сторінки постачальника."
 
-#: src/arxiv_scrubber/web/messages.py:156
+#: src/arxiv_scrubber/web/messages.py:154
 msgid "Enter the provider's address, starting with http:// or https://."
 msgstr "Введіть адресу постачальника, що починається з http:// або https://."
 
-#: src/arxiv_scrubber/web/messages.py:157
+#: src/arxiv_scrubber/web/messages.py:155
 msgid "This connection does not exist."
 msgstr "Такого підключення не існує."
 
-#: src/arxiv_scrubber/web/messages.py:158
+#: src/arxiv_scrubber/web/messages.py:156
 msgid "This connection has no judging model."
 msgstr "Це підключення не має моделі для оцінювання."
 
-#: src/arxiv_scrubber/web/messages.py:159
+#: src/arxiv_scrubber/web/messages.py:157
 msgid "Choose reading or judging."
 msgstr "Виберіть читання або оцінювання."
 
-#: src/arxiv_scrubber/web/messages.py:162
+#: src/arxiv_scrubber/web/messages.py:160
 msgid "This connection is in use. Choose another connection for its roles first."
 msgstr ""
 "Це підключення використовується. Спершу виберіть інше підключення для "
 "його ролей."
 
-#: src/arxiv_scrubber/web/messages.py:172
+#: src/arxiv_scrubber/web/messages.py:170
 msgid "Something went wrong."
 msgstr "Щось пішло не так."
 
@@ -492,11 +490,11 @@ msgstr "Поріг має бути цілим числом від %(low)s до %
 msgid "Settings saved."
 msgstr "Налаштування збережено."
 
-#: src/arxiv_scrubber/web/setup.py:52
+#: src/arxiv_scrubber/web/setup.py:49
 msgid "Enter a username."
 msgstr "Введіть ім’я користувача."
 
-#: src/arxiv_scrubber/web/setup.py:55
+#: src/arxiv_scrubber/web/setup.py:52
 #, python-format
 msgid "Use at least %(count)s character."
 msgid_plural "Use at least %(count)s characters."
@@ -504,19 +502,15 @@ msgstr[0] "Використайте принаймні %(count)s символ."
 msgstr[1] "Використайте принаймні %(count)s символи."
 msgstr[2] "Використайте принаймні %(count)s символів."
 
-#: src/arxiv_scrubber/web/setup.py:58
+#: src/arxiv_scrubber/web/setup.py:55
 msgid "The passwords do not match."
 msgstr "Паролі не збігаються."
 
-#: src/arxiv_scrubber/web/setup.py:61
-msgid "Enter an http:// or https:// address."
-msgstr "Введіть адресу, що починається з http:// або https://."
-
-#: src/arxiv_scrubber/web/status.py:93
+#: src/arxiv_scrubber/web/status.py:100
 msgid "papers of one announcement"
 msgstr "статті одного оголошення"
 
-#: src/arxiv_scrubber/web/status.py:100
+#: src/arxiv_scrubber/web/status.py:107
 #, python-format
 msgid "%(count)s paper of %(category)s on %(date)s"
 msgid_plural "%(count)s papers of %(category)s on %(date)s"
@@ -524,51 +518,52 @@ msgstr[0] "%(count)s стаття категорії %(category)s за %(date)s"
 msgstr[1] "%(count)s статті категорії %(category)s за %(date)s"
 msgstr[2] "%(count)s статей категорії %(category)s за %(date)s"
 
-#: src/arxiv_scrubber/web/status.py:110
+#: src/arxiv_scrubber/web/status.py:117
 msgid "one paper"
 msgstr "одна стаття"
 
-#: src/arxiv_scrubber/web/status.py:117
+#: src/arxiv_scrubber/web/status.py:124
 msgid "the model limit was reached"
 msgstr "досягнуто ліміт моделі"
 
-#: src/arxiv_scrubber/web/status.py:118
+#: src/arxiv_scrubber/web/status.py:125
 msgid "the subscription sign-in expired"
 msgstr "термін дії входу за підпискою минув"
 
-#: src/arxiv_scrubber/web/status.py:125
+#: src/arxiv_scrubber/web/status.py:132
 msgid "the model is not available"
 msgstr "модель недоступна"
 
-#: src/arxiv_scrubber/web/status.py:134 src/arxiv_scrubber/web/status.py:156
+#: src/arxiv_scrubber/web/status.py:141 src/arxiv_scrubber/web/status.py:163
+#: src/arxiv_scrubber/web/status.py:223
 msgid "unknown"
 msgstr "невідомо"
 
-#: src/arxiv_scrubber/web/status.py:136
+#: src/arxiv_scrubber/web/status.py:143
 msgid "no reason recorded"
 msgstr "причину не записано"
 
-#: src/arxiv_scrubber/web/status.py:137 src/arxiv_scrubber/web/status.py:163
+#: src/arxiv_scrubber/web/status.py:144 src/arxiv_scrubber/web/status.py:170
 #, python-format
 msgid "unreachable: %(reason)s"
 msgstr "недоступний: %(reason)s"
 
-#: src/arxiv_scrubber/web/status.py:138 src/arxiv_scrubber/web/status.py:158
-#: src/arxiv_scrubber/web/status.py:161
+#: src/arxiv_scrubber/web/status.py:145 src/arxiv_scrubber/web/status.py:165
+#: src/arxiv_scrubber/web/status.py:168
 msgid "reachable"
 msgstr "доступний"
 
-#: src/arxiv_scrubber/web/status.py:175
+#: src/arxiv_scrubber/web/status.py:182
 #, python-format
 msgid "run due %(due)s started %(started)s"
 msgstr "запуск за розкладом о %(due)s розпочато о %(started)s"
 
-#: src/arxiv_scrubber/web/status.py:202
+#: src/arxiv_scrubber/web/status.py:209
 #, python-format
 msgid "arXiv is %(state)s"
 msgstr "arXiv: %(state)s"
 
-#: src/arxiv_scrubber/web/status.py:203
+#: src/arxiv_scrubber/web/status.py:210
 #, python-format
 msgid "The model provider is %(state)s"
 msgstr "Постачальник моделі: %(state)s"
@@ -621,7 +616,7 @@ msgid "Save changes"
 msgstr "Зберегти зміни"
 
 #: src/arxiv_scrubber/web/templates/claims.html:20
-#: src/arxiv_scrubber/web/templates/connections.html:71
+#: src/arxiv_scrubber/web/templates/connections.html:76
 msgid "Delete"
 msgstr "Видалити"
 
@@ -677,25 +672,44 @@ msgstr ""
 "Виберіть, як застосунок звертається до мовної моделі. Кожен варіант "
 "відкриває короткі покрокові інструкції."
 
-#: src/arxiv_scrubber/web/templates/connections.html:10
+#: src/arxiv_scrubber/web/templates/connections.html:9
+msgid ""
+"Step 2 of 3: connect a model. Start with the recommended free Gemini key "
+"below."
+msgstr ""
+"Крок 2 із 3: підключіть модель. Почніть із рекомендованого безкоштовного "
+"ключа Gemini нижче."
+
+#: src/arxiv_scrubber/web/templates/connections.html:11
+#: src/arxiv_scrubber/web/templates/connections/_dialog.html:63
+msgid "Step 3 of 3: build your research profile."
+msgstr "Крок 3 із 3: створіть свій дослідницький профіль."
+
+#: src/arxiv_scrubber/web/templates/connections.html:11
+#: src/arxiv_scrubber/web/templates/connections/_dialog.html:63
+#: src/arxiv_scrubber/web/templates/home.html:5
+msgid "Build your research profile"
+msgstr "Створити дослідницький профіль"
+
+#: src/arxiv_scrubber/web/templates/connections.html:15
 msgid "Choose an option"
 msgstr "Виберіть варіант"
 
-#: src/arxiv_scrubber/web/templates/connections.html:14
+#: src/arxiv_scrubber/web/templates/connections.html:19
 msgid "recommended, free"
 msgstr "рекомендовано, безкоштовно"
 
-#: src/arxiv_scrubber/web/templates/connections.html:16
-#: src/arxiv_scrubber/web/templates/connections.html:29
-#: src/arxiv_scrubber/web/templates/connections.html:44
+#: src/arxiv_scrubber/web/templates/connections.html:21
+#: src/arxiv_scrubber/web/templates/connections.html:34
+#: src/arxiv_scrubber/web/templates/connections.html:49
 msgid "Show the steps"
 msgstr "Показати кроки"
 
-#: src/arxiv_scrubber/web/templates/connections.html:24
+#: src/arxiv_scrubber/web/templates/connections.html:29
 msgid "Subscriptions"
 msgstr "Підписки"
 
-#: src/arxiv_scrubber/web/templates/connections.html:28
+#: src/arxiv_scrubber/web/templates/connections.html:33
 msgid ""
 "Use the official Codex CLI with your ChatGPT plan. No API key or password"
 " is entered here."
@@ -703,11 +717,11 @@ msgstr ""
 "Використовуйте офіційний Codex CLI зі своїм тарифом ChatGPT. Ключ API чи "
 "пароль тут не вводяться."
 
-#: src/arxiv_scrubber/web/templates/connections.html:32
+#: src/arxiv_scrubber/web/templates/connections.html:37
 msgid "free Gemini key"
 msgstr "безкоштовний ключ Gemini"
 
-#: src/arxiv_scrubber/web/templates/connections.html:34
+#: src/arxiv_scrubber/web/templates/connections.html:39
 #, python-format
 msgid ""
 "Why not my Gemini or Claude subscription? Those providers’ terms do not "
@@ -720,78 +734,78 @@ msgstr ""
 "спроба може призвести до блокування вашого облікового запису. "
 "Скористайтеся натомість %(gemini_link)s або платним %(anthropic_link)s."
 
-#: src/arxiv_scrubber/web/templates/connections.html:39
+#: src/arxiv_scrubber/web/templates/connections.html:44
 msgid "Advanced"
 msgstr "Додатково"
 
-#: src/arxiv_scrubber/web/templates/connections.html:52
+#: src/arxiv_scrubber/web/templates/connections.html:57
 msgid "Your connections"
 msgstr "Ваші підключення"
 
-#: src/arxiv_scrubber/web/templates/connections.html:55
-#: src/arxiv_scrubber/web/templates/connections.html:59
+#: src/arxiv_scrubber/web/templates/connections.html:60
+#: src/arxiv_scrubber/web/templates/connections.html:64
 #: src/arxiv_scrubber/web/templates/connections/_dialog.html:36
 msgid "Name"
 msgstr "Назва"
 
-#: src/arxiv_scrubber/web/templates/connections.html:55
 #: src/arxiv_scrubber/web/templates/connections.html:60
+#: src/arxiv_scrubber/web/templates/connections.html:65
 msgid "Option"
 msgstr "Варіант"
 
-#: src/arxiv_scrubber/web/templates/connections.html:55
-#: src/arxiv_scrubber/web/templates/connections.html:61
+#: src/arxiv_scrubber/web/templates/connections.html:60
+#: src/arxiv_scrubber/web/templates/connections.html:66
 #: src/arxiv_scrubber/web/templates/connections/_dialog.html:46
 msgid "Key"
 msgstr "Ключ"
 
-#: src/arxiv_scrubber/web/templates/connections.html:55
-#: src/arxiv_scrubber/web/templates/connections.html:62
+#: src/arxiv_scrubber/web/templates/connections.html:60
+#: src/arxiv_scrubber/web/templates/connections.html:67
 msgid "State"
 msgstr "Стан"
 
-#: src/arxiv_scrubber/web/templates/connections.html:55
-#: src/arxiv_scrubber/web/templates/connections.html:63
+#: src/arxiv_scrubber/web/templates/connections.html:60
+#: src/arxiv_scrubber/web/templates/connections.html:68
 #: src/arxiv_scrubber/web/templates/connections/_dialog.html:13
 msgid "Cost"
 msgstr "Вартість"
 
-#: src/arxiv_scrubber/web/templates/connections.html:62
+#: src/arxiv_scrubber/web/templates/connections.html:67
 msgid "works"
 msgstr "працює"
 
-#: src/arxiv_scrubber/web/templates/connections.html:62
+#: src/arxiv_scrubber/web/templates/connections.html:67
 msgid "not working"
 msgstr "не працює"
 
-#: src/arxiv_scrubber/web/templates/connections.html:62
+#: src/arxiv_scrubber/web/templates/connections.html:67
 msgid "not tested"
 msgstr "не перевірено"
 
-#: src/arxiv_scrubber/web/templates/connections.html:63
+#: src/arxiv_scrubber/web/templates/connections.html:68
 msgid "free"
 msgstr "безкоштовно"
 
-#: src/arxiv_scrubber/web/templates/connections.html:63
+#: src/arxiv_scrubber/web/templates/connections.html:68
 msgid "costs money"
 msgstr "платно"
 
-#: src/arxiv_scrubber/web/templates/connections.html:63
+#: src/arxiv_scrubber/web/templates/connections.html:68
 msgid "subscription"
 msgstr "підписка"
 
-#: src/arxiv_scrubber/web/templates/connections.html:67
-#: src/arxiv_scrubber/web/templates/connections/_dialog.html:66
+#: src/arxiv_scrubber/web/templates/connections.html:72
+#: src/arxiv_scrubber/web/templates/connections/_dialog.html:67
 msgid "Test again"
 msgstr "Перевірити ще раз"
 
-#: src/arxiv_scrubber/web/templates/connections.html:78
+#: src/arxiv_scrubber/web/templates/connections.html:83
 #: src/arxiv_scrubber/web/templates/connections_roles.html:2
 #: src/arxiv_scrubber/web/templates/connections_roles.html:5
 msgid "Model roles"
 msgstr "Ролі моделей"
 
-#: src/arxiv_scrubber/web/templates/connections.html:80
+#: src/arxiv_scrubber/web/templates/connections.html:85
 msgid "No connection yet. Start with the free Gemini key above."
 msgstr "Підключень ще немає. Почніть із безкоштовного ключа Gemini вище."
 
@@ -835,10 +849,18 @@ msgid "Digest"
 msgstr "Дайджест"
 
 #: src/arxiv_scrubber/web/templates/digest.html:11
+msgid ""
+"This day was restored from arXiv search and may differ slightly from the "
+"original listing."
+msgstr ""
+"Цей день відновлено з пошуку arXiv; він може дещо відрізнятися від "
+"початкового списку."
+
+#: src/arxiv_scrubber/web/templates/digest.html:12
 msgid "Budget reached; some papers were not deep-analysed."
 msgstr "Бюджет вичерпано; частину статей не проаналізовано глибоко."
 
-#: src/arxiv_scrubber/web/templates/digest.html:15
+#: src/arxiv_scrubber/web/templates/digest.html:16
 msgid "No screened papers in this announcement"
 msgstr "У цьому оголошенні немає відібраних статей"
 
@@ -1042,11 +1064,9 @@ msgstr "Повідомлення про пропущене"
 msgid ""
 "Build your research profile to tell arxiv_scrubber which papers matter to"
 " you."
-msgstr "Створіть дослідницький профіль, щоб arxiv_scrubber знав, які статті важливі для вас."
-
-#: src/arxiv_scrubber/web/templates/home.html:5
-msgid "Build your research profile"
-msgstr "Створити дослідницький профіль"
+msgstr ""
+"Створіть дослідницький профіль, щоб arxiv_scrubber знав, які статті "
+"важливі для вас."
 
 #: src/arxiv_scrubber/web/templates/imports.html:3
 msgid "Import my papers · arxiv_scrubber"
@@ -1180,7 +1200,10 @@ msgid ""
 "Add the topics, methods, and claims that define your work. Then estimate "
 "your first review; it starts only after you confirm the estimate and set "
 "a one-off limit."
-msgstr "Додайте теми, методи й твердження, що визначають вашу роботу. Потім оцініть перший огляд: він почнеться лише після підтвердження оцінки та встановлення одноразового ліміту."
+msgstr ""
+"Додайте теми, методи й твердження, що визначають вашу роботу. Потім "
+"оцініть перший огляд: він почнеться лише після підтвердження оцінки та "
+"встановлення одноразового ліміту."
 
 #: src/arxiv_scrubber/web/templates/profile.html:8
 msgid "Choose at least one category"
@@ -1456,13 +1479,14 @@ msgstr "Обліковий запис"
 
 #: src/arxiv_scrubber/web/templates/setup.html:10
 #: src/arxiv_scrubber/web/templates/setup.html:22
-msgid "Model provider"
-msgstr "Постачальник моделі"
-
-#: src/arxiv_scrubber/web/templates/setup.html:10
-#: src/arxiv_scrubber/web/templates/setup.html:28
 msgid "Categories"
 msgstr "Категорії"
+
+#: src/arxiv_scrubber/web/templates/components/layout.html:28
+#: src/arxiv_scrubber/web/templates/setup.html:10
+#: src/arxiv_scrubber/web/templates/status.html:33
+msgid "Connections"
+msgstr "Підключення"
 
 #: src/arxiv_scrubber/web/templates/setup.html:16
 #: src/arxiv_scrubber/web/templates/signin.html:12
@@ -1477,38 +1501,21 @@ msgstr "Пароль (щонайменше 12 символів)"
 msgid "Repeat password"
 msgstr "Повторіть пароль"
 
-#: src/arxiv_scrubber/web/templates/setup.html:23
-msgid "Base URL"
-msgstr "Базова URL-адреса"
-
 #: src/arxiv_scrubber/web/templates/setup.html:24
-msgid ""
-"Where the app sends language-model requests. For the OpenAI API, use "
-"https://api.openai.com/v1."
-msgstr "Адреса, куди застосунок надсилає запити до мовної моделі. Для OpenAI API використовуйте https://api.openai.com/v1."
-
-#: src/arxiv_scrubber/web/templates/setup.html:25
-msgid "API key"
-msgstr "Ключ API"
-
-#: src/arxiv_scrubber/web/templates/setup.html:26
-msgid ""
-"Use the key from that provider when it requires one. You can change the "
-"connection and choose models later in Settings."
-msgstr "Використовуйте ключ цього провайдера, якщо він потрібен. Пізніше в налаштуваннях можна змінити підключення й вибрати моделі."
-
-#: src/arxiv_scrubber/web/templates/setup.html:30
 msgid "arXiv categories, separated by spaces or commas (for example astro-ph.CO)"
 msgstr "Категорії arXiv, розділені пробілами або комами (наприклад, astro-ph.CO)"
 
-#: src/arxiv_scrubber/web/templates/setup.html:35
+#: src/arxiv_scrubber/web/templates/setup.html:29
 msgid ""
 "Creating an account and saving these settings does not start a paid "
 "review. Model calls begin only after you estimate a review, set its one-"
 "off limit, and confirm it."
-msgstr "Створення облікового запису та збереження цих налаштувань не запускають платний огляд. Виклики моделі починаються лише після оцінки огляду, встановлення одноразового ліміту та підтвердження."
+msgstr ""
+"Створення облікового запису та збереження цих налаштувань не запускають "
+"платний огляд. Виклики моделі починаються лише після оцінки огляду, "
+"встановлення одноразового ліміту та підтвердження."
 
-#: src/arxiv_scrubber/web/templates/setup.html:36
+#: src/arxiv_scrubber/web/templates/setup.html:30
 msgid "Create account and start"
 msgstr "Створити обліковий запис і почати"
 
@@ -1542,6 +1549,10 @@ msgstr "Оголошення"
 #, python-format
 msgid "ready in %(delay)s"
 msgstr "буде готово через %(delay)s"
+
+#: src/arxiv_scrubber/web/templates/status.html:13
+msgid "restored from arXiv search"
+msgstr "відновлено з пошуку arXiv"
 
 #: src/arxiv_scrubber/web/templates/status.html:17
 msgid "No announcement processed yet"
@@ -1587,8 +1598,21 @@ msgstr "Витрати сьогодні %(spent)s / %(budget)s USD"
 
 #: src/arxiv_scrubber/web/templates/status.html:33
 #, python-format
-msgid "arXiv: %(arxiv)s · Provider: %(provider)s"
-msgstr "arXiv: %(arxiv)s · Постачальник: %(provider)s"
+msgid "arXiv: %(arxiv)s"
+msgstr "arXiv: %(arxiv)s"
+
+#: src/arxiv_scrubber/web/templates/status.html:33
+msgid "Connect a model on the"
+msgstr "Підключіть модель на сторінці"
+
+#: src/arxiv_scrubber/web/templates/status.html:33
+msgid "page."
+msgstr "."
+
+#: src/arxiv_scrubber/web/templates/status.html:33
+#, python-format
+msgid "Provider: %(provider)s"
+msgstr "Постачальник: %(provider)s"
 
 #: src/arxiv_scrubber/web/templates/status.html:35
 msgid "Failed jobs"
@@ -1695,95 +1719,100 @@ msgstr "оголошення немає"
 
 #: src/arxiv_scrubber/web/templates/status_labels.html:19
 msgctxt "status"
+msgid "not fetched"
+msgstr "не отримано"
+
+#: src/arxiv_scrubber/web/templates/status_labels.html:20
+msgctxt "status"
 msgid "limit reached"
 msgstr "ліміт вичерпано"
 
-#: src/arxiv_scrubber/web/templates/status_labels.html:26
+#: src/arxiv_scrubber/web/templates/status_labels.html:27
 msgctxt "mark"
 msgid "relevant"
 msgstr "релевантно"
 
-#: src/arxiv_scrubber/web/templates/status_labels.html:27
+#: src/arxiv_scrubber/web/templates/status_labels.html:28
 msgctxt "mark"
 msgid "not relevant"
 msgstr "нерелевантно"
 
-#: src/arxiv_scrubber/web/templates/status_labels.html:28
+#: src/arxiv_scrubber/web/templates/status_labels.html:29
 msgctxt "mark"
 msgid "agree"
 msgstr "згоден"
 
-#: src/arxiv_scrubber/web/templates/status_labels.html:29
+#: src/arxiv_scrubber/web/templates/status_labels.html:30
 msgctxt "mark"
 msgid "disagree"
 msgstr "не згоден"
 
-#: src/arxiv_scrubber/web/templates/status_labels.html:36
+#: src/arxiv_scrubber/web/templates/status_labels.html:37
 msgctxt "claim source"
 msgid "manual"
 msgstr "вручну"
 
-#: src/arxiv_scrubber/web/templates/status_labels.html:37
+#: src/arxiv_scrubber/web/templates/status_labels.html:38
 msgctxt "claim source"
 msgid "own paper"
 msgstr "власна стаття"
 
-#: src/arxiv_scrubber/web/templates/status_labels.html:38
+#: src/arxiv_scrubber/web/templates/status_labels.html:39
 msgctxt "claim source"
 msgid "draft"
 msgstr "чернетка"
 
-#: src/arxiv_scrubber/web/templates/status_labels.html:45
+#: src/arxiv_scrubber/web/templates/status_labels.html:46
 msgctxt "job type"
 msgid "poll announcements"
 msgstr "опитування оголошень"
 
-#: src/arxiv_scrubber/web/templates/status_labels.html:46
+#: src/arxiv_scrubber/web/templates/status_labels.html:47
 msgctxt "job type"
 msgid "ingest announcement"
 msgstr "завантаження оголошення"
 
-#: src/arxiv_scrubber/web/templates/status_labels.html:47
+#: src/arxiv_scrubber/web/templates/status_labels.html:48
 msgctxt "job type"
 msgid "embed profile"
 msgstr "вбудовування профілю"
 
-#: src/arxiv_scrubber/web/templates/status_labels.html:48
+#: src/arxiv_scrubber/web/templates/status_labels.html:49
 msgctxt "job type"
 msgid "screen"
 msgstr "скринінг"
 
-#: src/arxiv_scrubber/web/templates/status_labels.html:49
+#: src/arxiv_scrubber/web/templates/status_labels.html:50
 msgctxt "job type"
 msgid "analyse paper"
 msgstr "аналіз статті"
 
-#: src/arxiv_scrubber/web/templates/status_labels.html:50
+#: src/arxiv_scrubber/web/templates/status_labels.html:51
 msgctxt "job type"
 msgid "extract draft"
 msgstr "виділення з чернетки"
 
-#: src/arxiv_scrubber/web/templates/status_labels.html:51
+#: src/arxiv_scrubber/web/templates/status_labels.html:52
 msgctxt "job type"
 msgid "import papers"
 msgstr "імпорт статей"
 
-#: src/arxiv_scrubber/web/templates/status_labels.html:52
+#: src/arxiv_scrubber/web/templates/status_labels.html:53
 msgctxt "job type"
 msgid "search"
 msgstr "пошук"
 
-#: src/arxiv_scrubber/web/templates/status_labels.html:53
+#: src/arxiv_scrubber/web/templates/status_labels.html:54
 msgctxt "job type"
 msgid "housekeeping"
 msgstr "обслуговування"
 
-#: src/arxiv_scrubber/web/templates/status_labels.html:54
+#: src/arxiv_scrubber/web/templates/status_labels.html:55
 msgctxt "job type"
 msgid "review estimate"
 msgstr "оцінка огляду"
 
-#: src/arxiv_scrubber/web/templates/status_labels.html:55
+#: src/arxiv_scrubber/web/templates/status_labels.html:56
 msgctxt "job type"
 msgid "review run"
 msgstr "запуск огляду"
@@ -1799,6 +1828,18 @@ msgstr "Згоден"
 #: src/arxiv_scrubber/web/templates/verdict_feedback.html:3
 msgid "Disagree"
 msgstr "Не згоден"
+
+#: src/arxiv_scrubber/web/templates/components/layout.html:8
+msgid "English"
+msgstr "English"
+
+#: src/arxiv_scrubber/web/templates/components/layout.html:8
+msgid "Українська"
+msgstr "Українська"
+
+#: src/arxiv_scrubber/web/templates/components/layout.html:8
+msgid "Русский"
+msgstr "Русский"
 
 #: src/arxiv_scrubber/web/templates/components/layout.html:10
 msgid "Change language"
@@ -1819,10 +1860,6 @@ msgstr "Профіль"
 #: src/arxiv_scrubber/web/templates/components/layout.html:24
 msgid "Review"
 msgstr "Огляд"
-
-#: src/arxiv_scrubber/web/templates/components/layout.html:28
-msgid "Connections"
-msgstr "Підключення"
 
 #: src/arxiv_scrubber/web/templates/components/layout.html:30
 msgid "Schedule"
@@ -1978,11 +2015,11 @@ msgstr "Ваші дані"
 
 #: src/arxiv_scrubber/web/templates/connections/_dialog.html:18
 msgid ""
-"Experimental: Codex apply_patch can use the sign-in and shared-secret "
-"files as a read oracle (ARXI-158)."
+"Experimental: the Codex tool could read the saved sign-in file. Keep this"
+" option off unless you accept that risk."
 msgstr ""
-"Експериментально: Codex apply_patch може використати файли входу та "
-"спільного секрету як оракул для читання (ARXI-158)."
+"Експериментально: інструмент Codex може прочитати збережений файл входу. "
+"Не вмикайте цей варіант, якщо не приймаєте цей ризик."
 
 #: src/arxiv_scrubber/web/templates/connections/_dialog.html:20
 msgid "the OpenAI sign-in page"
@@ -2047,7 +2084,7 @@ msgstr ""
 msgid "Choose which models read and judge"
 msgstr "Виберіть, які моделі читають і оцінюють"
 
-#: src/arxiv_scrubber/web/templates/connections/_dialog.html:65
+#: src/arxiv_scrubber/web/templates/connections/_dialog.html:66
 msgid ""
 "This connection is saved as not working; nothing that already works was "
 "changed."
@@ -2523,7 +2560,10 @@ msgid ""
 "No model call is made on this page. After confirmation, the review "
 "appears here as papers are processed. Your first daily digest appears "
 "after the next arXiv announcement is processed."
-msgstr "На цій сторінці виклики моделі не виконуються. Після підтвердження огляд з’являтиметься тут у міру обробки статей. Перший щоденний дайджест з’явиться після обробки наступного оголошення arXiv."
+msgstr ""
+"На цій сторінці виклики моделі не виконуються. Після підтвердження огляд "
+"з’являтиметься тут у міру обробки статей. Перший щоденний дайджест "
+"з’явиться після обробки наступного оголошення arXiv."
 
 #: src/arxiv_scrubber/web/templates/review/start.html:13
 msgid "Estimate review"
@@ -2568,3 +2608,54 @@ msgstr[2] "Огляд завершено: розміщено %(count)s стат�
 
 #~ msgid "Set up your profile"
 #~ msgstr "Налаштуйте свій профіль"
+
+#~ msgid ""
+#~ "Enter the language-model provider and"
+#~ " its key in the settings before "
+#~ "starting a review."
+#~ msgstr ""
+#~ "Перед запуском огляду вкажіть у "
+#~ "налаштуваннях постачальника мовної моделі та"
+#~ " його ключ."
+
+#~ msgid "Enter an http:// or https:// address."
+#~ msgstr "Введіть адресу, що починається з http:// або https://."
+
+#~ msgid "Model provider"
+#~ msgstr "Постачальник моделі"
+
+#~ msgid "Base URL"
+#~ msgstr "Базова URL-адреса"
+
+#~ msgid ""
+#~ "Where the app sends language-model "
+#~ "requests. For the OpenAI API, use "
+#~ "https://api.openai.com/v1."
+#~ msgstr ""
+#~ "Адреса, куди застосунок надсилає запити "
+#~ "до мовної моделі. Для OpenAI API "
+#~ "використовуйте https://api.openai.com/v1."
+
+#~ msgid "API key"
+#~ msgstr "Ключ API"
+
+#~ msgid ""
+#~ "Use the key from that provider "
+#~ "when it requires one. You can "
+#~ "change the connection and choose models"
+#~ " later in Settings."
+#~ msgstr ""
+#~ "Використовуйте ключ цього провайдера, якщо "
+#~ "він потрібен. Пізніше в налаштуваннях "
+#~ "можна змінити підключення й вибрати "
+#~ "моделі."
+
+#~ msgid ""
+#~ "Experimental: Codex apply_patch can use "
+#~ "the sign-in and shared-secret "
+#~ "files as a read oracle (ARXI-158)."
+#~ msgstr ""
+#~ "Експериментально: Codex apply_patch може "
+#~ "використати файли входу та спільного "
+#~ "секрету як оракул для читання "
+#~ "(ARXI-158)."

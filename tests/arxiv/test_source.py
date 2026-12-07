@@ -129,7 +129,7 @@ def test_list_period_reads_the_recorded_export_response() -> None:
 
     papers = list(source.list_period("astro-ph.CO", date(2026, 11, 1), date(2026, 11, 30)))
 
-    assert [paper.arxiv_id for paper in papers] == ["2611.01234", "2611.01235"]
+    assert [paper.arxiv_id for paper in papers] == ["2611.01234", "2611.01235", "2611.99981", "2611.99982"]
 
 
 def test_html_full_text_is_preferred_over_pdf() -> None:

@@ -1,3 +1,5 @@
+name: arxiv-scrubber
+
 services:
   web:
     build:

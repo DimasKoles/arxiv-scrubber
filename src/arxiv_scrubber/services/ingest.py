@@ -10,7 +10,7 @@ from typing import Literal, cast
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from arxiv_scrubber.adapters.arxiv import ArxivSource, ArxivUnavailable, ListingItem
+from arxiv_scrubber.adapters.arxiv import ArxivSource, ArxivUnavailable, ListingItem, PaperMeta
 from arxiv_scrubber.adapters.store.jobs import enqueue
 from arxiv_scrubber.adapters.store.models import (
     Announcement,
@@ -24,11 +24,19 @@ from arxiv_scrubber.adapters.store.models import (
     Verdict,
 )
 from arxiv_scrubber.domain.arxiv_calendar import expected_publication_at
-from arxiv_scrubber.domain.schedule import expected_announce_date, scheduled_announce_at
+from arxiv_scrubber.domain.schedule import (
+    expected_announce_date,
+    is_announce_day,
+    previous_announce_date,
+    scheduled_announce_at,
+    submission_window,
+)
 from arxiv_scrubber.services.schedule import next_run_time
 
 _LOG = logging.getLogger("arxiv_scrubber")
 _NO_ANNOUNCEMENT_AFTER = timedelta(hours=4)
+_NO_ANNOUNCEMENT_RETRY_AFTER = timedelta(hours=6)
+_BACKFILL_DATES = 5
 
 
 def poll_announcements(session: Session, source: ArxivSource, now: datetime) -> None:
@@ -46,10 +54,10 @@ def poll_announcements(session: Session, source: ArxivSource, now: datetime) -> 
             continue
         if listing.items:
             _record_listing(session, category, listing.announce_date.isoformat(), listing.items, now)
-        if (not listing.items or listing.announce_date < expected) and now >= scheduled_announce_at(
-            expected
-        ) + _NO_ANNOUNCEMENT_AFTER:
-            _record_no_announcement(session, expected.isoformat(), category, now)
+        if now >= scheduled_announce_at(expected) + _NO_ANNOUNCEMENT_AFTER:
+            list_period = getattr(source, "list_period", None)
+            if list_period is not None:
+                _backfill_missed_dates(session, source, category, expected, now)
 
 
 def ingest_announcement(session: Session, announcement_id: int, items: list[ListingItem], now: datetime) -> None:
@@ -169,6 +177,7 @@ def _record_listing(
         announcement = Announcement(
             announce_date=announce_date,
             category=category,
+            source="rss",
             status="processing",
             attempts=0,
             last_error=None,
@@ -202,6 +211,7 @@ def _record_unavailable(session: Session, announce_date: str, category: str, err
             Announcement(
                 announce_date=announce_date,
                 category=category,
+                source="rss",
                 status="unavailable",
                 attempts=1,
                 last_error=error,
@@ -224,6 +234,7 @@ def _record_no_announcement(session: Session, announce_date: str, category: str,
             Announcement(
                 announce_date=announce_date,
                 category=category,
+                source="backfill",
                 status="no_announcement",
                 attempts=0,
                 last_error=None,
@@ -235,6 +246,71 @@ def _record_no_announcement(session: Session, announce_date: str, category: str,
     elif announcement.status in {"unavailable", "no_announcement"}:
         announcement.status = "no_announcement"
         announcement.last_error = None
+
+
+def _backfill_missed_dates(session: Session, source: ArxivSource, category: str, expected: date, now: datetime) -> None:
+    """Restore recent listing dates that RSS cannot represent once their feed has rolled over."""
+    for announce_date in _recent_announce_dates(expected):
+        if now < scheduled_announce_at(announce_date) + _NO_ANNOUNCEMENT_AFTER:
+            continue
+        existing = session.scalar(
+            select(Announcement).where(
+                Announcement.announce_date == announce_date.isoformat(), Announcement.category == category
+            )
+        )
+        if existing is not None and existing.status in {"ready", "processing", "pending"}:
+            continue
+        if existing is not None and existing.status == "no_announcement":
+            recorded_at = datetime.fromisoformat(existing.created_at.replace("Z", "+00:00"))
+            if now < recorded_at + _NO_ANNOUNCEMENT_RETRY_AFTER:
+                continue
+        start, end = submission_window(announce_date)
+        try:
+            papers = [
+                _backfill_item(paper)
+                for paper in source.list_period(category, start.date(), end.date())
+                if paper.submitted_at is not None and start <= paper.submitted_at.astimezone(UTC) < end
+            ]
+        except ArxivUnavailable as error:
+            _record_unavailable(session, announce_date.isoformat(), category, str(error), now)
+            continue
+        if papers:
+            _record_backfill(session, category, announce_date.isoformat(), papers, now)
+        else:
+            _record_no_announcement(session, announce_date.isoformat(), category, now)
+
+
+def _recent_announce_dates(last_date: date) -> list[date]:
+    dates: list[date] = []
+    current = last_date
+    while len(dates) < _BACKFILL_DATES:
+        if is_announce_day(current):
+            dates.append(current)
+        current = previous_announce_date(current)
+    return list(reversed(dates))
+
+
+def _backfill_item(paper: PaperMeta) -> ListingItem:
+    return ListingItem(
+        arxiv_id=paper.arxiv_id,
+        version=paper.version,
+        kind="new",
+        title=paper.title,
+        abstract=paper.abstract,
+        authors=paper.authors,
+        categories=paper.categories,
+    )
+
+
+def _record_backfill(
+    session: Session, category: str, announce_date: str, items: list[ListingItem], now: datetime
+) -> None:
+    _record_listing(session, category, announce_date, items, now)
+    announcement = session.scalar(
+        select(Announcement).where(Announcement.announce_date == announce_date, Announcement.category == category)
+    )
+    if announcement is not None:
+        announcement.source = "backfill"
 
 
 def _iso(value: datetime) -> str:

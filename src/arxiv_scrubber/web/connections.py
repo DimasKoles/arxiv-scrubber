@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from arxiv_scrubber.adapters.llm.presets import PRESETS, codex_subscription_enabled, offered_presets
-from arxiv_scrubber.adapters.store.models import AIConnection, RoleBinding
+from arxiv_scrubber.adapters.store.models import AIConnection, ProfileTopic, RoleBinding
 from arxiv_scrubber.cli_runner.client import CliRunnerClient, DeviceCode, RunnerError
 from arxiv_scrubber.domain.errors import ConnectionInvalid
 from arxiv_scrubber.services import connections as service
@@ -73,8 +73,13 @@ def _connection_lines(session: Session, titles: dict[str, str]) -> list[dict[str
     ]
 
 
+def _needs_profile(session: Session) -> bool:
+    return session.scalar(select(ProfileTopic.id).limit(1)) is None
+
+
 def _list_page(request: Request, session: Session, *, flash: list[tuple[str, str]] | None = None) -> Response:
     titles = _titles(translator(request).gettext)
+    lines = _connection_lines(session, titles)
     return render(
         request,
         "connections.html",
@@ -83,7 +88,9 @@ def _list_page(request: Request, session: Session, *, flash: list[tuple[str, str
         card_order=CARD_ORDER,
         titles=titles,
         subscription_enabled=codex_subscription_enabled(),
-        lines=_connection_lines(session, titles),
+        lines=lines,
+        needs_connection=not lines,
+        needs_profile=_needs_profile(session),
     )
 
 
@@ -97,6 +104,7 @@ def _dialog(
     connection_id: int | None = None,
     error: str | None = None,
     device_code: DeviceCode | None = None,
+    needs_profile: bool = False,
     status_code: int = 200,
 ) -> Response:
     """The pop-up (an HTMX fragment); without HTMX the same content is a full page."""
@@ -115,6 +123,7 @@ def _dialog(
         connection_id=connection_id,
         error=error,
         device_code=device_code,
+        needs_profile=needs_profile,
     )
 
 
@@ -158,7 +167,15 @@ def add_connection(
             status_code=422,
         )
     result = _test(session, connection, client)
-    return _dialog(request, preset, label=label, base_url=base_url, result=result, connection_id=connection.id)
+    return _dialog(
+        request,
+        preset,
+        label=label,
+        base_url=base_url,
+        result=result,
+        connection_id=connection.id,
+        needs_profile=_needs_profile(session),
+    )
 
 
 @router.post("/connections/codex/start")
@@ -218,7 +235,9 @@ def codex_sign_in_status(
     result = service.test_cli(session, connection_id, runner=runner)
     if result.ok:
         service.bind_defaults(session, connection, result.model)
-    return _dialog(request, connection.preset, connection_id=connection_id, result=result)
+    return _dialog(
+        request, connection.preset, connection_id=connection_id, result=result, needs_profile=_needs_profile(session)
+    )
 
 
 def _test(session: Session, connection: AIConnection, client: httpx.Client | None) -> ProbeResult:
@@ -247,7 +266,14 @@ def retest_connection(
             service.bind_defaults(session, connection, result.model)
     else:
         result = _test(session, connection, client)
-    return _dialog(request, connection.preset, label=connection.label, result=result, connection_id=connection_id)
+    return _dialog(
+        request,
+        connection.preset,
+        label=connection.label,
+        result=result,
+        connection_id=connection_id,
+        needs_profile=_needs_profile(session),
+    )
 
 
 def _device_code(url: str, code: str) -> DeviceCode | None:

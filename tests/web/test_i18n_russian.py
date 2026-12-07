@@ -14,7 +14,18 @@ from fastapi.testclient import TestClient
 from arxiv_scrubber.web import templating
 from scripts.i18n import LOCALES
 
-_NEUTRAL = frozenset({"pdf", "arXiv:%(id)s", "arXiv:%(id)sv%(version)s", "%(name)s · arxiv_scrubber"})
+_NEUTRAL = frozenset(
+    {
+        "pdf",
+        "arXiv:%(id)s",
+        "arXiv:%(id)sv%(version)s",
+        "arXiv: %(arxiv)s",
+        "%(name)s · arxiv_scrubber",
+        "English",
+        "Українська",
+        "Русский",
+    }
+)
 _PAGES = ["/", "/profile", "/claims", "/imports/new", "/drafts", "/feedback", "/settings", "/schedule", "/status"]
 
 

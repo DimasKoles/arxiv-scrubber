@@ -8,8 +8,15 @@ from datetime import UTC, datetime
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
-from arxiv_scrubber.adapters.store.models import Announcement, AnnouncementPaper, Job, Paper, SpendEntry
-from arxiv_scrubber.web.status import format_delay
+from arxiv_scrubber.adapters.store.models import (
+    Announcement,
+    AnnouncementPaper,
+    Job,
+    Paper,
+    ProfileCategory,
+    SpendEntry,
+)
+from arxiv_scrubber.web.status import _announcement_lines, format_delay
 
 
 def _announcement(category: str, day: str, status: str = "ready", **fields: object) -> Announcement:
@@ -70,7 +77,9 @@ def test_empty_state_and_unknown_reachability(signed_in: TestClient) -> None:
     assert response.status_code == 200
     assert "No announcement processed yet" in response.text
     assert "arXiv: unknown" in response.text
-    assert "Provider: unknown" in response.text
+    assert "Connect a model on the" in response.text
+    assert ">Connections<" in response.text
+    assert 'href="/connections"' in response.text
     assert "No failed jobs." in response.text
     assert "Spend today 0.00 / 2.00 USD" in response.text
 
@@ -90,6 +99,30 @@ def test_shows_latest_announcement_per_category_with_delay(
     assert "astro-ph.CO 2026-11-27 — ready in 1h12m" in text
     assert "2026-11-26" not in text
     assert "cs.AI 2026-11-27 — pending" in text
+
+
+def test_shows_when_the_latest_announcement_was_restored(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _add(sessions, _announcement("astro-ph.CO", "2026-11-27", source="backfill"))
+
+    assert "restored from arXiv search" in signed_in.get("/status").text
+
+
+def test_status_lists_gaps_older_than_the_backfill_window_as_not_fetched(
+    sessions: sessionmaker[Session],
+) -> None:
+    _add(sessions, ProfileCategory(category="astro-ph.CO", created_at="2026-11-16T00:00:00Z"))
+    with sessions() as session:
+        lines = _announcement_lines(session, datetime(2026, 11, 28, 6, 0, tzinfo=UTC))
+
+    assert [(line.category, line.announce_date, line.status) for line in lines] == [
+        ("astro-ph.CO", "2026-11-16", "not_fetched"),
+        ("astro-ph.CO", "2026-11-17", "not_fetched"),
+        ("astro-ph.CO", "2026-11-18", "not_fetched"),
+        ("astro-ph.CO", "2026-11-19", "not_fetched"),
+        ("astro-ph.CO", "2026-11-20", "not_fetched"),
+    ]
 
 
 def test_spend_today_against_budget(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
