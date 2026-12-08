@@ -82,7 +82,7 @@ def _guarded(session: Session, job: Job, deps: Deps, review_id: int, work: Calla
         session.commit()
     except Exception as error:
         session.rollback()
-        _LOG.warning("review step failed", extra={"job": job.id})
+        _LOG.warning("review step failed", extra={"job": job.id, "error_class": type(error).__name__})
         message = WAITING_FOR_ARXIV if isinstance(error, ArxivUnavailable) else STOPPED
         if job.attempts < job.max_attempts:
             note_error(session, review_id, message)

@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from arxiv_scrubber.adapters.llm.client import ProviderUnavailable
 from arxiv_scrubber.adapters.store.db import make_engine, session_factory, utcnow_iso
 from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME, run_migrations
 from arxiv_scrubber.adapters.store.models import AIConnection, Job, RoleBinding, Setting, SpendEntry
@@ -68,6 +69,10 @@ def _ok_reply(cost: float | None = None) -> httpx.Response:
 
 def _priced(model: str, prompt: str = "0.000001", completion: str = "0.000002") -> dict[str, object]:
     return {"id": model, "pricing": {"prompt": prompt, "completion": completion}}
+
+
+def _openrouter_models() -> list[dict[str, object]]:
+    return [_priced("anthropic/claude-haiku-5.5"), _priced("openai/gpt-6.1-terra")]
 
 
 def _new(session: Session, preset: str, *, base_url: str | None = None) -> AIConnection:
@@ -166,13 +171,15 @@ def test_provider_reported_price_makes_a_priced_connection_and_ledgers_the_call(
     sessions = _sessions(tmp_path)
     with sessions() as session:
         connection = _new(session, "openrouter")
-        client = _provider(models=[_priced("anthropic/claude-haiku-5.5")])
+        client = _provider(models=_openrouter_models())
 
         result = connections.test(session, connection.id, client=client)
 
         assert (result.ok, result.cost_class, result.model) == (True, "priced", "anthropic/claude-haiku-5.5")
         assert (connection.status, connection.cost_class, connection.last_error) == ("working", "priced", None)
-        entry = session.scalars(select(SpendEntry)).one()
+        entries = list(session.scalars(select(SpendEntry)))
+        assert len(entries) == 2
+        entry = entries[-1]
         assert (entry.connection_id, entry.cost_class, entry.status) == (connection.id, "priced", "settled")
 
 
@@ -213,6 +220,58 @@ def test_free_gemini_key_is_priced_from_its_table(tmp_path: Path) -> None:
 
         assert (result.ok, result.cost_class, result.model) == (True, "priced", "gemini-2.5-flash")
         assert session.scalars(select(SpendEntry)).one().actual_micros == 13
+
+
+def test_connection_test_calls_each_distinct_bound_model(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    called_models: list[str] = []
+
+    def chat(request: httpx.Request) -> httpx.Response:
+        called_models.append(json.loads(request.content)["model"])
+        return _ok_reply()
+
+    with sessions() as session:
+        connection = _new(session, "openai")
+        result = connections.test(
+            session,
+            connection.id,
+            client=_provider(models=[{"id": "gpt-5-mini"}, {"id": "gpt-6.1-terra"}], chat=chat),
+        )
+
+        assert result.ok
+        assert called_models == ["gpt-5-mini", "gpt-6.1-terra"]
+
+
+def test_model_404_names_the_model_without_retaining_provider_text(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions() as session:
+        connection = _new(session, "gemini")
+
+        result = connections.test(
+            session,
+            connection.id,
+            client=_provider(models=[{"id": "gemini-2.5-flash"}], chat=_status(404)),
+        )
+
+        assert (result.error, result.error_model, result.error_status) == (
+            connections.MODEL_UNAVAILABLE,
+            "gemini-2.5-flash",
+            404,
+        )
+        assert connection.last_error == connections.MODEL_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    ("status", "reason", "expected"),
+    [
+        (400, "API_KEY_INVALID", connections.BAD_KEY),
+        (403, "PERMISSION_DENIED", connections.GEMINI_API_DISABLED),
+        (403, "SERVICE_DISABLED", connections.GEMINI_API_DISABLED),
+        (404, None, connections.MODEL_UNAVAILABLE),
+    ],
+)
+def test_provider_status_reasons_are_classified_safely(status: int, reason: str | None, expected: str) -> None:
+    assert connections._classify(ProviderUnavailable("fixed", status_code=status, reason=reason)) == expected
 
 
 def test_compatible_provider_price_under_a_models_prefix_is_found(tmp_path: Path) -> None:
@@ -294,7 +353,7 @@ def test_each_failure_is_named_and_the_working_connection_stays_in_use(
     caplog.set_level(logging.DEBUG)
     with sessions() as session:
         working = _new(session, "openrouter")
-        connections.test(session, working.id, client=_provider(models=[_priced("anthropic/claude-haiku-5.5")]))
+        connections.test(session, working.id, client=_provider(models=_openrouter_models()))
         session.add(RoleBinding(role="reading", connection_id=working.id, model="m", evaluated=1))
         session.commit()
         candidate = _new(session, "openrouter")
@@ -361,13 +420,13 @@ def test_a_working_test_resumes_paused_digest_jobs_of_its_roles_only(tmp_path: P
         session.commit()
         before = utcnow_iso()
 
-        result = connections.test(session, reading.id, client=_provider(models=[_priced("anthropic/claude-haiku-5.5")]))
+        result = connections.test(session, reading.id, client=_provider(models=_openrouter_models()))
 
         assert result.ok
         assert (screen.next_run_at, screen.paused_reason) == (LATER, "limit_reached")  # judging is not bound here
         assert analyse.paused_reason is None and before <= analyse.next_run_at <= utcnow_iso()
 
-        result = connections.test(session, judging.id, client=_provider(models=[_priced("anthropic/claude-haiku-5.5")]))
+        result = connections.test(session, judging.id, client=_provider(models=_openrouter_models()))
 
         assert result.ok
         assert screen.paused_reason is None and before <= screen.next_run_at <= utcnow_iso()
@@ -377,7 +436,7 @@ def test_binding_a_missing_role_to_a_working_connection_resumes_the_paused_jobs(
     sessions = _sessions(tmp_path)
     with sessions() as session:
         working, failing = _new(session, "openrouter"), _new(session, "openrouter")
-        connections.test(session, working.id, client=_provider(models=[_priced("anthropic/claude-haiku-5.5")]))
+        connections.test(session, working.id, client=_provider(models=_openrouter_models()))
         failing.status = "failing"
         screen = _paused_job(session, "screen")  # paused as signed out because no judging role was bound
         session.commit()
@@ -405,9 +464,7 @@ def test_default_roles_from_a_new_connection_resume_paused_digest_work(tmp_path:
         session.commit()
         before = utcnow_iso()
 
-        result = connections.test(
-            session, connection.id, client=_provider(models=[_priced("anthropic/claude-haiku-5.5")])
-        )
+        result = connections.test(session, connection.id, client=_provider(models=_openrouter_models()))
         connections.bind_defaults(session, connection, result.model)
 
         assert result.ok

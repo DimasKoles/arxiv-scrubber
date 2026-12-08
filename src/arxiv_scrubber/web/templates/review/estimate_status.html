@@ -2,6 +2,7 @@
 {% call polling_fragment("review-estimate-status", "/review/" ~ review.id ~ "/status", running, "page-review") %}
   {% if review.status == "estimating" %}
   <p>{{ _("Calculating the paper count and cost estimate.") }}</p>
+  {% if retrying_job %}<p>{{ _("Last attempt failed: %(reason)s. Attempt %(attempt)s/%(maximum)s; next attempt %(when)s.", reason=retry_reason, attempt=retrying_job.attempts, maximum=retrying_job.max_attempts, when=retry_time) }}</p>{% endif %}
   {% elif review.status == "awaiting_confirmation" %}
   <p class="estimate-summary">{% trans count=review.estimate_papers %}{{ count }} paper.{% pluralize %}{{ count }} papers.{% endtrans %}
   {% if review.estimate_high_micros or not calls %}{% trans low=(review.estimate_low_micros / 1000000)|format_money, high=(review.estimate_high_micros / 1000000)|format_money %}Estimated cost: {{ low }}–{{ high }}.{% endtrans %}{% endif %}</p>
@@ -12,15 +13,21 @@
     {% endfor %}
   </ul>
   {% endif %}
+  {% if review.estimate_papers == 0 %}
+  <p class="banner banner-info" role="status">{{ _("There are no new papers in your subscribed categories for these dates.") }}</p>
+  <p><a href="/review/start">{{ _("Change the dates") }}</a></p>
+  {% else %}
   <form method="post" action="/review/{{ review.id }}/confirm" class="form-card">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div class="field{% if errors is defined and errors.get("limit") %} field-error{% endif %}">
       <label for="limit">{{ _("One-off limit (USD)") }}</label>
       <input id="limit" name="limit" type="number" min="0.01" step="0.01" value="{{ limit|default('') }}" required>
+      <p class="field-help">{{ _("Minimum: 0.01 USD.") }}</p>
       {% if errors is defined and errors.get("limit") %}<p class="error-text" id="limit-error">{{ errors["limit"] }}</p>{% endif %}
     </div>
     <button type="submit">{{ _("Confirm and start review") }}</button>
   </form>
+  {% endif %}
   {% elif review.status == "failed" %}
   <p class="error-text" role="alert">{{ review.last_error or _("The estimate failed.") }}</p>
   {% endif %}

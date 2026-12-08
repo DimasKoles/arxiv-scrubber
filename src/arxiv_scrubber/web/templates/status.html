@@ -32,6 +32,19 @@
 <p>{{ _("Spend today %(spent)s / %(budget)s USD", spent=spent_usd, budget=budget_usd) }}</p>
 <p>{{ _("arXiv: %(arxiv)s", arxiv=arxiv) }}{% if needs_connection %} · {{ _("Connect a model on the") }} <a href="/connections">{{ _("Connections") }}</a> {{ _("page.") }}{% else %} · {{ _("Provider: %(provider)s", provider=provider) }}{% endif %}</p>
 <section>
+  <h2>{{ _("Retrying jobs") }}</h2>
+  {% if retrying_jobs %}
+  <table>
+    <thead><tr><th>{{ _("Type") }}</th><th>{{ _("Attempts") }}</th><th>{{ _("Reason") }}</th><th>{{ _("Next attempt") }}</th></tr></thead>
+    <tbody>
+      {% for job in retrying_jobs %}
+      <tr><td>{{ job_label(job.type) }}</td><td>{{ job.attempts }}/{{ job.max_attempts }}</td><td>{{ safe_job_error(job.last_error) }}</td><td>{{ retry_time(job) }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+<section>
   <h2>{{ _("Failed jobs") }}</h2>
   {% if failed_jobs %}
   <table>

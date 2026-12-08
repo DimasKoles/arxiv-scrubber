@@ -11,6 +11,7 @@
   <span class="score">{{ entry.score if entry.score is not none else entry.shown_score }}{% if entry.score is none %} {{ status_badge("ranked only") }}{% endif %}</span>
   {% endif %}
   <h3><a href="/papers/{{ entry.paper_id }}">{{ entry.title }}</a></h3>
+  {% if entry.score is none %}<p>{{ _("Ranking only means this paper was ordered by relevance; deep analysis happens in the next scheduled run.") }}</p>{% endif %}
   <p><a href="https://arxiv.org/abs/{{ entry.arxiv_id }}" rel="noopener noreferrer">{% trans id=entry.arxiv_id %}arXiv:{{ id }}{% endtrans %}</a>
     {% if entry.status %}{{ status_badge(entry.status) }}{% endif %}</p>
   {% if entry.reason %}<p class="reason">{{ entry.reason }}</p>{% endif %}

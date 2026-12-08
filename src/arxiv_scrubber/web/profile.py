@@ -115,9 +115,7 @@ def _page(
         }
     researcher = session.get(Researcher, 1)
     latest_review = session.scalar(select(Review).order_by(Review.id.desc()).limit(1))
-    disclosure_needed = bool(values.get("methods")) and (
-        researcher is not None and researcher.methods_disclosure_ack_at is None
-    )
+    disclosure_needed = researcher is not None and researcher.methods_disclosure_ack_at is None
     return render(
         request,
         "profile.html",

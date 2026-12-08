@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any
 
+from babel.support import Translations
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from arxiv_scrubber.adapters.store.models import Feedback, Paper, Review, Screening
+from arxiv_scrubber.adapters.store.models import Feedback, Job, Paper, Review, Screening, Setting
 from arxiv_scrubber.domain.errors import ReviewInvalid
 from arxiv_scrubber.domain.messages import Message
 from arxiv_scrubber.domain.relevance import Group, order_key
@@ -20,6 +22,7 @@ from arxiv_scrubber.domain.review import ReviewStatus
 from arxiv_scrubber.services.review import confirm, estimate_calls, highlights, rerun, start_estimate
 from arxiv_scrubber.web.deps import get_session, require_researcher
 from arxiv_scrubber.web.messages import render_message
+from arxiv_scrubber.web.status import retry_time, safe_job_error
 from arxiv_scrubber.web.templating import render, translator
 
 router = APIRouter(dependencies=[Depends(require_researcher)])
@@ -145,7 +148,7 @@ def _limit_label(status: str) -> str | None:
     }.get(status)
 
 
-def _review_context(session: Session, review: Review) -> dict[str, Any]:
+def _review_context(session: Session, review: Review, translations: Translations) -> dict[str, Any]:
     hidden = _entries(session, review.id, Group.NONE)
     direct = _entries(session, review.id, Group.DIRECT)
     other = _entries(session, review.id, Group.OTHER)
@@ -160,6 +163,32 @@ def _review_context(session: Session, review: Review) -> dict[str, Any]:
         ),
         "entry_count": len(direct) + len(other) + len(hidden),
         "running": review.status in {ReviewStatus.ESTIMATING.value, ReviewStatus.RUNNING.value},
+        **_retry_context(session, review.id, translations),
+    }
+
+
+def _retrying_job(session: Session, review_id: int) -> Job | None:
+    """Return the active retry for this review without relying on database-specific JSON queries."""
+    jobs = session.scalars(
+        select(Job).where(Job.status == "queued", Job.attempts > 0, Job.last_error.is_not(None)).order_by(Job.id.desc())
+    )
+    for job in jobs:
+        try:
+            if json.loads(job.payload).get("review_id") == review_id:
+                return job
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _retry_context(session: Session, review_id: int, translations: Translations) -> dict[str, Any]:
+    """Build the safe retry fields shared by estimate and running review status fragments."""
+    job = _retrying_job(session, review_id)
+    settings = session.get(Setting, 1)
+    return {
+        "retrying_job": job,
+        "retry_time": retry_time(job, settings) if job is not None and settings is not None else None,
+        "retry_reason": safe_job_error(job.last_error, translations) if job is not None else None,
     }
 
 
@@ -182,6 +211,7 @@ def _estimate_page(
         errors=errors or {},
         limit=limit,
         running=review.status == ReviewStatus.ESTIMATING.value,
+        **_retry_context(session, review.id, translator(request)),
     )
 
 
@@ -193,7 +223,7 @@ def review_page(request: Request, review_id: int, session: Annotated[Session, De
         raise HTTPException(status_code=404)
     if review.status in {ReviewStatus.ESTIMATING.value, ReviewStatus.AWAITING_CONFIRMATION.value}:
         return _estimate_page(request, session, review)
-    context = _review_context(session, review)
+    context = _review_context(session, review, translator(request))
     if request.headers.get("HX-Request"):
         return render(request, "review/status.html", **context)
     return render(request, "review/result.html", show_nav=True, **context)
@@ -212,8 +242,9 @@ def review_status(request: Request, review_id: int, session: Annotated[Session, 
             review=review,
             calls=estimate_calls(session, review),
             running=review.status == "estimating",
+            **_retry_context(session, review.id, translator(request)),
         )
-    return render(request, "review/status.html", **_review_context(session, review))
+    return render(request, "review/status.html", **_review_context(session, review, translator(request)))
 
 
 @router.post("/review/{review_id}/confirm")

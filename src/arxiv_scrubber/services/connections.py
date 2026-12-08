@@ -44,6 +44,7 @@ NO_KNOWN_PRICE = "connection.error.no_known_price"
 BUDGET_REACHED = "connection.error.budget_reached"
 CLI_NOT_RUNNING = "connection.error.cli_not_running"
 SIGN_IN_EXPIRED = "connection.error.sign_in_expired"
+GEMINI_API_DISABLED = "connection.error.gemini_api_disabled"
 
 
 class _Ping(BaseModel):
@@ -57,6 +58,9 @@ class ProbeResult:
     error: str | None = None
     model: str | None = None
     cost_class: str | None = None
+    # The default model and provider status for a 404, enough for a translated user-facing explanation.
+    error_model: str | None = None
+    error_status: int | None = None
     # A bounded, redacted CLI message used only for an unavailable subscription model.
     detail: str | None = None
 
@@ -152,14 +156,25 @@ def test(session: Session, connection_id: int, *, client: httpx.Client | None = 
         timeout=TEST_TIMEOUT_SECONDS,
         attempts=1,
     )
+    tested_model: str | None = None
+    reported_model: str | None = None
+    error_model: str | None = None
+    error_status: int | None = None
     try:
-        model, cost_class = _probe(session, connection, llm, preset.reading_model)
+        models = llm.list_models()
+        defaults = tuple(dict.fromkeys((preset.reading_model, preset.judging_model)))
+        models_to_probe = defaults or ((models[0] if models else None),)
+        for tested_model in models_to_probe:
+            model, cost_class = _probe(session, connection, llm, models, tested_model)
+            reported_model = reported_model or model
     except _Failed as failure:
         error = failure.key
     except LimitReached as limit:
         error = NO_CREDIT if limit.reason == "credit" else FREE_LIMIT_USED
     except ProviderUnavailable as unavailable:
         error = _classify(unavailable)
+        error_model = tested_model if unavailable.status_code == 404 else None
+        error_status = unavailable.status_code if error_model is not None else None
     except PriceUnknown:
         error = NO_KNOWN_PRICE
     except ModelOutputInvalid:
@@ -172,12 +187,12 @@ def test(session: Session, connection_id: int, *, client: httpx.Client | None = 
         connection.tested_at = utcnow_iso()
         _resume_paused_jobs(session, connection.id)
         session.commit()
-        return ProbeResult(ok=True, model=model, cost_class=cost_class)
+        return ProbeResult(ok=True, model=reported_model, cost_class=cost_class)
     connection.status = "failing"
     connection.last_error = error
     connection.tested_at = utcnow_iso()
     session.commit()
-    return ProbeResult(ok=False, error=error)
+    return ProbeResult(ok=False, error=error, error_model=error_model, error_status=error_status)
 
 
 def test_cli(session: Session, connection_id: int, *, runner: CliRunnerClient) -> ProbeResult:
@@ -333,9 +348,12 @@ def delete(session: Session, connection_id: int) -> None:
 
 
 def _probe(
-    session: Session, connection: AIConnection, llm: OpenAICompatibleChat, default_model: str | None
+    session: Session,
+    connection: AIConnection,
+    llm: OpenAICompatibleChat,
+    models: list[str],
+    default_model: str | None,
 ) -> tuple[str, str]:
-    models = llm.list_models()
     model = default_model or (models[0] if models else None)
     if model is None or model not in models:
         raise _Failed(MODEL_UNAVAILABLE)
@@ -369,8 +387,12 @@ def _probe(
 
 
 def _classify(error: ProviderUnavailable) -> str:
+    if error.status_code == 400 and error.reason in {"API_KEY_INVALID", "INVALID_API_KEY", "UNAUTHENTICATED"}:
+        return BAD_KEY
+    if error.status_code == 403 and error.reason in {"PERMISSION_DENIED", "SERVICE_DISABLED"}:
+        return GEMINI_API_DISABLED
     if error.status_code in {401, 403}:
         return BAD_KEY
-    if error.status_code in {400, 404, 422}:
+    if error.status_code in {404, 422}:
         return MODEL_UNAVAILABLE
     return NO_ANSWER

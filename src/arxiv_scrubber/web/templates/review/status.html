@@ -2,6 +2,7 @@
 {% from "components/polling_fragment.html" import polling_fragment %}
 {% call polling_fragment("review-status", "/review/" ~ review.id ~ "/status", running, "page-review") %}
   {% if review.status == "running" %}<p>{% trans count=entry_count %}Review running: {{ count }} paper placed so far.{% pluralize %}Review running: {{ count }} papers placed so far.{% endtrans %}</p>
+  {% if retrying_job %}<p>{{ _("Last attempt failed: %(reason)s. Attempt %(attempt)s/%(maximum)s; next attempt %(when)s.", reason=retry_reason, attempt=retrying_job.attempts, maximum=retrying_job.max_attempts, when=retry_time) }}</p>{% endif %}
   {% elif review.status == "limit_reached" %}{{ banner("warning", _("Review limit reached; papers placed so far are shown below.") ~ ((" " ~ review.last_error) if review.last_error else "")) }}
   {% elif review.status == "failed" %}{{ banner("error", review.last_error or _("The review failed.")) }}
   {% else %}<p>{% trans count=entry_count %}Review complete: {{ count }} paper placed.{% pluralize %}Review complete: {{ count }} papers placed.{% endtrans %}</p>{% endif %}

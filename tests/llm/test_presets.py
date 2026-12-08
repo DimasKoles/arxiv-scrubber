@@ -45,6 +45,8 @@ def test_every_option_is_a_preset_with_its_guidance() -> None:
     }
     assert PRESETS["openrouter_free"].reading_model == "openrouter/free"
     assert PRESETS["compatible"].base_url is None
+    gemini = PRESETS["gemini"]
+    assert (gemini.reading_model, gemini.judging_model) == ("gemini-2.5-flash", "gemini-2.5-flash")
     codex = PRESETS["codex_chatgpt"]
     assert (codex.reading_model, codex.judging_model) == ("gpt-5.6-terra", "gpt-5.6-terra")
     assert not codex.reading_evaluated and not codex.judging_evaluated

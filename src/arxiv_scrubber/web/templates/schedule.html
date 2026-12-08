@@ -26,6 +26,7 @@
   </div>
   <button type="submit">{{ _("Save schedule") }}</button>
 </form>
+<p id="next-run-preview" aria-live="polite" hx-get="/schedule/next-run" hx-include="#schedule-form" hx-trigger="change from:#schedule-form delay:300ms" hx-swap="innerHTML"></p>
 
 <section>
   <h2>{{ _("Next planned run") }}</h2>
@@ -64,6 +65,7 @@
       input.value = formatter.format(instant);
     });
     zoneInput.value = zone;
+    zoneInput.dispatchEvent(new Event("change", { bubbles: true }));
   })();
 </script>
 </section>

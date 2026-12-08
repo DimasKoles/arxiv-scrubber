@@ -41,7 +41,8 @@ MESSAGE_TEXTS: Mapping[str, str | tuple[str, str]] = {
     "review.period_future": "The review end date cannot be in the future.",
     "review.period_too_long": "Initial reviews are limited to 12 months.",
     "review.limit_required": "A one-off review limit is required.",
-    "review.limit_positive": "The one-off review limit must be a positive amount.",
+    "review.limit_positive": "Enter the one-off review limit as an amount in USD, for example 0.50.",
+    "review.limit_minimum": "The one-off review limit must be at least 0.01 USD.",
     "review.limit_precision": "The one-off review limit may have at most two decimal places.",
     "review.finished_only": "Only a finished review can be run again.",
     "review.awaiting_confirmation": "This review is not waiting for confirmation.",
@@ -122,7 +123,7 @@ _EXTRACTED_MESSAGES = (
     _("The review end date cannot be in the future."),
     _("Initial reviews are limited to 12 months."),
     _("A one-off review limit is required."),
-    _("The one-off review limit must be a positive amount."),
+    _("Enter the one-off review limit as an amount in USD, for example 0.50."),
     _("The one-off review limit may have at most two decimal places."),
     _("Only a finished review can be run again."),
     _("This review is not waiting for confirmation."),
@@ -158,6 +159,7 @@ _EXTRACTED_MESSAGES = (
     _("Choose a connection that passed its test."),
     _("Enter the model name, for example the one suggested for this connection."),
     _("This connection is in use. Choose another connection for its roles first."),
+    _("The one-off review limit must be at least 0.01 USD."),
     ngettext("Added %(count)s method to your profile.", "Added %(count)s methods to your profile.", 2),
 )
 

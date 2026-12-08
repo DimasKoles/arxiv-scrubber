@@ -84,6 +84,37 @@ def test_empty_state_and_unknown_reachability(signed_in: TestClient) -> None:
     assert "Spend today 0.00 / 2.00 USD" in response.text
 
 
+def test_retrying_jobs_are_shown_separately_with_a_safe_reason(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    retrying = _job("queued", "ProviderUnavailable", "2026-11-29T02:00:00Z")
+    retrying.attempts = 2
+    retrying.max_attempts = 5
+    retrying.next_run_at = "2026-11-29T02:04:00Z"
+    _add(sessions, retrying)
+
+    text = signed_in.get("/status").text
+
+    assert "Retrying jobs" in text
+    assert "2/5" in text
+    assert "Provider unavailable" in text
+    assert "2026-11-29 02:04 UTC" in text
+    assert "No failed jobs." in text
+
+
+def test_retrying_jobs_never_render_the_stored_error(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    retrying = _job("queued", "paper text: secret prompt sk-secret-key", "2026-11-29T02:00:00Z")
+    retrying.attempts = 1
+    retrying.max_attempts = 5
+    _add(sessions, retrying)
+
+    text = signed_in.get("/status").text
+
+    assert "Stopped" in text
+    assert "secret prompt" not in text
+    assert "sk-secret-key" not in text
+
+
 def test_shows_latest_announcement_per_category_with_delay(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:

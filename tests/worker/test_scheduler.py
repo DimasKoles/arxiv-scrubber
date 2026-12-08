@@ -90,7 +90,7 @@ def test_worker_fails_unknown_job_type_and_stops_after_current_job(tmp_path: Pat
         failed = session.get(Job, job.id)
     assert failed is not None
     assert failed.status == "queued"
-    assert failed.last_error == "unknown job type"
+    assert failed.last_error == "ValueError"
 
     def stop_after_current(_: Session, __: Job, ___: Deps) -> None:
         main._shutdown_requested = True
@@ -205,8 +205,27 @@ def test_worker_rolls_back_uncommitted_work_of_a_failed_job(tmp_path: Path, monk
     with sessions() as session:
         failed = session.get(Job, job.id)
         assert failed is not None
-        assert failed.last_error == "boom"
+        assert failed.last_error == "RuntimeError"
         assert session.scalars(select(SigninAttempt.id)).all() == []
+
+
+def test_worker_failure_log_includes_the_error_class(tmp_path: Path, monkeypatch: object, capsys: object) -> None:
+    config = AppConfig(data_dir=tmp_path)
+    sessions = _sessions(tmp_path)
+    with sessions.begin() as session:
+        job = enqueue(session, "search", {}, run_at=NOW - timedelta(hours=1))
+        assert job is not None
+
+    def fails(_: Session, __: Job, ___: Deps) -> None:
+        raise ValueError("paper text must not be logged")
+
+    monkeypatch.setattr(main, "_utcnow", lambda: NOW)  # type: ignore[attr-defined]
+    monkeypatch.setitem(HANDLERS, "search", fails)  # type: ignore[attr-defined]
+    main.run(config, once=True)
+
+    output = capsys.readouterr().out
+    assert '"msg":"job failed"' in output
+    assert '"error_class":"ValueError"' in output
 
 
 def test_scheduler_polls_once_per_run_time_slot_before_the_screen_jobs_it_releases(tmp_path: Path) -> None:

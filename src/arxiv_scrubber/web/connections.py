@@ -67,6 +67,7 @@ def _connection_lines(session: Session, titles: dict[str, str]) -> list[dict[str
             "masked_key": mask_key(row.api_key),
             "status": row.status,
             "cost_class": row.cost_class,
+            "preset": row.preset,
             "last_error": row.last_error,
         }
         for row in session.scalars(select(AIConnection).order_by(AIConnection.id))
@@ -105,12 +106,13 @@ def _dialog(
     error: str | None = None,
     device_code: DeviceCode | None = None,
     needs_profile: bool = False,
+    refresh_list: bool = False,
     status_code: int = 200,
 ) -> Response:
     """The pop-up (an HTMX fragment); without HTMX the same content is a full page."""
     preset = PRESETS[preset_key]
     htmx = request.headers.get("HX-Request") == "true"
-    return render(
+    response = render(
         request,
         "connections/_dialog.html" if htmx else "connection_new.html",
         status_code=status_code,
@@ -125,12 +127,22 @@ def _dialog(
         device_code=device_code,
         needs_profile=needs_profile,
     )
+    if refresh_list and htmx:
+        response.headers["HX-Trigger"] = "connections-changed"
+    return response
 
 
 @router.get("/connections")
 def connections_page(request: Request, session: Annotated[Session, Depends(get_session)]) -> Response:
     """List the option cards and the saved connections, whose keys are only ever shown masked."""
     return _list_page(request, session)
+
+
+@router.get("/connections/list")
+def connections_list(request: Request, session: Annotated[Session, Depends(get_session)]) -> Response:
+    """Refresh only the saved-connection list after a successful wizard test."""
+    lines = _connection_lines(session, _titles(translator(request).gettext))
+    return render(request, "connections/_list.html", lines=lines)
 
 
 @router.get("/connections/new/{preset_key}")
@@ -175,6 +187,7 @@ def add_connection(
         result=result,
         connection_id=connection.id,
         needs_profile=_needs_profile(session),
+        refresh_list=result.ok,
     )
 
 
@@ -236,7 +249,12 @@ def codex_sign_in_status(
     if result.ok:
         service.bind_defaults(session, connection, result.model)
     return _dialog(
-        request, connection.preset, connection_id=connection_id, result=result, needs_profile=_needs_profile(session)
+        request,
+        connection.preset,
+        connection_id=connection_id,
+        result=result,
+        needs_profile=_needs_profile(session),
+        refresh_list=result.ok,
     )
 
 
@@ -273,6 +291,7 @@ def retest_connection(
         result=result,
         connection_id=connection_id,
         needs_profile=_needs_profile(session),
+        refresh_list=result.ok,
     )
 
 

@@ -6,9 +6,9 @@
 <h1>{{ _("AI connection") }}</h1>
 <p>{{ _("Pick how the app reaches a language model. Each option opens short step-by-step instructions.") }}</p>
 {% if needs_connection %}
-<p class="banner banner-info" role="status">{{ _("Step 2 of 3: connect a model. Start with the recommended free Gemini key below.") }}</p>
+<p class="banner banner-info" role="status">{{ _("Step 3 of 4: connect a model. Start with the recommended free Gemini key below.") }}</p>
 {% elif needs_profile %}
-<p class="banner banner-info" role="status">{{ _("Step 3 of 3: build your research profile.") }} <a href="/profile">{{ _("Build your research profile") }}</a></p>
+<p class="banner banner-info" role="status">{{ _("Step 4 of 4: build your research profile.") }} <a href="/profile">{{ _("Build your research profile") }}</a></p>
 {% endif %}
 
 <section>
@@ -53,37 +53,6 @@
 
 <div id="popup"></div>
 
-<section>
-  <h2>{{ _("Your connections") }}</h2>
-  {% if lines %}
-  <table>
-    <thead><tr><th>{{ _("Name") }}</th><th>{{ _("Option") }}</th><th>{{ _("Key") }}</th><th>{{ _("State") }}</th><th>{{ _("Cost") }}</th><th></th></tr></thead>
-    <tbody>
-      {% for line in lines %}
-      <tr>
-        <td data-label="{{ _("Name") }}">{{ line.label }}</td>
-        <td data-label="{{ _("Option") }}">{{ line.title }}</td>
-        <td data-label="{{ _("Key") }}">{{ line.masked_key }}</td>
-        <td data-label="{{ _("State") }}">{{ _("works") if line.status == "working" else (_("not working") if line.status == "failing" else _("not tested")) }}</td>
-        <td data-label="{{ _("Cost") }}">{{ _("free") if line.cost_class == "free" else (_("costs money") if line.cost_class == "priced" else (_("subscription") if line.cost_class == "subscription" else "")) }}</td>
-        <td class="connection-actions">
-          <form method="post" action="/connections/{{ line.id }}/test" hx-post="/connections/{{ line.id }}/test" hx-target="#popup" hx-swap="innerHTML" class="inline">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button type="submit">{{ _("Test again") }}</button>
-          </form>
-          <form method="post" action="/connections/{{ line.id }}/delete" class="inline">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button type="submit">{{ _("Delete") }}</button>
-          </form>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  <p><a href="/connections/roles">{{ _("Model roles") }}</a></p>
-  {% else %}
-  <p>{{ _("No connection yet. Start with the free Gemini key above.") }}</p>
-  {% endif %}
-</section>
+{% include "connections/_list.html" %}
 </section>
 {% endblock %}

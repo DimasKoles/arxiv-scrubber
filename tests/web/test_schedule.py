@@ -46,6 +46,21 @@ def test_schedule_saves_sorted_run_times_and_time_zone(signed_in: TestClient, se
         assert settings.time_zone == "Europe/Kyiv"
 
 
+def test_schedule_normalizes_an_iana_alias_and_previews_its_next_run(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    saved = signed_in.post(
+        "/schedule",
+        data={"csrf_token": csrf_from(signed_in, "/schedule"), "run_times[]": ["05:30"], "time_zone": "Europe/Kiev"},
+    )
+    preview = signed_in.get("/schedule/next-run", params={"run_times[]": "05:30", "time_zone": "Europe/Kiev"})
+
+    assert saved.status_code == 200 and "Europe/Kiev" not in saved.text
+    assert preview.status_code == 200 and "Next planned run:" in preview.text
+    with sessions() as session:
+        assert session.get(Setting, 1).time_zone == "Europe/Kyiv"  # type: ignore[union-attr]
+
+
 def test_schedule_page_shows_arxiv_times_and_next_run_in_saved_time_zone(signed_in: TestClient) -> None:
     response = signed_in.post(
         "/schedule",

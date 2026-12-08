@@ -24,6 +24,15 @@ def test_runtime_image_includes_staged_sql_migrations() -> None:
     assert "docs/features/research-digest/migrations ./docs/features/research-digest/migrations" in dockerfile
 
 
+def test_runtime_image_keeps_legacy_time_zone_names() -> None:
+    """Debian trixie moved aliases such as Europe/Kiev into tzdata-legacy; browsers still send them."""
+    dockerfile = (Path(__file__).parents[1] / "Dockerfile").read_text(encoding="utf-8")
+    runtime_stage = dockerfile.split("FROM python:3.12-slim AS app", 1)[1].split("FROM app AS cli-runner", 1)[0]
+
+    assert "apt-get install --no-install-recommends -y tzdata-legacy" in runtime_stage
+    assert "rm -rf /var/lib/apt/lists/*" in runtime_stage
+
+
 def test_subscription_runner_is_a_separate_profile_with_no_data_volume() -> None:
     compose = (Path(__file__).parents[1] / "compose.yaml").read_text(encoding="utf-8")
 

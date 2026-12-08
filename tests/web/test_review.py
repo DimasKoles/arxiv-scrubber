@@ -285,7 +285,10 @@ def test_start_rejects_each_invalid_period(
         assert session.scalars(select(Review)).all() == []
 
 
-@pytest.mark.parametrize(("limit", "message"), [("", "required"), ("0", "positive"), ("-1", "positive")])
+@pytest.mark.parametrize(
+    ("limit", "message"),
+    [("", "required"), ("0", "at least 0.01"), ("-1", "at least 0.01"), ("abc", "amount in USD")],
+)
 def test_confirmation_rejects_missing_or_non_positive_limits(
     signed_in: TestClient, sessions: sessionmaker[Session], limit: str, message: str
 ) -> None:
@@ -319,6 +322,58 @@ def test_confirmation_rejects_missing_or_non_positive_limits(
     with sessions() as session:
         review = session.get(Review, review_id)
         assert review is not None and review.status == "awaiting_confirmation"
+
+
+def test_zero_paper_estimate_explains_the_empty_period_without_a_confirm_action(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    with sessions.begin() as session:
+        review = Review(
+            period_start="2026-01-01",
+            period_end="2026-01-01",
+            status="awaiting_confirmation",
+            estimate_papers=0,
+            estimate_low_micros=0,
+            estimate_high_micros=0,
+            limit_micros=None,
+            profile_fingerprint=None,
+            last_error=None,
+            created_at=STAMP,
+            started_at=None,
+            finished_at=None,
+        )
+        session.add(review)
+        session.flush()
+        review_id = review.id
+
+    page = signed_in.get(f"/review/{review_id}")
+
+    assert "There are no new papers in your subscribed categories for these dates." in page.text
+    assert "Confirm and start review" not in page.text
+    assert 'href="/review/start"' in page.text
+
+
+def test_confirmation_shows_the_minimum_limit_hint(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        review = Review(
+            period_start="2026-01-01",
+            period_end="2026-01-01",
+            status="awaiting_confirmation",
+            estimate_papers=1,
+            estimate_low_micros=0,
+            estimate_high_micros=0,
+            limit_micros=None,
+            profile_fingerprint=None,
+            last_error=None,
+            created_at=STAMP,
+            started_at=None,
+            finished_at=None,
+        )
+        session.add(review)
+        session.flush()
+        review_id = review.id
+    page = signed_in.get(f"/review/{review_id}")
+    assert "Minimum: 0.01 USD." in page.text
 
 
 def test_start_explains_missing_onboarding_requirements(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
@@ -365,6 +420,39 @@ def test_review_ended_at_a_provider_limit_shows_the_reason(
     page = signed_in.get(f"/review/{review_id}/status").text
 
     assert "Review limit reached" in page and "analysis model sign-in expired" in page
+
+
+def test_running_review_shows_that_its_last_attempt_is_retrying(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    review_id = _review_fixture(sessions)
+    with sessions.begin() as session:
+        review = session.get(Review, review_id)
+        assert review is not None
+        review.status = "running"
+        session.add(
+            Job(
+                type="review_run",
+                payload=f'{{"review_id":{review_id},"categories":[],"step":0}}',
+                idempotency_key="retrying-review",
+                status="queued",
+                attempts=2,
+                max_attempts=5,
+                next_run_at="2026-01-01T00:04:00Z",
+                locked_at=None,
+                last_error="ArxivUnavailable",
+                paused_reason=None,
+                created_at=STAMP,
+                finished_at=None,
+            )
+        )
+
+    text = signed_in.get(f"/review/{review_id}/status").text
+
+    assert "Last attempt failed" in text
+    assert "arXiv unavailable" in text
+    assert "2/5" in text
+    assert "2026-01-01 00:04 UTC" in text
 
 
 def test_estimate_page_shows_calls_for_a_connection_without_a_per_call_price(

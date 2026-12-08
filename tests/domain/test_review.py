@@ -43,8 +43,8 @@ def test_validate_limit_allows_positive_usd_with_at_most_two_decimals(limit: Dec
     ("limit", "code"),
     [
         (None, "review.limit_required"),
-        (Decimal("0"), "review.limit_positive"),
-        (Decimal("-1"), "review.limit_positive"),
+        (Decimal("0"), "review.limit_minimum"),
+        (Decimal("-1"), "review.limit_minimum"),
         (Decimal("1.001"), "review.limit_precision"),
     ],
 )

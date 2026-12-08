@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import UTC, datetime, time, timedelta
+from types import SimpleNamespace
 from typing import Annotated
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import TZPATH, ZoneInfo, ZoneInfoNotFoundError
 
 from babel.dates import format_date
-from fastapi import APIRouter, Depends, Form, Request, Response
+from fastapi import APIRouter, Depends, Form, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from arxiv_scrubber.adapters.store.db import utcnow_iso
@@ -50,10 +52,22 @@ def _validate(request: Request, run_times: list[str], time_zone: str) -> tuple[d
 
     zone = time_zone.strip()
     try:
-        ZoneInfo(zone)
+        zone = _canonical_zone(zone)
     except (ZoneInfoNotFoundError, ValueError):
         errors["time_zone"] = _("Choose a valid time zone.")
     return errors, normalized_times, zone
+
+
+def _canonical_zone(value: str) -> str:
+    """Use the installed zoneinfo database's canonical path when it exposes one."""
+    zone = ZoneInfo(value)
+    for root in TZPATH:
+        candidate = os.path.join(root, value)
+        if os.path.isfile(candidate):
+            resolved = os.path.realpath(candidate)
+            if resolved.startswith(f"{root}{os.sep}"):
+                return os.path.relpath(resolved, root)
+    return zone.key
 
 
 def _invalid_clock(value: str) -> bool:
@@ -90,6 +104,21 @@ def _when(request: Request, value: datetime, *, with_year: bool = False) -> str:
 def _next_run_line(request: Request, settings: ScheduleSettings, now: datetime) -> str:
     next_run = next_run_time(settings, now).astimezone(ZoneInfo(settings.time_zone))
     return _when(request, next_run, with_year=True)
+
+
+@router.get("/schedule/next-run")
+def preview_next_run(
+    request: Request,
+    run_times: Annotated[list[str] | None, Query(alias="run_times[]")] = None,
+    time_zone: str = "",
+) -> Response:
+    """Return the next run for unsaved form values without changing the schedule."""
+    errors, times, zone = _validate(request, run_times or [], time_zone)
+    if errors:
+        return Response("", status_code=204)
+    preview = SimpleNamespace(run_times=json.dumps(times), time_zone=zone)
+    line = _next_run_line(request, preview, datetime.now(UTC))
+    return Response(translator(request).gettext("Next planned run: %(when)s") % {"when": line})
 
 
 def _page(

@@ -11,9 +11,9 @@
 
 {% macro steps(key) %}
 {%- if key == "gemini" %}
-<li>{{ _("Open the Google AI Studio key page with the link above and sign in with a Google account.") }}</li>
+<li>{{ _("Open Google AI Studio (aistudio.google.com/apikey) with the link above and sign in with a Google account.") }}</li>
 <li>{{ _("Press “Create API key” and pick any project (or let it create one).") }}</li>
-<li>{{ _("Copy the key and paste it into the field below. No payment details are needed.") }}</li>
+<li>{{ _("Copy the key and paste it below. This works with free and paid API keys; a Google AI Pro or Ultra subscription alone does not provide API access, and paid API use requires billing on the key’s project.") }}</li>
 {%- elif key == "openrouter" %}
 <li>{{ _("Open the OpenRouter keys page with the link above and sign in.") }}</li>
 <li>{{ _("Add a few dollars of credit on the Credits page; calls are paid from it.") }}</li>
@@ -43,7 +43,7 @@
 {% endmacro %}
 
 {% macro cost(key) %}
-{%- if key == "gemini" %}{{ _("Free. No payment details needed.") }}
+{%- if key == "gemini" %}{{ _("Free key; calls are counted against your daily budget as a safety cap.") }}
 {%- elif key == "openrouter_free" %}{{ _("Free.") }}
 {%- elif key == "compatible" %}{{ _("Depends on the service; the test reports whether calls cost money.") }}
 {%- elif key == "codex_chatgpt" %}{{ _("Included in the ChatGPT plan; it uses the plan's own limits.") }}
@@ -76,6 +76,7 @@
 {%- elif key == "connection.error.no_credit" %}{{ _("The account has no credit left. Add credit on the provider’s billing page, then press Test again.") }}
 {%- elif key == "connection.error.free_limit_used" %}{{ _("The free limit is used up for now. Wait until it resets (usually within a day), or pick another option.") }}
 {%- elif key == "connection.error.model_unavailable" %}{{ _("The provider does not offer the model this option needs, or the address is wrong. Check the address, or pick another option.") }}
+{%- elif key == "connection.error.gemini_api_disabled" %}{{ _("The key’s project does not have the Gemini API enabled. Enable it for this project in Google AI Studio, then test again.") }}
 {%- elif key == "connection.error.no_answer" %}{{ _("The provider did not answer in time. Check your internet connection and the address, then press Test again.") }}
 {%- elif key == "connection.error.bad_reply" %}{{ _("The model answered in a form the app cannot use. Pick another option or another model.") }}
 {%- elif key == "connection.error.no_known_price" %}{{ _("The app cannot tell what this provider charges, so it cannot keep your budget safe. Pick another option.") }}

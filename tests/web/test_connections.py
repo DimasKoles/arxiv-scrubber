@@ -28,7 +28,12 @@ def _provider(
     list_status: int = 200,
 ) -> httpx.Client:
     listed = (
-        models if models is not None else [{"id": HAIKU, "pricing": {"prompt": "0.000001", "completion": "0.000002"}}]
+        models
+        if models is not None
+        else [
+            {"id": HAIKU, "pricing": {"prompt": "0.000001", "completion": "0.000002"}},
+            {"id": TERRA, "pricing": {"prompt": "0.000001", "completion": "0.000002"}},
+        ]
     )
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -86,7 +91,7 @@ def test_cards_are_listed_in_order_with_the_free_gemini_key_recommended(signed_i
     assert 'hx-get="/connections/new/codex_chatgpt"' not in text
     assert text.index("Advanced") < text.index("Other compatible endpoint")
     assert CARD_ORDER[0] == "gemini"
-    assert "Step 2 of 3: connect a model" in text
+    assert "Step 3 of 4: connect a model" in text
     assert "Free Gemini key" in text
 
 
@@ -238,7 +243,11 @@ def test_chatgpt_connection_can_be_retested_from_its_saved_connection(
 @pytest.mark.parametrize(
     ("preset", "link", "fragments"),
     [
-        ("gemini", "https://aistudio.google.com/apikey", ["Free.", "per minute and per day", "may keep what is sent"]),
+        (
+            "gemini",
+            "https://aistudio.google.com/apikey",
+            ["Free key", "daily budget as a safety cap", "per minute and per day", "may keep what is sent"],
+        ),
         ("openrouter", "https://openrouter.ai/settings/keys", ["per call", "credit balance", "model’s provider"]),
         ("openai", "https://platform.openai.com/api-keys", ["per call", "rate limits", "not used for training"]),
         ("anthropic", "https://console.anthropic.com/settings/keys", ["per call", "credit", "not used for training"]),
@@ -303,11 +312,24 @@ def test_a_working_test_says_which_model_answered_what_it_costs_and_binds_the_de
     assert response.status_code == 200
     assert "It works." in response.text and f"The model {HAIKU} answered." in response.text
     assert "Calls cost money" in response.text
-    assert "Step 3 of 3: build your research profile." in response.text
+    assert "Step 4 of 4: build your research profile." in response.text
     assert KEY not in response.text
     [connection] = _connections(sessions)
     assert (connection.label, connection.status, connection.cost_class) == ("My router", "working", "priced")
     assert _bindings(sessions) == {"reading": (connection.id, HAIKU, 1), "judging": (connection.id, TERRA, 1)}
+
+
+def test_successful_htmx_check_refreshes_the_connection_list(signed_in: TestClient) -> None:
+    _use(signed_in, _provider())
+
+    response = signed_in.post(
+        "/connections",
+        data={"csrf_token": csrf_from(signed_in, "/connections"), "preset": "openrouter", "label": "", "api_key": KEY},
+        headers={"HX-Request": "true"},
+    )
+
+    assert response.headers["HX-Trigger"] == "connections-changed"
+    assert 'hx-get="/connections/list"' in signed_in.get("/connections").text
 
 
 def test_a_free_connection_is_reported_as_free(signed_in: TestClient) -> None:
@@ -325,7 +347,15 @@ def test_the_gemini_key_is_counted_as_a_safety_cap(signed_in: TestClient) -> Non
     text = _add(signed_in, "gemini").text
 
     assert "gemini-2.5-flash answered" in text
-    assert "counted only as a safety cap" in text
+    assert "daily budget as a safety cap" in text
+
+
+def test_model_404_names_the_unavailable_model_and_provider_status(signed_in: TestClient) -> None:
+    _use(signed_in, _provider(models=[{"id": "models/gemini-2.5-flash"}], chat=lambda _: httpx.Response(404)))
+
+    response = _add(signed_in, "gemini")
+
+    assert "gemini-2.5-flash is not available for this key (provider status 404)" in response.text
 
 
 @pytest.mark.parametrize(
@@ -471,12 +501,12 @@ def test_defaults_of_a_not_evaluated_preset_carry_the_tag_and_follow_the_chosen_
     [connection] = _connections(sessions)
 
     page = signed_in.get("/connections/roles").text
-    assert 'value="gemini-2.5-flash"' in page and 'value="gemini-2.5-pro"' in page
+    assert page.count('value="gemini-2.5-flash"') == 2
     assert page.count("not evaluated") == 2
-    assert _bindings(sessions)["judging"] == (connection.id, "gemini-2.5-pro", 0)
+    assert _bindings(sessions)["judging"] == (connection.id, "gemini-2.5-flash", 0)
 
     fragment = signed_in.get(f"/connections/roles/judging/model?judging_connection={connection.id}")
-    assert 'value="gemini-2.5-pro"' in fragment.text and "not evaluated" in fragment.text
+    assert 'value="gemini-2.5-flash"' in fragment.text and "not evaluated" in fragment.text
 
 
 def test_roles_cannot_be_bound_to_a_failing_connection_or_an_empty_model(

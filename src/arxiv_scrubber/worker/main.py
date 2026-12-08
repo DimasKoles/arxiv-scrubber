@@ -79,8 +79,8 @@ def run(config: AppConfig, *, once: bool = False) -> None:
             except Exception as error:
                 with sessions.begin() as session:
                     active_job = session.merge(job)
-                    fail(session, active_job, str(error), deps.clock())
-                logger.warning("job failed", extra={"job": job.id})
+                    fail(session, active_job, type(error).__name__, deps.clock())
+                logger.warning("job failed", extra={"job": job.id, "error_class": type(error).__name__})
             if once:
                 return
     finally:

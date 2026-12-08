@@ -55,14 +55,15 @@
     <p class="banner banner-error" role="alert">{{ error }}</p>
     {% elif result is not none and result.ok %}
     <p class="banner banner-info" role="status">{{ _("It works. The model %(model)s answered.", model=result.model) }}
-      {% if result.cost_class == "free" %}{{ _("Calls through this connection are free.") }}
+      {% if preset.key == "gemini" %}{{ _("The key is free; calls are counted against your daily budget as a safety cap.") }}
+      {% elif result.cost_class == "free" %}{{ _("Calls through this connection are free.") }}
       {% elif result.cost_class == "subscription" %}{{ _("Calls use the subscription's own limits and do not count against your money budget.") }}
-      {% else %}{{ _("Calls cost money and count against your daily budget.") }}{% if preset.key == "gemini" %} {{ _("The key itself is free; its calls are counted only as a safety cap in case billing is turned on for it.") }}{% endif %}
+      {% else %}{{ _("Calls cost money and count against your daily budget.") }}
       {% endif %}</p>
     <p><a href="/connections/roles">{{ _("Choose which models read and judge") }}</a></p>
-    {% if needs_profile %}<p class="banner banner-info" role="status">{{ _("Step 3 of 3: build your research profile.") }} <a href="/profile">{{ _("Build your research profile") }}</a></p>{% endif %}
+    {% if needs_profile %}<p class="banner banner-info" role="status">{{ _("Step 4 of 4: build your research profile.") }} <a href="/profile">{{ _("Build your research profile") }}</a></p>{% endif %}
     {% elif result is not none %}
-    <p class="banner banner-error" role="alert">{{ result.detail if result.detail else error_text(result.error) }}</p>
+    <p class="banner banner-error" role="alert">{% if result.error_model %}{{ _("The model %(model)s is not available for this key (provider status %(status)s).", model=result.error_model, status=result.error_status) }}{% else %}{{ result.detail if result.detail else error_text(result.error) }}{% endif %}</p>
     <p>{{ _("This connection is saved as not working; nothing that already works was changed.") }}
       <button type="submit" form="retest-{{ connection_id }}">{{ _("Test again") }}</button></p>
     {% if preset.key == "codex_chatgpt" %}<form id="retest-{{ connection_id }}" method="post" action="/connections/codex/start"

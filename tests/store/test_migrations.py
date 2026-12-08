@@ -475,6 +475,36 @@ def test_ai_connections_migration_classifies_local_endpoint_as_free_without_anal
         ]
 
 
+def test_gemini_pro_model_migration_rebinds_judging_and_analysis_overrides(tmp_path: Path) -> None:
+    app_config = AppConfig(data_dir=tmp_path)
+    config = _alembic_config(app_config)
+    command.upgrade(config, "0013")
+    database_path = tmp_path / DATABASE_FILENAME
+    with sqlite3.connect(database_path) as connection:
+        connection.executescript(
+            """
+            INSERT INTO ai_connections (kind, preset, label, status, created_at)
+            VALUES
+                ('api', 'gemini', 'Default Gemini', 'working', 'now'),
+                ('api', 'gemini', 'Custom Gemini', 'working', 'now'),
+                ('api', 'openai', 'OpenAI', 'working', 'now');
+            INSERT INTO role_bindings (role, connection_id, model, evaluated)
+            VALUES
+                ('judging', 1, 'gemini-2.5-pro', 0),
+                ('judging_analysis', 1, 'gemini-2.5-pro', 0),
+                ('reading', 3, 'gemini-2.5-pro', 0);
+            """
+        )
+
+    command.upgrade(config, "0014")
+    with sqlite3.connect(database_path) as connection:
+        assert connection.execute("SELECT role, model FROM role_bindings ORDER BY role").fetchall() == [
+            ("judging", "gemini-2.5-flash"),
+            ("judging_analysis", "gemini-2.5-flash"),
+            ("reading", "gemini-2.5-pro"),
+        ]
+
+
 def test_upgrade_retains_only_the_ten_newest_backups(tmp_path: Path) -> None:
     """Creating a backup prunes older snapshots after a successful migration."""
     app_config = AppConfig(data_dir=tmp_path)

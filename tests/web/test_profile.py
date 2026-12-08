@@ -104,6 +104,13 @@ def test_profile_saves_methods_and_method_categories_after_the_one_time_notice(
         assert researcher is not None and researcher.methods_disclosure_ack_at is not None
 
 
+def test_profile_shows_method_consent_before_the_first_save(signed_in: TestClient) -> None:
+    page = signed_in.get("/profile")
+
+    assert "Methods are sent to the language-model provider whenever papers are judged." in page.text
+    assert 'name="methods_disclosure_ack"' in page.text
+
+
 def test_profile_invalid_method_keeps_the_saved_profile(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
     token = csrf_from(signed_in, "/profile")
     response = signed_in.post(

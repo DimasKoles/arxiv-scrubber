@@ -41,6 +41,7 @@ _TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _PROVIDER_ERROR_PREFIX = "provider:"
 _FAILED_JOBS_SHOWN = 50
 _PAUSED_JOBS_SHOWN = 20
+_RETRYING_JOBS_SHOWN = 50
 
 
 @dataclass(frozen=True)
@@ -57,6 +58,17 @@ class AnnouncementLine:
     delay: str | None
     note: str | None = None
     restored: bool = False
+
+
+def safe_job_error(error: str | None, translations: Translations) -> str:
+    """Return a fixed user-facing reason without exposing stored exception details."""
+    if error in {"ArxivUnavailable", "arXiv unavailable"}:
+        return translations.gettext("arXiv unavailable")
+    if error in {"ProviderUnavailable", "provider unavailable"} or (error or "").startswith("provider:"):
+        return translations.gettext("Provider unavailable")
+    if error in {"ModelRoleUnavailable", "CliModelUnavailable", "model not available"}:
+        return translations.gettext("Model not available")
+    return translations.gettext("Stopped")
 
 
 def format_delay(published_at: str | None, ready_at: str | None) -> str | None:
@@ -214,6 +226,13 @@ def next_run_line(settings: Setting, now: datetime) -> str:
     return f"{local:%Y-%m-%d %H:%M} {settings.time_zone}"
 
 
+def retry_time(job: Job, settings: Setting) -> str:
+    """Format a queued retry's scheduled time in the researcher's local time."""
+    when = datetime.strptime(job.next_run_at, _TIME_FORMAT).replace(tzinfo=UTC)
+    local = when.astimezone(ZoneInfo(settings.time_zone))
+    return f"{local:%Y-%m-%d %H:%M} {settings.time_zone}"
+
+
 def late_run_lines(session: Session, translations: Translations) -> list[str]:
     """Describe each recent run that started more than five minutes after its run time."""
     return [
@@ -236,6 +255,12 @@ def status_page(request: Request, session: Annotated[Session, Depends(get_sessio
         .where(Job.status == "failed")
         .order_by(func.coalesce(Job.finished_at, Job.created_at).desc(), Job.id.desc())
         .limit(_FAILED_JOBS_SHOWN)
+    ).all()
+    retrying_jobs = session.scalars(
+        select(Job)
+        .where(Job.status == "queued", Job.attempts > 0, Job.last_error.is_not(None))
+        .order_by(Job.next_run_at, Job.id)
+        .limit(_RETRYING_JOBS_SHOWN)
     ).all()
     return render(
         request,
@@ -263,4 +288,7 @@ def status_page(request: Request, session: Annotated[Session, Depends(get_sessio
         next_run=next_run_line(settings, datetime.now(UTC)),
         late_runs=late_run_lines(session, translations),
         failed_jobs=failed_jobs,
+        retrying_jobs=retrying_jobs,
+        retry_time=lambda job: retry_time(job, settings),
+        safe_job_error=lambda error: safe_job_error(error, translations),
     )

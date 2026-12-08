@@ -13,7 +13,10 @@ FROM python:3.12-slim AS app
 
 WORKDIR /app
 
-RUN useradd --create-home --uid 10001 appuser \
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y tzdata-legacy \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 appuser \
     && mkdir /data /cli-secret \
     && chown appuser:appuser /data /cli-secret
 

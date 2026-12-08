@@ -43,16 +43,16 @@ def validate_period(start: date, end: date, today: date) -> None:
 
 
 def validate_limit(usd: Decimal | None) -> None:
-    """Require a positive USD limit representable to cents."""
+    """Require a USD limit of at least one cent, representable to cents."""
     if usd is None:
         raise ReviewInvalid(Message("review.limit_required"))
     try:
-        is_positive = usd > 0
+        meets_minimum = usd >= Decimal("0.01")
         in_cents = usd == usd.quantize(Decimal("0.01"))
     except (InvalidOperation, ValueError):
         raise ReviewInvalid(Message("review.limit_positive")) from None
-    if not is_positive:
-        raise ReviewInvalid(Message("review.limit_positive"))
+    if not meets_minimum:
+        raise ReviewInvalid(Message("review.limit_minimum"))
     if not in_cents:
         raise ReviewInvalid(Message("review.limit_precision"))
 

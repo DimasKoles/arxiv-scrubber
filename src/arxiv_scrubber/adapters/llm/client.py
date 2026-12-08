@@ -33,6 +33,7 @@ _CREDIT_WORDING = re.compile(
     r"insufficient[_ ]?(credit|quota|funds)|credit balance|out of credits?|more credits|billing|payment required", re.I
 )
 _QUOTA_WORDING = re.compile(r"quota|resource_exhausted|per[- ]day|daily|free-models", re.I)
+_SAFE_ERROR_REASON = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
 
 
 @dataclass(frozen=True)
@@ -69,10 +70,13 @@ class ProviderUnavailable(Exception):
     the provider answered with a 4xx or 5xx status. Every other failure may have been billed.
     """
 
-    def __init__(self, message: str, *, never_billed: bool = False, status_code: int | None = None) -> None:
+    def __init__(
+        self, message: str, *, never_billed: bool = False, status_code: int | None = None, reason: str | None = None
+    ) -> None:
         super().__init__(message)
         self.never_billed = never_billed
         self.status_code = status_code
+        self.reason = reason
 
 
 class LimitReached(ProviderUnavailable):
@@ -296,6 +300,7 @@ class OpenAICompatibleChat:
                 f"Provider responded with status {response.status_code}.",
                 never_billed=True,
                 status_code=response.status_code,
+                reason=_safe_error_reason(response),
             )
         return response
 
@@ -303,6 +308,25 @@ class OpenAICompatibleChat:
         """Treat localhost and single-label hosts (such as a compose service name) as free local servers."""
         hostname = urlparse(self._base_url).hostname
         return hostname is not None and (hostname in {"localhost", "127.0.0.1", "::1"} or "." not in hostname)
+
+
+def _safe_error_reason(response: httpx.Response) -> str | None:
+    """Return one allow-listed machine reason from an error body, never provider prose."""
+    try:
+        payload = response.json()
+    except (ValueError, TypeError):
+        return None
+    error = payload.get("error") if isinstance(payload, dict) else None
+    if not isinstance(error, dict):
+        return None
+    candidates = [error.get("status"), error.get("code")]
+    details = error.get("details")
+    if isinstance(details, list):
+        candidates.extend(detail.get("reason") for detail in details if isinstance(detail, dict))
+    for candidate in candidates:
+        if isinstance(candidate, str) and _SAFE_ERROR_REASON.fullmatch(candidate):
+            return candidate
+    return None
 
 
 def _limit_reason(response: httpx.Response) -> str | None:

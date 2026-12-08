@@ -146,7 +146,7 @@ def test_group_b_pages_have_a_page_hook_and_matching_styles() -> None:
 
 def test_group_b_narrow_layout_stacks_the_connection_table() -> None:
     css = STYLESHEET.read_text()
-    html = (TEMPLATES / "connections.html").read_text()
+    html = (TEMPLATES / "connections" / "_list.html").read_text()
 
     assert "attr(data-label)" in css
-    assert html.count("data-label=") == 5
+    assert html.count('data-label="{{') == 5
