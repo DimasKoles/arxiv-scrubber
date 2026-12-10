@@ -40,4 +40,4 @@ def analyse(session: Session, job: Job, deps: Deps) -> None:
             raise JobPaused from error
         if job.attempts < job.max_attempts:
             raise
-        mark_analysis_failed(session, screening_id, deps.clock())
+        mark_analysis_failed(session, screening_id, deps.clock(), error.failure)

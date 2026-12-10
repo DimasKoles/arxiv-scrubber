@@ -1,0 +1,43 @@
+{#- Chart: a caption and the data as an accessible table; every number links to the list of papers behind it. rows are
+    (label, cells) pairs and a cell is (number, list_url or None); muted_columns are cell indexes shown in the secondary
+    text style. With no rows it says how to get data instead of showing an empty table. Every chart also embeds the table's
+    numbers as a non-executable JSON block (counts, days, category codes and claim labels only, never paper titles) that
+    static/analytics.js reads with JSON.parse to draw it; shape is "grouped", "stacked" or "horizontal". data_rows are the
+    rows to draw when they differ from the table (the table may add a totals row). Pass help=<key> to put a field-help
+    button above the caption. -#}
+{% from "components/empty_state.html" import empty_state %}
+{% from "components/field_help.html" import field_help %}
+{% macro no_papers() %}
+{{ empty_state(_("There are no papers for this filter yet. Wait for the next announcement, widen the period or run an initial review."), _("Run an initial review"), "/review/start") }}
+{% endmacro %}
+{% macro chart(chart_id, caption, headers, rows, muted_columns=(), shape="grouped", data_rows=None, help=None) %}
+<figure class="chart" id="chart-{{ chart_id }}">
+  {% if help %}<div class="field-heading">{{ field_help(help, caption) }}</div>{% endif %}
+  {% if rows %}
+  <table class="chart-table">
+    <caption>{{ caption }}</caption>
+    <thead><tr>{% for header in headers %}<th scope="col">{{ header }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for label, cells in rows %}
+      <tr><th scope="row">{{ label }}</th>{% for value, href in cells %}<td{% if loop.index0 in muted_columns %} class="secondary"{% endif %}>{% if href and value %}<a href="{{ href }}">{{ value | format_number }}</a>{% else %}{{ value | format_number }}{% endif %}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% set drawn = rows if data_rows is none else data_rows %}
+  {% set ns = namespace(points=[], values=[], links=[]) %}
+  {% for label, cells in drawn %}
+  {% set _ = ns.points.append(label) %}
+  {% set _ = ns.values.append(cells | map(attribute="0") | list) %}
+  {% set row_links = [] %}
+  {% for value, href in cells %}{% set _ = row_links.append(href if value else none) %}{% endfor %}
+  {% set _ = ns.links.append(row_links) %}
+  {% endfor %}
+  {% set data = {"shape": shape, "series": headers[1:], "points": ns.points, "values": ns.values, "links": ns.links} %}
+  <div class="chart-canvas" data-chart="{{ chart_id }}" role="img" aria-label="{{ caption }}" hidden></div>
+  <script type="application/json" id="chart-data-{{ chart_id }}">{{ data|tojson }}</script>
+  {% else %}
+  <p class="chart-caption">{{ caption }}</p>
+  {{ no_papers() }}
+  {% endif %}
+</figure>
+{% endmacro %}

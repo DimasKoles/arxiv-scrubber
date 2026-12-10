@@ -1,7 +1,8 @@
-{#- FormField: label, input/textarea/select, inline error. For a select pass options as (value, label) pairs. -#}
-{% macro form_field(name, label, value="", error=None, type="text", kind="input", options=(), required=True, autocomplete=None, field_id=None) %}
+{#- FormField: label, input/textarea/select, inline error. For a select pass options as (value, label) pairs. Pass help=<key> to put a field-help button next to the label. -#}
+{% from "components/field_help.html" import field_help %}
+{% macro form_field(name, label, value="", error=None, type="text", kind="input", options=(), required=True, autocomplete=None, field_id=None, help=None) %}
 <div class="field{% if error %} field-error{% endif %}">
-  <label for="{{ field_id or name }}">{{ label }}</label>
+  <div class="field-heading"><label for="{{ field_id or name }}">{{ label }}</label>{% if help %}{{ field_help(help, label) }}{% endif %}</div>
   {% if kind == "textarea" %}
   <textarea id="{{ field_id or name }}" name="{{ name }}" rows="4"{% if required %} required{% endif %}>{{ value }}</textarea>
   {% elif kind == "select" %}

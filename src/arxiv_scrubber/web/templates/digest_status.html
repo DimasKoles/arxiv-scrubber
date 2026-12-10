@@ -3,6 +3,11 @@
 {% call polling_fragment("digest-status", "/digest/" ~ announce_date, state == "processing", "page-digest") %}
   {% if state == "processing" %}
     {{ banner("info", _("Today's announcement is being processed")) }}
+  {% elif state == "paused" %}
+    {% set reason = _("the model limit was reached") if paused.reason == "limit_reached" else _("no model connection is available") %}
+    {% set when = paused.resumes_at|format_datetime("EEEE, d MMMM, HH:mm z") %}
+    {% set message %}{% trans start_link='<a href="/status">'|safe, end_link='</a>'|safe, reason=reason, when=when %}Paused: {{ reason }}; continues at {{ when }}. {{ start_link }}View status{{ end_link }}.{% endtrans %}{% endset %}
+    {{ banner("warning", message) }}
   {% elif state == "unavailable" %}
     {{ banner("warning", _("arXiv unavailable, will retry")) }}
   {% elif state == "no_announcement" %}

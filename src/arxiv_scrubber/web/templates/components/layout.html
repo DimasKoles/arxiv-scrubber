@@ -17,7 +17,9 @@
   <label class="nav-summary" for="primary-nav-toggle">{{ _("Menu") }}</label>
   <nav class="nav-content" id="primary-navigation" aria-label="{{ _("Primary navigation") }}">
     <div class="nav-links">
-      <a href="/"{% if next_path == "/" or next_path.startswith("/digest/") %} aria-current="page"{% endif %}>{{ _("Digest") }}</a>
+      <a href="/overview"{% if next_path == "/" or next_path.startswith("/overview") %} aria-current="page"{% endif %}>{{ _("Overview") }}</a>
+      <a href="/analytics"{% if next_path.startswith("/analytics") %} aria-current="page"{% endif %}>{{ _("Analytics") }}</a>
+      <a href="/digest"{% if next_path.startswith("/digest") %} aria-current="page"{% endif %}>{{ _("Digest") }}</a>
       <a href="/search"{% if next_path.startswith("/search") %} aria-current="page"{% endif %}>{{ _("Search") }}</a>
       <a href="/profile"{% if next_path == "/profile" %} aria-current="page"{% endif %}>{{ _("Profile") }}</a>
       <a href="/claims"{% if next_path == "/claims" %} aria-current="page"{% endif %}>{{ _("Claims") }}</a>

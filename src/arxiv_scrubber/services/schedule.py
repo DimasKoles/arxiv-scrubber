@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from arxiv_scrubber.adapters.store.models import Job, Setting
+from arxiv_scrubber.adapters.store.models import Announcement, Job, Setting
 
 RAN_LATE_AFTER = timedelta(minutes=5)
 
@@ -70,11 +70,15 @@ def late_runs(session: Session, limit: int = 5) -> list[Job]:
         .order_by(Job.finished_at.desc(), Job.id.desc())
         .limit(50)
     )
-    late = [
-        job
-        for job in finished
-        if ran_late(cast(str, job.scheduled_for), datetime.fromisoformat(cast(str, job.locked_at)))
-    ]
+    late = []
+    for job in finished:
+        payload = json.loads(job.payload)
+        announcement_id = payload.get("announcement_id") if isinstance(payload, dict) else None
+        announcement = session.get(Announcement, announcement_id) if isinstance(announcement_id, int) else None
+        if announcement is not None and announcement.source == "backfill":
+            continue
+        if ran_late(cast(str, job.scheduled_for), datetime.fromisoformat(cast(str, job.locked_at))):
+            late.append(job)
     return late[:limit]
 
 

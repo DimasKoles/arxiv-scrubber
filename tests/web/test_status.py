@@ -4,19 +4,44 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 
+import pytest
+from babel.messages.mofile import write_mo
+from babel.messages.pofile import read_po
+from babel.support import Translations
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from arxiv_scrubber.adapters.store.models import (
+    AIConnection,
     Announcement,
     AnnouncementPaper,
     Job,
     Paper,
     ProfileCategory,
+    RoleBinding,
+    RoleSwitch,
+    Setting,
     SpendEntry,
 )
+from arxiv_scrubber.web import status, templating
 from arxiv_scrubber.web.status import _announcement_lines, format_delay
+from scripts.i18n import LOCALES
+
+
+@pytest.fixture
+def russian_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Compile the catalog for this test instead of relying on generated files."""
+    catalog_path = tmp_path / "messages.mo"
+    with (LOCALES / "ru" / "LC_MESSAGES" / "messages.po").open(encoding="utf-8") as source:
+        catalog = read_po(source, locale="ru")
+    with catalog_path.open("wb") as output:
+        write_mo(output, catalog)
+    with catalog_path.open("rb") as source:
+        translations = Translations(source)
+    monkeypatch.setattr(templating, "get_translations", lambda language: translations)
 
 
 def _announcement(category: str, day: str, status: str = "ready", **fields: object) -> Announcement:
@@ -81,7 +106,34 @@ def test_empty_state_and_unknown_reachability(signed_in: TestClient) -> None:
     assert ">Connections<" in response.text
     assert 'href="/connections"' in response.text
     assert "No failed jobs." in response.text
+    assert "No jobs are waiting to retry." in response.text
     assert "Spend today 0.00 / 2.00 USD" in response.text
+
+
+def test_status_uses_utc_day_for_the_ledger_and_local_day_for_switches(
+    signed_in: TestClient, sessions: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz: object | None = None) -> datetime:
+            return datetime(2026, 1, 2, 1, tzinfo=UTC)
+
+    with sessions() as session:
+        settings = session.get(Setting, 1)
+        assert settings is not None
+        settings.time_zone = "America/Los_Angeles"
+        session.commit()
+
+    ledger_days: list[str] = []
+    switch_days: list[str] = []
+    monkeypatch.setattr(status, "datetime", FixedDatetime)
+    monkeypatch.setattr(status, "committed_micros", lambda _session, day: ledger_days.append(day) or 0)
+    monkeypatch.setattr(status, "free_call_count", lambda _session, day: 0)
+    monkeypatch.setattr(status, "switch_lines", lambda _session, day: switch_days.append(day) or [])
+
+    assert signed_in.get("/status").status_code == 200
+    assert ledger_days == ["2026-01-02"]
+    assert switch_days == ["2026-01-01"]
 
 
 def test_retrying_jobs_are_shown_separately_with_a_safe_reason(
@@ -98,7 +150,7 @@ def test_retrying_jobs_are_shown_separately_with_a_safe_reason(
     assert "Retrying jobs" in text
     assert "2/5" in text
     assert "Provider unavailable" in text
-    assert "2026-11-29 02:04 UTC" in text
+    assert "Sun, 29 November, 02:04" in text
     assert "No failed jobs." in text
 
 
@@ -132,6 +184,115 @@ def test_shows_latest_announcement_per_category_with_delay(
     assert "cs.AI 2026-11-27 — pending" in text
 
 
+def test_ready_announcement_never_shows_a_zero_delay(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    _add(
+        sessions,
+        _announcement(
+            "astro-ph.IM", "2026-11-27", published_at="2026-11-27T21:00:00Z", ready_at="2026-11-27T21:00:00Z"
+        ),
+    )
+
+    page = signed_in.get("/status").text
+
+    assert "astro-ph.IM 2026-11-27 — ready" in page
+    assert "0h00m" not in page
+
+
+def test_status_shows_recorded_connection_switch(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    now = datetime.now(UTC).strftime("%Y-%m-%dT12:34:00Z")
+    _add(
+        sessions,
+        AIConnection(
+            kind="api",
+            preset="openrouter",
+            label="Free",
+            api_key="x",
+            cost_class="free",
+            status="working",
+            created_at=now,
+        ),
+        AIConnection(
+            kind="api",
+            preset="openrouter",
+            label="Backup",
+            api_key="y",
+            cost_class="free",
+            status="working",
+            created_at=now,
+        ),
+    )
+    with sessions() as session:
+        first, second = list(session.scalars(select(AIConnection).order_by(AIConnection.id)))
+        session.add(
+            RoleSwitch(role="judging", from_connection_id=first.id, to_connection_id=second.id, reason="quota", at=now)
+        )
+        session.commit()
+    page = signed_in.get("/status").text
+    assert "Switched connections today" in page
+    assert "Judging switched from Free to Backup at 12:34: daily limit reached" in page
+
+
+def test_status_shows_when_work_resumes_after_the_last_backup(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    now = datetime.now(UTC).strftime("%Y-%m-%dT12:34:00Z")
+    resume_at = datetime.now(UTC).replace(hour=16, minute=45, second=0, microsecond=0)
+    _add(
+        sessions,
+        AIConnection(
+            kind="api",
+            preset="openrouter",
+            label="Limited",
+            api_key="x",
+            cost_class="free",
+            status="working",
+            unavailable_until=resume_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            created_at=now,
+        ),
+    )
+    with sessions() as session:
+        connection = session.scalar(select(AIConnection))
+        assert connection is not None
+        session.add(
+            RoleSwitch(role="judging", from_connection_id=connection.id, to_connection_id=None, reason="quota", at=now)
+        )
+        session.commit()
+
+    assert "Judging switched from Limited: no backup left; work paused until 16:45" in signed_in.get("/status").text
+
+
+def test_status_says_to_sign_in_when_the_last_backup_is_signed_out(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    now = datetime.now(UTC).strftime("%Y-%m-%dT12:34:00Z")
+    _add(
+        sessions,
+        AIConnection(
+            kind="api",
+            preset="openrouter",
+            label="Signed out",
+            api_key="x",
+            cost_class="free",
+            status="working",
+            unavailable_until="9999-12-31T00:00:00Z",
+            created_at=now,
+        ),
+    )
+    with sessions() as session:
+        connection = session.scalar(select(AIConnection))
+        assert connection is not None
+        session.add(
+            RoleSwitch(
+                role="judging", from_connection_id=connection.id, to_connection_id=None, reason="signed_out", at=now
+            )
+        )
+        session.commit()
+
+    page = signed_in.get("/status").text
+    assert "Judging switched from Signed out: no backup left; work paused until you sign in again" in page
+    assert "9999" not in page
+
+
 def test_shows_when_the_latest_announcement_was_restored(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
@@ -159,6 +320,32 @@ def test_status_lists_gaps_older_than_the_backfill_window_as_not_fetched(
 def test_spend_today_against_budget(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
     _add(sessions, _spend("2026-11-29T00:00:00Z"))
     assert "Spend today 0.41 / 2.00 USD" in signed_in.get("/status").text
+
+
+def test_free_only_connections_show_request_count_instead_of_money(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    free = AIConnection(
+        id=1,
+        kind="api",
+        preset="openrouter_free",
+        label="Free key",
+        base_url=None,
+        api_key="key",
+        cost_class="free",
+        status="working",
+        last_error=None,
+        tested_at=None,
+        created_at="2026-11-29T00:00:00Z",
+    )
+    entry = _spend("2026-11-29T00:00:00Z", micros=0)
+    entry.cost_class, entry.connection_id = "free", free.id
+    _add(sessions, free, RoleBinding(role="judging", connection_id=free.id, model="m", evaluated=1), entry)
+
+    text = signed_in.get("/status").text
+
+    assert "Free: 1 request today." in text
+    assert "Spend today" not in text and "USD" not in text
 
 
 def test_arxiv_unavailable_shows_warning(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
@@ -201,7 +388,8 @@ def test_failed_jobs_table_lists_type_attempts_reason_time(
     assert "analyse paper" in text
     assert "5×" in text
     assert "&lt;b&gt;boom&lt;/b&gt;" in text
-    assert "2026-11-29T02:00:00Z" in text
+    assert "Sun, 29 November, 02:00" in text
+    assert "2026-11-29T02:00:00Z" not in text
     assert "embed_profile" not in text
 
 
@@ -241,9 +429,24 @@ def test_status_page_says_what_a_paused_digest_waits_for(
 
     page = signed_in.get("/status").text
 
-    assert "The model limit was reached; papers wait." in page
     assert "1 job paused" in page
-    assert 'href="/connections"' in page
+    assert "the model limit was reached" in page
+    assert "resumes" in page
+    assert 'action="/schedule/run-now"' in page
+
+
+def test_status_page_renders_pause_reason_time_and_money_in_russian(
+    signed_in: TestClient, sessions: sessionmaker[Session], russian_catalog: None
+) -> None:
+    paused = _job("queued", None, "2026-11-27T22:00:00Z", job_type="screen")
+    paused.paused_reason = "limit_reached"
+    _add(sessions, paused, _spend("2026-11-27T00:00:00Z"))
+
+    page = signed_in.get("/status", headers={"Accept-Language": "ru"}).text
+
+    assert "достигнут лимит модели" in page
+    assert "пт, 27 ноября, 22:00" in page
+    assert "Расходы сегодня 0,41 / 2,00 USD" in page
 
 
 def _screen_run(scheduled_for: str, started_at: str) -> Job:
@@ -263,7 +466,8 @@ def test_shows_the_next_run_time_and_a_run_that_started_late(
     )
     text = signed_in.get("/status").text
     assert "Next run: " in text
-    assert "Ran late: run due 2026-01-05T05:30:00Z started 2026-01-05T09:00:00Z" in text
+    assert "Ran late: run due" in text
+    assert "2026-01-05T05:30:00Z" not in text
     assert "2026-01-06T05:30:00Z" not in text
 
 
@@ -299,6 +503,7 @@ def test_status_page_lists_each_paused_job_with_its_reason_and_waiting_papers(
 
     page = signed_in.get("/status").text
 
-    assert "2 jobs paused" in page
-    assert "Waiting: 2 papers of astro-ph.CO on 2026-11-27 — the model limit was reached" in page
+    assert page.count("1 job paused") == 2
+    assert "2 papers of astro-ph.CO on 2026-11-27" in page
+    assert "the model limit was reached" in page
     assert "the subscription sign-in expired" in page

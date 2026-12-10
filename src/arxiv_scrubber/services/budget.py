@@ -8,9 +8,16 @@ from pydantic import BaseModel
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from arxiv_scrubber.adapters.llm.client import ChatModel, ModelOutputInvalid, PriceUnknown, ProviderUnavailable
+from arxiv_scrubber.adapters.llm.client import (
+    ChatModel,
+    LimitReached,
+    ModelOutputInvalid,
+    PriceUnknown,
+    ProviderUnavailable,
+    SignInExpired,
+)
 from arxiv_scrubber.adapters.store.db import utcnow_iso
-from arxiv_scrubber.adapters.store.models import Review, Setting, SpendEntry
+from arxiv_scrubber.adapters.store.models import AIConnection, Review, Setting, SpendEntry
 
 _REPAIR_INSTRUCTION_CHARS = len("Return only JSON matching the schema.\n\nInvalid reply:\n")
 
@@ -31,6 +38,16 @@ def committed_micros(session: Session, day: str, *, review_id: int | None = None
         statement = statement.where(SpendEntry.day == day, SpendEntry.review_id.is_(None))
     else:
         statement = statement.where(SpendEntry.review_id == review_id)
+    return int(session.scalar(statement) or 0)
+
+
+def free_call_count(session: Session, day: str, *, connection_id: int | None = None) -> int:
+    """Return recorded free model calls for a day, optionally for one connection."""
+    statement = (
+        select(func.count()).select_from(SpendEntry).where(SpendEntry.day == day, SpendEntry.cost_class == "free")
+    )
+    if connection_id is not None:
+        statement = statement.where(SpendEntry.connection_id == connection_id)
     return int(session.scalar(statement) or 0)
 
 
@@ -147,6 +164,8 @@ def paid_call[T: BaseModel](
     review_id: int | None = None,
     connection_id: int | None = None,
     cost_class: str = "priced",
+    draft_id: int | None = None,
+    switch_on_refusal: bool = True,
 ) -> T | BudgetReached | ModelOutputInvalid:
     """Reserve, execute, and settle up to one original request and one repair.
 
@@ -163,6 +182,83 @@ def paid_call[T: BaseModel](
     or the provider answered with a 4xx or 5xx status. Any other failure after the request was sent is
     settled at the reserved amount, as is a reply whose ``Usage.cost_micros`` is ``None`` (unknown cost).
     """
+    current_llm, current_model = llm, model
+    current_connection_id, current_cost_class = connection_id, cost_class
+    if current_connection_id is not None:
+        connection = session.get(AIConnection, current_connection_id)
+        if (
+            connection is not None
+            and connection.unavailable_until is not None
+            and connection.unavailable_until > utcnow_iso()
+        ):
+            # A prior call may already have switched this job's role. Re-select before issuing another refusal.
+            from arxiv_scrubber.adapters.llm.factory import ModelRoleUnavailable, model_for
+
+            try:
+                reselected = model_for(session, stage, draft_id=draft_id)
+            except ModelRoleUnavailable:
+                pass
+            else:
+                current_llm, current_model = reselected.llm, reselected.model
+                current_connection_id = reselected.connection.id
+                current_cost_class = reselected.connection.cost_class or "priced"
+    while True:
+        refusal: LimitReached | SignInExpired
+        try:
+            return _paid_call_once(
+                session,
+                current_llm,
+                stage=stage,
+                model=current_model,
+                job_id=job_id,
+                system=system,
+                user=user,
+                schema=schema,
+                max_tokens=max_tokens,
+                day=day,
+                budget_micros=budget_micros,
+                review_id=review_id,
+                connection_id=current_connection_id,
+                cost_class=current_cost_class,
+            )
+        except LimitReached as error:
+            if not switch_on_refusal or current_connection_id is None or error.reason not in {"quota", "credit"}:
+                raise
+            reason = error.reason
+            refusal = error
+        except SignInExpired as error:
+            if not switch_on_refusal or current_connection_id is None:
+                raise
+            reason = "signed_out"
+            refusal = error
+        # Local import avoids the llm factory -> budget import cycle.
+        from arxiv_scrubber.adapters.llm.factory import switch_after_refusal
+
+        selected = switch_after_refusal(session, stage, current_connection_id, reason, draft_id=draft_id)
+        if selected is None:
+            raise refusal
+        current_llm, current_model = selected.llm, selected.model
+        current_connection_id, current_cost_class = selected.connection.id, selected.connection.cost_class or "priced"
+
+
+def _paid_call_once[T: BaseModel](
+    session: Session,
+    llm: ChatModel,
+    *,
+    stage: str,
+    model: str,
+    job_id: int | None,
+    system: str,
+    user: str,
+    schema: type[T],
+    max_tokens: int,
+    day: str | None = None,
+    budget_micros: int | None = None,
+    review_id: int | None = None,
+    connection_id: int | None = None,
+    cost_class: str = "priced",
+) -> T | BudgetReached | ModelOutputInvalid:
+    """Perform one ledgered call; the public wrapper chooses a backup after durable refusals."""
     ledger_day = day or datetime.now(UTC).date().isoformat()
     first = _reserve_for_call(
         session,

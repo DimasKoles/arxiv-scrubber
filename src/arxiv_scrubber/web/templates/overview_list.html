@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "components/counters.html" import counter_title, counter_help %}
+{% block title %}{{ counter_title(counter) }} · {{ "arxiv_scrubber" }}{% endblock %}
+{% block content %}
+<section class="page page-overview-list">
+<p><a href="/overview">{{ _("Overview") }}</a></p>
+<h1>{{ counter_title(counter) }}</h1>
+<p>{{ counter_help(counter) }}</p>
+{% if rows %}
+<ul class="overview-list">
+  {% for row in rows %}
+  <li>
+    <h2>{% if row.paper_id is not none %}<a href="/papers/{{ row.paper_id }}">{{ row.title | math_text }}</a>{% else %}<a href="https://arxiv.org/abs/{{ row.arxiv_id }}" rel="noopener noreferrer">{{ row.title | math_text }}</a>{% endif %}</h2>
+    <p><small>{{ row.arxiv_id }}{% if row.day %} · {{ row.day }}{% endif %}{% if row.group == "direct" %} · {{ _("Directly related") }}{% elif row.group == "other" %} · {{ _("Related otherwise") }}{% endif %}{% if row.topic_score is not none and row.method_score is not none %} · {% trans topic=row.topic_score, method=row.method_score %}Topic {{ topic }}/100 · Method {{ method }}/100{% endtrans %}{% elif row.score is not none %} · {{ row.score }}/100{% endif %}</small></p>
+    {% if row.verdict_id is not none %}
+    <p>{{ _("Claim:") }} {{ row.claim | math_text }}</p>
+    {% if row.quote %}<blockquote>{{ row.quote | math_text }}</blockquote>{% endif %}
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% else %}<p>{{ _("Nothing in this list.") }}</p>{% endif %}
+</section>
+{% endblock %}

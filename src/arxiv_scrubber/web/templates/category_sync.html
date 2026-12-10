@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% from "components/category_sync_diff.html" import sync_diff %}
+{% block title %}{{ _("Update category list — arxiv_scrubber") }}{% endblock %}
+{% block content %}
+<section class="page page-category-sync">
+<h1>{{ _("Update category list from arXiv") }}</h1>
+{% if error %}
+<p class="banner banner-error" role="alert">{{ error }}</p>
+{% elif applied %}
+<p class="banner banner-info" role="status">{{ _("The category list was updated.") }}</p>
+{% elif diff.empty %}
+<p class="banner banner-info" role="status">{{ _("The category list is already up to date with arXiv.") }}</p>
+{% else %}
+<p>{{ _("This is what will change. Nothing is saved until you confirm.") }}</p>
+{% endif %}
+{% if diff %}{{ sync_diff(diff, used, payload, csrf_token) }}{% endif %}
+{% if synced_at %}<p class="field-help">{{ _("Category list last updated from arXiv:") }} {{ synced_at|format_datetime }}</p>{% endif %}
+<p><a href="/profile">{{ _("Back to the profile") }}</a></p>
+</section>
+{% endblock %}

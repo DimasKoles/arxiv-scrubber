@@ -107,7 +107,7 @@ def test_paper_renders_metadata_evidence_and_downgrades_unquoted_verdict(
     assert "A detailed paper" in response.text
     assert "A. Researcher, B. Scientist" in response.text
     assert "astro-ph.CO" in response.text
-    assert "score 92" in response.text
+    assert "score 92/100" in response.text
     assert "Directly tests your claim." in response.text
     assert "https://arxiv.org/pdf/2611.01234v2" in response.text
     assert "we find no detectable signal below T = 2.1 K" in response.text

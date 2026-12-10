@@ -1,0 +1,380 @@
+{#- Four-part explanation per help key: what the field is, why it is asked, how it is used (which stage, what goes to the model, what stays local), an example.
+    Keep each text accurate to the pipeline: topics, keywords, methods and claims are embedded on this computer for the free ranking, and methods also drive the free pre-selection of method categories; topics, keywords, methods and claims go to the judging model for the best-ranked papers. -#}
+{% macro parts(what, why, how, example) %}
+<dl class="help-parts">
+  <dt>{{ _("What it is") }}</dt><dd>{{ what }}</dd>
+  <dt>{{ _("Why it is asked") }}</dt><dd>{{ why }}</dd>
+  <dt>{{ _("How it is used") }}</dt><dd>{{ how }}</dd>
+  <dt>{{ _("Example") }}</dt><dd>{{ example }}</dd>
+</dl>
+{% endmacro %}
+
+{#- The overview and analytics blocks explain themselves in four other parts: what is shown, where the numbers come from, why it matters, what to do. -#}
+{% macro block_parts(shown, source, why, action) %}
+<dl class="help-parts">
+  <dt>{{ _("What is shown") }}</dt><dd>{{ shown }}</dd>
+  <dt>{{ _("Where the numbers come from") }}</dt><dd>{{ source }}</dd>
+  <dt>{{ _("Why it matters") }}</dt><dd>{{ why }}</dd>
+  <dt>{{ _("What to do") }}</dt><dd>{{ action }}</dd>
+</dl>
+{% endmacro %}
+
+{% macro help_text(key) %}
+{%- if key == "categories" %}
+{{ parts(
+  _("The arXiv subject areas whose new papers you want to follow."),
+  _("The program looks only at papers announced in these categories, so they decide which papers can ever reach your digest."),
+  _("After each announcement the program collects the new papers of these categories and ranks them against your profile on this computer. Only the best-ranked papers are sent to the language model for scoring. The list of categories itself is not sent."),
+  _("astro-ph.CO follows new papers on cosmology; cs.LG follows machine learning.")) }}
+{%- elif key == "custom_category_code" %}
+{{ parts(
+  _("The code of an arXiv category that is missing from the list."),
+  _("arXiv adds categories from time to time; with the code you can subscribe before the built-in list catches up."),
+  _("The code is saved with your categories and used the same way: to collect papers of that category. It stays on this computer."),
+  _("astro-ph.XY, written exactly as arXiv writes it.")) }}
+{%- elif key == "custom_category_name" %}
+{{ parts(
+  _("A readable name for the category you add."),
+  _("It only makes the list easier to read; it does not change which papers are collected. You can leave it empty."),
+  _("The name is shown next to the code in the category lists. It stays on this computer."),
+  _("Computational cosmology.")) }}
+{%- elif key == "topics" %}
+{{ parts(
+  _("Short descriptions of the problems you work on, one per line."),
+  _("Topics tell the program what “relevant” means for you: a paper is close to your work when its research problem matches a topic."),
+  _("Topics are turned into numeric fingerprints on this computer, which ranks every new paper for free. For the best-ranked papers the topic text is also sent to the judging model together with the paper’s title and abstract, to get a topic score and a one-sentence reason."),
+  _("Constraints on dark energy from galaxy surveys.")) }}
+{%- elif key == "keywords" %}
+{{ parts(
+  _("Specific words and phrases that papers on your topics are likely to contain, one per line."),
+  _("They sharpen the ranking when a topic alone is too broad or a paper words it differently."),
+  _("Used exactly like topics: fingerprints on this computer for the free ranking, and the text goes to the judging model with the best-ranked papers."),
+  _("baryon acoustic oscillations")) }}
+{%- elif key == "methods" %}
+{{ parts(
+  _("Techniques you use in your own work, such as a sampling, fitting or numerical method, one per line."),
+  _("A paper can be useful for its method even when it is about a different problem. Methods let the program find such papers."),
+  _("Methods are turned into numeric fingerprints on this computer, like topics and keywords, and take part in the free ranking of every new paper. Whenever papers are scored, the methods are also sent to the judging model, which rates how much a paper studies one of them in its own right (the method score)."),
+  _("Hamiltonian Monte Carlo sampling")) }}
+{%- elif key == "method_categories" %}
+{{ parts(
+  _("arXiv categories outside your own field that may hold papers about your methods."),
+  _("Method papers often appear in other fields, for example in statistics, where your own categories would miss them."),
+  _("Papers of these categories are collected too. On this computer, a free pre-selection keeps only the papers most similar to your methods; just those are sent to the judging model, and they reach your digest only when they study one of your methods. Without at least one method this list does nothing. The list itself stays on this computer."),
+  _("stat.ME, if you use a statistical method in astronomy.")) }}
+{%- elif key == "methods_disclosure" %}
+{{ parts(
+  _("Your confirmation that the texts of your methods are sent to the language model provider."),
+  _("Methods leave this computer, so the program asks you to agree once before it uses them."),
+  _("After you confirm, the methods are included in the requests the judging model receives whenever papers are scored. Only the provider you connected receives them."),
+  _("If a method reads “our own pulsar timing code”, that phrase becomes part of the request to the model.")) }}
+{%- elif key == "claim" %}
+{{ parts(
+  _("One short statement of your own scientific result, such as a measured value or a predicted effect with its conditions."),
+  _("The program compares new papers with your claims and tells you whether a paper supports, contradicts or extends them."),
+  _("Claims are embedded on this computer for the free ranking. The best-ranked papers are then judged by the model, and during deep analysis the claims are sent to it together with the paper’s text. Every verdict quotes the passage it rests on. Claims are never written to logs."),
+  _("The Hubble constant measured with our method is 67.4 ± 0.5 km/s/Mpc.")) }}
+{%- elif key == "claims_disclosure" %}
+{{ parts(
+  _("Your confirmation that the texts of your research claims are sent to the language model provider."),
+  _("Claims leave this computer, so the program asks you to agree once before it uses them."),
+  _("After you confirm, claims are sent to the judging model when papers are scored and analysed. Only the provider you connected receives them."),
+  _("A claim like “the cluster mass scales linearly with richness” becomes part of the request to the model.")) }}
+{%- elif key == "proposals" %}
+{{ parts(
+  _("Topics, claims and methods the program found in your paper or draft and suggests adding."),
+  _("You decide which statements describe your work; nothing is added to your profile until you tick it and confirm."),
+  _("Ticked suggestions are saved and from then on used like anything you typed yourself: they are turned into fingerprints on this computer for the free ranking, and their text is sent to the judging model together with the best-ranked papers. For methods you can edit the text first."),
+  _("Tick “The cluster mass scales linearly with richness” to add it as a research claim.")) }}
+{%- elif key == "connection_name" %}
+{{ parts(
+  _("A label you choose for this connection."),
+  _("It helps you tell several connections apart in lists. You can leave it empty."),
+  _("The label is shown only in this program; it is not sent to the provider."),
+  _("My Gemini key")) }}
+{%- elif key == "connection_address" %}
+{{ parts(
+  _("The web address of a service that speaks the OpenAI chat format."),
+  _("The program must know where to send its requests."),
+  _("Every model call of this connection goes to this address, including paper text and parts of your profile, so use only a service you trust. The address is stored on this computer."),
+  _("For example: https://my-server.example/v1")) }}
+{%- elif key == "connection_key" %}
+{{ parts(
+  _("A secret code from the provider that lets this program use your account."),
+  _("The provider bills and limits requests per key; without it the program cannot call a model."),
+  _("The key is stored on this computer and sent only to the provider’s address with each request. It is never written to logs."),
+  _("A long string copied from the provider’s keys page.")) }}
+{%- elif key == "role_connection" %}
+{{ parts(
+  _("The working connection that does this job."),
+  _("Reading and judging may use different providers, for example a cheap one for reading and a strong one for judging."),
+  _("Every model call of this job goes through the chosen connection. Whether the call costs money, is free or uses a subscription limit depends on that connection."),
+  _("Reading through a free Gemini key, judging through a paid key.")) }}
+{%- elif key == "role_model" %}
+{{ parts(
+  _("The exact name of the model at the provider."),
+  _("Models differ in price and quality. The suggested ones are already filled in and are the safe choice."),
+  _("The name is sent with each request of this job, so it must exist at the provider, otherwise the calls fail. A badge next to the name means this model was not checked against the program’s quality samples."),
+  _("For example: gpt-4o-mini.")) }}
+{%- elif key == "role_backups" %}
+{{ parts(
+  _("Connections tried after the main connection for this role refuses for the rest of the day."),
+  _("They keep reading or judging running when a quota or credit limit is reached, or a sign-in expires."),
+  _("A per-minute limit, invalid model output, an unavailable provider or an unknown price do not switch connections. Drafts go only to connections you consented for."),
+  _("Put a free backup first, then move another tested connection up or down.")) }}
+{%- elif key == "role_allow_paid" %}
+{{ parts(
+  _("Permission for this paid backup connection to make calls."),
+  _("It lets the role continue if earlier connections in its chain refuse for the day."),
+  _("Paid backups are used only when this box is ticked. Their calls count against the daily budget; drafts still go only to consented connections."),
+  _("Leave it unticked to use only free or subscription backups.")) }}
+{%- elif key == "role_switches" %}
+{{ block_parts(
+  _("Connections the program changed today while processing a role."),
+  _("Recorded when a connection reaches its quota or credit limit, or its sign-in expires."),
+  _("The program tries the next eligible backup. It does not switch for per-minute limits, invalid model output, provider outages or unknown prices; paid backups require their checkbox and drafts require consent."),
+  _("If there is no backup left, the work waits until the shown time.")) }}
+{%- elif key == "review_period" %}
+{{ parts(
+  _("The first and last day of recently announced papers to review."),
+  _("The initial review shows what you would have seen before installing the program, so you can check your profile on real papers."),
+  _("On this page nothing is sent to a model: the papers are only counted and the cost estimated. After you confirm, the papers are ranked on this computer, the best are scored and analysed by the models, and the result appears as the review is processed."),
+  _("The last two weeks.")) }}
+{%- elif key == "review_limit" %}
+{{ parts(
+  _("The most money this one review may spend, in US dollars."),
+  _("A review can cover many papers. The limit guarantees that it never costs more than you allow."),
+  _("The review spends only from this limit, apart from your daily budget, and stops when the limit is reached; papers it did not reach stay unprocessed. Calls through free or subscription connections cost no money."),
+  _("5.00 means the review will never spend more than 5 US dollars.")) }}
+{%- elif key == "review_limit_free" %}
+{{ parts(
+  _("A safety limit for this review, in US dollars, used only if billing is enabled on the Google project of your key."),
+  _("A free key charges nothing, but if billing is switched on by mistake the limit still protects you."),
+  _("The review stops before it would spend more than this. With a free key the provider’s own daily request limit applies as well."),
+  _("The suggested value is fine; change it only if you enabled billing.")) }}
+{%- elif key == "schedule_times" %}
+{{ parts(
+  _("The times of day when the program may start work that uses a paid model, a free model with request limits, or a subscription."),
+  _("It keeps model use at hours you choose. Free collecting and ranking of new papers happen as soon as arXiv publishes them."),
+  _("At these times, in the time zone below, the program scores and analyses the new papers. “Run now” ignores the times. The first time is required; the others are optional."),
+  _("06:30, so the digest is ready when you start your day.")) }}
+{%- elif key == "schedule_time_zone" %}
+{{ parts(
+  _("The time zone in which your run times are meant."),
+  _("So that 06:30 means 06:30 where you are, including the summer-time changes."),
+  _("Used to work out the next planned run. It is stored on this computer; the browser’s zone is suggested the first time."),
+  _("For example: Europe/Berlin.")) }}
+{%- elif key == "import_ids" %}
+{{ parts(
+  _("The arXiv identifiers of your own papers, separated by spaces or commas."),
+  _("The program reads them to propose topics, claims and methods, so you do not have to type everything by hand."),
+  _("Each paper is downloaded from arXiv and its text is sent to the model that proposes topics, claims and methods. Nothing is added to your profile until you tick proposals and confirm."),
+  _("For example: 2401.00001 2305.12345")) }}
+{%- elif key == "search_period" %}
+{{ parts(
+  _("The first and last day of past papers to search, within the last 12 months."),
+  _("To look at papers announced before you started, or that you suspect a digest missed."),
+  _("Papers of your subscribed categories from these days are ranked against your profile on this computer, and the best are scored by the model, paid from your daily budget like a digest."),
+  _("From the first to the last day of last month.")) }}
+{%- elif key == "draft_file" %}
+{{ parts(
+  _("A PDF of your unpublished manuscript."),
+  _("The program can propose research claims from it, so you do not have to write them down yourself."),
+  _("The file is stored on this computer and is never sent to a model provider unless you agree for this particular draft on the next screen. Only after you agree is its text sent to extract claims. Drafts are never written to logs."),
+  _("draft-v3.pdf, up to 50 MB.")) }}
+{%- elif key == "overview_profile" %}
+{{ block_parts(
+  _("A summary of your interest profile: categories, topics, methods, method categories and the number of research claims."),
+  _("Taken from what you entered on the profile and claims pages and from proposals you confirmed."),
+  _("The profile decides which papers are ranked and judged for you, so it is worth checking that it still describes your work."),
+  _("Open the title to edit the profile, or the claims link to edit your research claims.")) }}
+{%- elif key == "overview_connections" %}
+{{ block_parts(
+  _("The AI connections you set up and the model each one uses for reading and for judging."),
+  _("Taken from the connections page; the badge next to a connection shows its state."),
+  _("Without a working connection the program cannot read or judge papers, and a digest pauses."),
+  _("If a connection is not working, open the title and fix or replace its key.")) }}
+{%- elif key == "overview_schedule" %}
+{{ block_parts(
+  _("The times of day when the program runs and the time of the next run."),
+  _("Taken from the schedule page; the next run is worked out from the run times and the time zone."),
+  _("The digest is prepared at these times, so they decide when new papers reach you."),
+  _("Open the title to change the run times or the time zone.")) }}
+{%- elif key == "overview_digest" %}
+{{ block_parts(
+  _("The newest digest: the list of papers the program prepared for one announcement day."),
+  _("Taken from the digests stored on this computer."),
+  _("It is the quickest way to see what the last announcement brought."),
+  _("Open the date to read the digest. If there is none yet, wait for the next run or start an initial review.")) }}
+{%- elif key == "overview_spend" %}
+{{ block_parts(
+  _("What the program spent on paid model calls today against your daily budget, or the number of calls when none of them is priced."),
+  _("Taken from the spend ledger, where every model call is recorded before and after it is made. Free and subscription calls have no price and are only counted."),
+  _("It shows how close you are to the daily budget."),
+  _("Open the title for the full status with the spending details.")) }}
+{%- elif key == "overview_counters" %}
+{{ block_parts(
+  _("Counters of your own papers, of papers found related to your interests and of verdicts on your research claims."),
+  _("Counted on this computer from the papers the program screened and analysed. A paper is counted once, under its latest version, even when it is listed in several categories."),
+  _("Together they show how much the program has looked through and how much of it matters to you."),
+  _("Open any number above zero to see the papers behind it, and the help button of a counter for its exact meaning.")) }}
+{%- elif key == "overview_newest" %}
+{{ block_parts(
+  _("The newest papers judged directly related to your interests, with the announce day and the score out of 100."),
+  _("Taken from the scores the judging model gave to the best-ranked papers of each announcement."),
+  _("These are the papers most likely to matter for your work."),
+  _("Open a title to read the paper and its analysis.")) }}
+{%- elif key == "overview_attention" %}
+{{ block_parts(
+  _("Problems that need you: failed analyses, a paused digest and research claims that have no verdict yet."),
+  _("Found by checking the analyses, the digests and your claims on this computer."),
+  _("A failed analysis or a paused digest means that papers are not reaching you."),
+  _("Follow the link next to an item: the status page for failed analyses, connections for a paused digest, claims for a claim without a verdict.")) }}
+{%- elif key == "counter_own_papers" %}
+{{ block_parts(
+  _("The number of your own papers in the library."),
+  _("Counted on this computer from the papers you imported."),
+  _("Your own papers are the base of your interest profile."),
+  _("Open the list to check them; import more papers to extend the profile.")) }}
+{%- elif key == "counter_related_all" %}
+{{ block_parts(
+  _("Papers the judging model rated directly related to your topics, over all time. The smaller number beside it counts papers related otherwise."),
+  _("Counted from the topic scores of the screened papers, each paper once."),
+  _("It is the main measure of how much of the new literature touches your work."),
+  _("Open the number to read the papers. If there are too many or too few, adjust topics and keywords on the profile.")) }}
+{%- elif key == "counter_related_month" %}
+{{ block_parts(
+  _("Papers the judging model rated directly related to your topics, placed in the current calendar month. The smaller number beside it counts papers related otherwise."),
+  _("Counted from the topic scores of the screened papers, each paper once."),
+  _("It shows how much your field produced for you this month."),
+  _("Open the number to read the papers.")) }}
+{%- elif key == "counter_related_otherwise_all" %}
+{{ block_parts(
+  _("Papers that are not about your topics but study one of your methods in its own right, over all time."),
+  _("Counted from the method scores of the screened papers, each paper once."),
+  _("Such papers show where your methods are being developed, even outside your field."),
+  _("Open the number to read the papers, or see them grouped by method on the analytics page.")) }}
+{%- elif key == "counter_related_otherwise_month" %}
+{{ block_parts(
+  _("Papers that are not about your topics but study one of your methods in its own right, placed in the current calendar month."),
+  _("Counted from the method scores of the screened papers, each paper once."),
+  _("Such papers show where your methods are being developed, even outside your field."),
+  _("Open the number to read the papers, or see them grouped by method on the analytics page.")) }}
+{%- elif key == "counter_screened" %}
+{{ block_parts(
+  _("All papers the program scored against your profile."),
+  _("Counted from the papers scored after each announcement, each paper once, under its latest version."),
+  _("It shows how much new literature the program has looked through for you."),
+  _("Open the list to see them. If the number is small, check your categories on the profile.")) }}
+{%- elif key == "counter_deeply_analysed" %}
+{{ block_parts(
+  _("Papers that have at least one verdict on a research claim."),
+  _("Counted from the claim verdicts, each paper once, from its latest analysed version."),
+  _("Only these papers were compared with your claims; the others were only scored."),
+  _("Open the list to read them. If the number stays at zero, check that you have research claims and a working AI connection.")) }}
+{%- elif key == "counter_supports" %}
+{{ block_parts(
+  _("Verdicts saying that a paper supports one of your claims."),
+  _("Counted from the verdicts the model gave on your research claims during deep analysis: one current verdict per paper and claim, so a paper that supports two of your claims is counted twice. Verdicts for an older paper version or an earlier wording of a claim are counted under “Out of date” or “Made for the earlier wording” instead."),
+  _("Support strengthens your claim and can be cited."),
+  _("Open the list to read the quoted passages each verdict rests on and decide whether it is right; if it is not, disagree with it on the paper page.")) }}
+{%- elif key == "counter_contradicts" %}
+{{ block_parts(
+  _("Verdicts saying that a paper contradicts one of your claims."),
+  _("Counted from the verdicts the model gave on your research claims during deep analysis: one current verdict per paper and claim, so a paper that supports two of your claims is counted twice. Verdicts for an older paper version or an earlier wording of a claim are counted under “Out of date” or “Made for the earlier wording” instead."),
+  _("A contradiction may mean that your claim needs a second look, or that the other result needs an answer."),
+  _("Open the list to read the quoted passages each verdict rests on and decide whether it is right; if it is not, disagree with it on the paper page.")) }}
+{%- elif key == "counter_extends" %}
+{{ block_parts(
+  _("Verdicts saying that a paper extends one of your claims."),
+  _("Counted from the verdicts the model gave on your research claims during deep analysis: one current verdict per paper and claim, so a paper that supports two of your claims is counted twice. Verdicts for an older paper version or an earlier wording of a claim are counted under “Out of date” or “Made for the earlier wording” instead."),
+  _("Extensions show where your result is being developed further."),
+  _("Open the list to read the quoted passages each verdict rests on and decide whether it is right; if it is not, disagree with it on the paper page.")) }}
+{%- elif key == "counter_unclear" %}
+{{ block_parts(
+  _("Verdicts where the paper does not settle the claim, or where the quoted passage could not be found in the paper."),
+  _("Counted from the verdicts the model gave on your research claims during deep analysis: one current verdict per paper and claim, so a paper that supports two of your claims is counted twice. Verdicts for an older paper version or an earlier wording of a claim are counted under “Out of date” or “Made for the earlier wording” instead."),
+  _("An unclear verdict is not a finding, but the paper may still be worth a look."),
+  _("Open the list and read the papers that seem close to your claim.")) }}
+{%- elif key == "counter_disputed" %}
+{{ block_parts(
+  _("Verdicts you marked as wrong. They are no longer counted under their kind."),
+  _("Counted from your answers on the verdicts: one verdict per paper and claim that you marked as wrong."),
+  _("It shows where you and the model disagree; your answer is what the counters follow."),
+  _("Open the list to review these verdicts.")) }}
+{%- elif key == "counter_out_of_date" %}
+{{ block_parts(
+  _("Verdicts made for an older version of a paper whose newer version has not been analysed yet. They are counted here and not under their kind."),
+  _("Counted from the verdicts of older paper versions: one verdict per paper and claim."),
+  _("The newer version may change the verdict."),
+  _("Open the list to see which papers it concerns and wait for their next analysis.")) }}
+{%- elif key == "counter_earlier_wording" %}
+{{ block_parts(
+  _("Verdicts made before you changed the wording of a claim. They are not counted under their kind."),
+  _("Counted from the verdicts that were made for an earlier wording of your claims: one verdict per paper and claim."),
+  _("A verdict made for the old wording may not hold for the new one."),
+  _("Open the list to see them, and read the paper again if it matters.")) }}
+{%- elif key == "analytics_period" %}
+{{ block_parts(
+  _("The first and the last announce day included in the numbers and lists below."),
+  _("Announce days are those of the arXiv announcements the program screened for you."),
+  _("A short period shows a recent trend, a long one the whole history."),
+  _("Pick the days and press Apply; the start must not be after the end and the period must not lie in the future.")) }}
+{%- elif key == "analytics_category" %}
+{{ block_parts(
+  _("One of your categories, to which the page is limited."),
+  _("The list holds the categories of your profile."),
+  _("It shows where papers come from and lets you compare fields."),
+  _("Choose a category and press Apply, or choose all categories to remove the limit.")) }}
+{%- elif key == "analytics_claim" %}
+{{ block_parts(
+  _("One of your research claims, to which the claim sections are limited."),
+  _("The list holds your current research claims."),
+  _("It lets you follow one result at a time."),
+  _("Choose a claim and press Apply, or choose all claims to remove the limit.")) }}
+{%- elif key == "analytics_field" %}
+{{ block_parts(
+  _("How many papers in your categories were screened, found directly related and found related otherwise."),
+  _("Counted per announce day from the papers screened for you. A paper listed in two categories counts in each of them but once in every total."),
+  _("The trends show whether your field is getting busier and which categories matter for you."),
+  _("Open a number to read the papers behind it, and narrow the numbers with the filters above.")) }}
+{%- elif key == "chart_field_days" %}
+{{ block_parts(
+  _("For every announce day: the screened, the directly related and the related otherwise papers."),
+  _("Counted from the papers screened for you, each paper once per day."),
+  _("It shows busy and quiet days and what share of the papers is related to you."),
+  _("Open a number to read the papers behind it.")) }}
+{%- elif key == "chart_field_categories" %}
+{{ block_parts(
+  _("The same numbers for every announce day and category."),
+  _("Counted from the papers screened for you; a paper listed in two categories counts in each of them."),
+  _("It shows which categories bring papers on which days."),
+  _("Open a number to read the papers behind it.")) }}
+{%- elif key == "chart_top_categories" %}
+{{ block_parts(
+  _("The categories that bring the most directly related papers."),
+  _("Counted from the papers screened for you; a paper listed in two categories counts in each of them."),
+  _("A category that brings many related papers belongs in your profile; one that brings none may not."),
+  _("Open a number to read the papers behind it, and adjust your categories on the profile if needed.")) }}
+{%- elif key == "analytics_methods" %}
+{{ block_parts(
+  _("Papers related otherwise, grouped by the method of yours that they study, each with the reason the model gave."),
+  _("The matched method is recorded when a paper is screened. Papers screened earlier form a separate group, and removed methods are marked as no longer in your profile."),
+  _("New work on a method you use may improve your own."),
+  _("Open a paper to read it. If a method you expect has no papers, check your methods and method categories on the profile.")) }}
+{%- elif key == "analytics_claims" %}
+{{ block_parts(
+  _("For each research claim: how many papers support, contradict or extend it, and the most recent such papers."),
+  _("Counted from the claim verdicts. Only the current wording of a claim counts, and a verdict you disputed is not counted under its kind."),
+  _("It shows whether the literature moves towards or away from your result."),
+  _("Read the most recent papers and open a number to see the papers of that day.")) }}
+{%- elif key == "chart_claim" %}
+{{ block_parts(
+  _("For every announce day: the papers that support, contradict or extend this claim, and the total."),
+  _("Counted from the verdicts on this claim, each paper once per day."),
+  _("It shows when new work on your claim appeared."),
+  _("Open a number to read the papers behind it.")) }}
+{%- else %}
+{{ unknown_field_help_key[key] }}
+{%- endif %}
+{% endmacro %}

@@ -68,6 +68,7 @@ _ANALYSED_SHARE = 0.05
 _ESTIMATE_LOW = 0.8
 _ESTIMATE_HIGH = 1.3
 _MICROS_PER_USD = 1_000_000
+_MICROS_PER_CENT = 10_000
 _ACTIVE = (ReviewStatus.ESTIMATING.value, ReviewStatus.AWAITING_CONFIRMATION.value, ReviewStatus.RUNNING.value)
 _FINISHED = (ReviewStatus.DONE.value, ReviewStatus.LIMIT_REACHED.value)
 WAITING_FOR_ARXIV = "Waiting for arXiv."
@@ -80,6 +81,8 @@ class Highlight:
 
     screening_id: int
     paper_id: int
+    paper_title: str
+    arxiv_id: str
     verdict_id: int
     verdict: Verdict
     claim_id: int
@@ -166,11 +169,43 @@ def estimate_calls(session: Session, review: Review) -> list[CallEstimate]:
     return [call for call in calls if call.calls]
 
 
+def uses_only_free_connections(session: Session) -> bool:
+    """Whether every connection the current review can call is confirmed free."""
+    stages = ["screen", "analyse"]
+    if _split(session):
+        stages.append("extract")
+    connections = [_bound_connection(session, stage) for stage in stages]
+    return bool(connections) and all(
+        connection is not None and connection.cost_class == "free" for connection in connections
+    )
+
+
+def free_limit_usd(session: Session, review: Review) -> Decimal | None:
+    """The safety cap set for a review that uses only free connections, else ``None``.
+
+    It is twice the upper bound of the dollar estimate as if every call were priced (ADR-0019), at least one cent,
+    rounded up to whole cents; it only matters if billing is enabled on a key that was free.
+    """
+    if review.estimate_papers is None or not uses_only_free_connections(session):
+        return None
+    judged, analyses = _expected_work(session, review, review.estimate_papers)
+    parts = 2 if _split(session) else 1
+    expected = judged * _judge_micros(session) + analyses * _analyse_micros(session, parts, parts)
+    high_micros = math.ceil(_ESTIMATE_HIGH * expected)
+    cents = max(1, math.ceil(2 * high_micros / _MICROS_PER_CENT))
+    return Decimal(cents) / 100
+
+
 def confirm(session: Session, review_id: int, limit_usd: Decimal | None, *, now: datetime) -> Review:
-    """Store the one-off limit and the profile fingerprint, then queue the run."""
+    """Store the one-off limit and the profile fingerprint, then queue the run.
+
+    Without a typed limit a review that uses only free connections gets its safety cap.
+    """
     review = _review(session, review_id)
     if review.status != ReviewStatus.AWAITING_CONFIRMATION.value:
         raise ReviewInvalid(Message("review.awaiting_confirmation"))
+    if limit_usd is None:
+        limit_usd = free_limit_usd(session, review)
     validate_limit(limit_usd)
     assert limit_usd is not None  # noqa: S101 - validate_limit rejects None
     _refuse_while_active(session, besides=review.id)
@@ -271,7 +306,8 @@ def limit_review(session: Session, review_id: int, *, now: datetime) -> None:
 def highlights(session: Session, review_id: int) -> list[Highlight]:
     """List the analysed papers of a review that support or contradict a claim with a quote found in their text."""
     rows = session.execute(
-        select(Screening, PaperVersion.id)
+        select(Screening, PaperVersion.id, Paper)
+        .join(Paper, Paper.id == Screening.paper_id)
         .join(
             PaperVersion,
             (PaperVersion.paper_id == Screening.paper_id) & (PaperVersion.version == Screening.paper_version),
@@ -284,7 +320,7 @@ def highlights(session: Session, review_id: int) -> list[Highlight]:
     ).all()
     claims = {claim.id: claim.text for claim in session.scalars(select(Claim).where(Claim.deleted_at.is_(None)))}
     found: list[tuple[Screening, Highlight]] = []
-    for screening, version_id in rows:
+    for screening, version_id, paper in rows:
         latest: dict[int, VerdictRow] = {}
         for verdict in session.scalars(
             select(VerdictRow)
@@ -307,6 +343,8 @@ def highlights(session: Session, review_id: int) -> list[Highlight]:
                         Highlight(
                             screening.id,
                             screening.paper_id,
+                            paper.title,
+                            paper.arxiv_id,
                             verdict.id,
                             Verdict(verdict.verdict),
                             claim_id,
@@ -318,6 +356,15 @@ def highlights(session: Session, review_id: int) -> list[Highlight]:
                 )
     found.sort(key=lambda item: (order_key(item[0].topic_score or 0, item[0].method_score or 0), item[0].id))
     return [highlight for _, highlight in found]
+
+
+def onboarding_gap(session: Session) -> Message | None:
+    """The first review prerequisite that does not hold, or ``None`` when a review could start."""
+    try:
+        _require_onboarding(session)
+    except ReviewInvalid as error:
+        return error.message
+    return None
 
 
 def _require_onboarding(session: Session) -> None:
@@ -356,6 +403,12 @@ def _move(review: Review, status: ReviewStatus) -> None:
     if not can_transition(ReviewStatus(review.status), status):
         raise ReviewInvalid(Message("review.transition_invalid"))
     review.status = status.value
+
+
+def category_count(session: Session) -> int:
+    """How many categories a review lists, for the progress of its first stage."""
+    subscribed, method = _categories(session)
+    return len(subscribed) + len(method)
 
 
 def _categories(session: Session) -> tuple[list[str], list[str]]:
@@ -551,6 +604,17 @@ def _judge_chunk(session: Session, review: Review, source: Any, llm: Any, now: d
     model = selected.model if selected is not None else settings.model_screen or ""
     rows = _chunk(session, review, "ranked", JUDGE_CHUNK)
     papers = [session.get(Paper, row.paper_id) for row in rows]
+    timestamp = _iso(now)
+
+    def settle(done: dict[int, JudgeResult]) -> None:
+        """Move the rows judged so far out of ``ranked`` so a poll between batches sees them."""
+        for row in rows:
+            result = done.get(_version_id(session, row))
+            if row.status == "ranked" and result is not None and result.status != "not_judged_limit":
+                row.updated_at = timestamp
+                _apply_result(row, result)
+        session.commit()
+
     results = judge(
         session,
         llm,
@@ -562,17 +626,17 @@ def _judge_chunk(session: Session, review: Review, source: Any, llm: Any, now: d
         full_text=source.fetch_full_text,
         connection_id=selected.connection.id if selected is not None else None,
         cost_class=(selected.connection.cost_class if selected is not None else None) or "priced",
+        on_batch=settle,
     )
-    timestamp = _iso(now)
     limit_reached = False
     for row, result in zip(rows, results, strict=True):
+        if row.status != "ranked":
+            continue
         row.updated_at = timestamp
-        if result.status == "judged" and result.relation is not None:
-            _apply_judgement(row, result, result.relation)
-        elif result.status == "not_judged_limit":
+        if result.status == "not_judged_limit":
             row.status, limit_reached = "not_judged_limit", True
         else:
-            row.status = "judge_failed"
+            _apply_result(row, result)
     if limit_reached:
         fingerprint_now = fingerprint(session)
         for row in _chunk(session, review, "ranked", 1_000_000):
@@ -581,11 +645,19 @@ def _judge_chunk(session: Session, review: Review, source: Any, llm: Any, now: d
     session.commit()
 
 
+def _apply_result(row: Screening, result: JudgeResult) -> None:
+    if result.status == "judged" and result.relation is not None:
+        _apply_judgement(row, result, result.relation)
+    else:
+        row.status = "judge_failed"
+
+
 def _apply_judgement(row: Screening, result: JudgeResult, relation: Relation) -> None:
     """Store a finished judgement on its screening and place the paper in its group."""
     row.topic_score, row.method_score = result.topic_score, result.method_score
     row.score = max(result.topic_score, result.method_score)
     row.relation, row.reason, row.full_text_read = relation.value, result.reason, int(result.full_text_read)
+    row.matched_method = result.matched_method
     row.grp = place(relation, result.topic_score, result.method_score).value
     row.status = "scored"
 
@@ -640,7 +712,7 @@ def _analyse_chunk(
                 review.last_error = str(error)
                 row.status, row.updated_at = "not_analysed_limit", _iso(now)
             else:
-                mark_analysis_failed(session, row.id, now)
+                mark_analysis_failed(session, row.id, now, error.failure)
         session.commit()
         if row.status == "not_analysed_limit":
             claim_ids = list(session.scalars(select(Claim.id).where(Claim.deleted_at.is_(None))))

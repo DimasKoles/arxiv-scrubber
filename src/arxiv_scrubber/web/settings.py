@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 from arxiv_scrubber.adapters.store.db import utcnow_iso
 from arxiv_scrubber.adapters.store.models import Setting
 from arxiv_scrubber.domain.budget import micros_to_usd, usd_to_micros
-from arxiv_scrubber.services.budget import committed_micros
+from arxiv_scrubber.services.budget import committed_micros, free_call_count
+from arxiv_scrubber.services.review import uses_only_free_connections
 from arxiv_scrubber.web.deps import get_session, require_researcher
 from arxiv_scrubber.web.templating import render, translator
 
@@ -111,6 +112,8 @@ def _page(
         errors=errors,
         spent_usd=f"{micros_to_usd(committed_micros(session, today)):.2f}",
         budget_usd=f"{micros_to_usd(settings.daily_budget_micros):.2f}",
+        free_only=uses_only_free_connections(session),
+        free_requests=free_call_count(session, today),
     )
 
 

@@ -24,6 +24,7 @@ REGULAR_TABLES = {
     "profile_categories",
     "profile_topics",
     "profile_method_categories",
+    "arxiv_categories",
     "claims",
     "announcements",
     "papers",
@@ -46,6 +47,8 @@ REGULAR_TABLES = {
     "ai_connections",
     "role_bindings",
     "draft_consents",
+    "role_backups",
+    "role_switches",
 }
 VECTOR_TABLES = {"vec_profile_items", "vec_papers"}
 
@@ -597,3 +600,102 @@ def test_upserting_an_existing_vector_replaces_it(tmp_path: Path) -> None:
     with sessions.begin() as session:
         assert get_vectors(session, "vec_papers", [65]) == {65: [0.0] * 384}
         assert get_vectors(session, "vec_profile_items", ["topic:1"]) == {"topic:1": [0.0] * 384}
+
+
+def test_arxiv_categories_migration_seeds_the_snapshot_and_downgrades(tmp_path: Path) -> None:
+    app_config = AppConfig(data_dir=tmp_path)
+    config = _alembic_config(app_config)
+    command.upgrade(config, "0016")
+    database_path = tmp_path / DATABASE_FILENAME
+
+    with sqlite3.connect(database_path) as connection:
+        assert connection.execute("SELECT count(*) FROM arxiv_categories WHERE source = 'bundled'").fetchone() == (155,)
+        assert connection.execute(
+            "SELECT name, group_name FROM arxiv_categories WHERE code = 'stat.ME'"
+        ).fetchone() == (
+            "Methodology",
+            "Statistics",
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "INSERT INTO arxiv_categories (code, name, group_name, source, updated_at) "
+                "VALUES ('a', 'a', 'a', 'x', 'now')"
+            )
+        assert "categories_synced_at" in {column[1] for column in connection.execute("PRAGMA table_info(settings)")}
+
+    command.downgrade(config, "0015")
+    with sqlite3.connect(database_path) as connection:
+        assert "arxiv_categories" not in _table_names(database_path)
+        assert "categories_synced_at" not in {column[1] for column in connection.execute("PRAGMA table_info(settings)")}
+
+
+def _index_columns(connection: sqlite3.Connection, table: str) -> list[list[str]]:
+    """Column lists of every index on the table."""
+    return [
+        [column[2] for column in connection.execute(f"PRAGMA index_info({name})")]
+        for _, name, *_ in connection.execute(f"PRAGMA index_list({table})")
+    ]
+
+
+def test_matched_method_migration_adds_columns_and_indexes_and_downgrades(tmp_path: Path) -> None:
+    app_config = AppConfig(data_dir=tmp_path)
+    config = _alembic_config(app_config)
+    command.upgrade(config, "0016")
+    database_path = tmp_path / DATABASE_FILENAME
+    with sqlite3.connect(database_path) as connection:
+        connection.executescript(
+            """
+            INSERT INTO papers (arxiv_id, latest_version, title, abstract, authors, categories, created_at, updated_at)
+            VALUES ('2601.00001', 1, 'title', 'abstract', '[]', '[]', 'now', 'now');
+            INSERT INTO paper_versions (paper_id, version, created_at) VALUES (1, 1, 'now');
+            INSERT INTO reviews (period_start, period_end, status, limit_micros, created_at)
+            VALUES ('2026-01-01', '2026-01-01', 'running', 100, 'now');
+            INSERT INTO screenings
+                (paper_id, review_id, paper_version, rank_similarity, grp, status, created_at, updated_at)
+            VALUES (1, 1, 1, 0.5, 'direct', 'scored', 'now', 'now');
+            INSERT INTO judgements
+                (paper_version_id, profile_fingerprint, topic_score, method_score, relation, reason, full_text_read,
+                 created_at)
+            VALUES (1, 'fingerprint', 10, 80, 'studies_method', 'reason', 0, 'now');
+            """
+        )
+
+    command.upgrade(config, "head")
+    with sqlite3.connect(database_path) as connection:
+        for table in ("judgements", "screenings"):
+            columns = {column[1]: column for column in connection.execute(f"PRAGMA table_info({table})")}
+            assert columns["matched_method"][2] == "TEXT"
+            assert columns["matched_method"][3] == 0
+            assert connection.execute(f"SELECT matched_method FROM {table}").fetchall() == [(None,)]  # noqa: S608
+        # (table, leading columns) pairs the overview reads rely on; three come from the staged schema.
+        for table, columns in (
+            ("verdicts", ["claim_id"]),
+            ("feedback", ["verdict_id"]),
+            ("screenings", ["paper_id", "grp"]),
+            ("announcement_papers", ["paper_id"]),
+        ):
+            assert columns in _index_columns(connection, table)
+
+    command.downgrade(config, "0016")
+    with sqlite3.connect(database_path) as connection:
+        for table in ("judgements", "screenings"):
+            assert "matched_method" not in {column[1] for column in connection.execute(f"PRAGMA table_info({table})")}
+            assert connection.execute(f"SELECT count(*) FROM {table}").fetchone() == (1,)  # noqa: S608
+        assert ["paper_id", "grp"] not in _index_columns(connection, "screenings")
+        assert ["claim_id"] in _index_columns(connection, "verdicts")
+
+
+def test_overview_latest_screening_index_upgrades_and_downgrades(tmp_path: Path) -> None:
+    """0019 orders each paper's screenings for the overview's latest-version window."""
+    app_config = AppConfig(data_dir=tmp_path)
+    config = _alembic_config(app_config)
+    command.upgrade(config, "0018")
+    database_path = tmp_path / DATABASE_FILENAME
+
+    command.upgrade(config, "head")
+    with sqlite3.connect(database_path) as connection:
+        assert ["paper_id", "paper_version", "id"] in _index_columns(connection, "screenings")
+
+    command.downgrade(config, "0018")
+    with sqlite3.connect(database_path) as connection:
+        assert ["paper_id", "paper_version", "id"] not in _index_columns(connection, "screenings")

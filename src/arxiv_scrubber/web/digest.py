@@ -2,18 +2,30 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from arxiv_scrubber.adapters.store.models import Announcement, Feedback, Paper, Screening
+from arxiv_scrubber.adapters.store.models import (
+    Announcement,
+    AnnouncementPaper,
+    Feedback,
+    Job,
+    Paper,
+    Screening,
+)
+from arxiv_scrubber.services.overview import onboarding_state
 from arxiv_scrubber.services.ranking import shown_relevance
 from arxiv_scrubber.web.deps import get_session, require_researcher
 from arxiv_scrubber.web.groups import EARLIER, arrange, group_of
+from arxiv_scrubber.web.overview import card_context, onboarding_context
+from arxiv_scrubber.web.revision import original_month
 from arxiv_scrubber.web.templating import render
 
 router = APIRouter(dependencies=[Depends(require_researcher)])
@@ -35,6 +47,15 @@ class DigestEntry:
     topic_score: int | None = None
     method_score: int | None = None
     mark: str | None = None
+    revised_version: int | None = None
+    first_submitted: date | None = None
+    failure_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class PausedDigest:
+    reason: str
+    resumes_at: datetime
 
 
 def _status_label(status: str) -> str | None:
@@ -62,14 +83,19 @@ def _strength(screening: Screening) -> float:
 def _entries(session: Session, announce_date: str) -> list[DigestEntry]:
     """Load all digest rows in one joined query and choose one row for duplicate papers."""
     rows = session.execute(
-        select(Screening, Paper, Feedback.mark)
+        select(Screening, Paper, Feedback.mark, AnnouncementPaper.kind)
         .join(Paper, Paper.id == Screening.paper_id)
         .join(Announcement, Announcement.id == Screening.announcement_id)
         .outerjoin(Feedback, Feedback.screening_id == Screening.id)
+        .outerjoin(
+            AnnouncementPaper,
+            (AnnouncementPaper.announcement_id == Screening.announcement_id)
+            & (AnnouncementPaper.paper_id == Screening.paper_id),
+        )
         .where(Announcement.announce_date == announce_date)
     ).all()
-    by_paper: dict[int, tuple[Screening, Paper, str | None, int]] = {}
-    for screening, paper, mark in rows:
+    by_paper: dict[int, tuple[Screening, Paper, str | None, int, str | None]] = {}
+    for screening, paper, mark, kind in rows:
         relevance = screening.score if screening.score is not None else shown_relevance(screening.rank_similarity)
         previous = by_paper.get(paper.id)
         # a row placed in a visible group beats one in Not relevant, a model-scored row beats a ranked-only one
@@ -85,7 +111,7 @@ def _entries(session: Session, announce_date: str) -> list[DigestEntry]:
             _strength(previous[0]),
             previous[0].id,
         ):
-            by_paper[paper.id] = (screening, paper, mark, relevance)
+            by_paper[paper.id] = (screening, paper, mark, relevance, kind)
     # model-scored rows first: a similarity-derived shown_score is not comparable with a model score, and it
     # saturates, so ranked-only rows keep their raw similarity order
     ranked = sorted(by_paper.values(), key=lambda row: (row[0].score is None, -_strength(row[0]), -row[0].id))
@@ -103,31 +129,60 @@ def _entries(session: Session, announce_date: str) -> list[DigestEntry]:
             topic_score=screening.topic_score,
             method_score=screening.method_score,
             mark=mark,
+            revised_version=screening.paper_version if kind == "replaced" else None,
+            first_submitted=original_month(paper.arxiv_id) if kind == "replaced" else None,
+            failure_reason=screening.failure_reason if screening.status == "analysis_failed" else None,
         )
-        for screening, paper, mark, relevance in ranked
+        for screening, paper, mark, relevance, kind in ranked
     ]
     return arrange(entries)
 
 
-def _state(announcements: list[Announcement]) -> str:
+def _paused_digest(session: Session, announcements: list[Announcement]) -> PausedDigest | None:
+    """Return the earliest paused screen job for this digest day, if any."""
+    announcement_ids = {announcement.id for announcement in announcements}
+    paused: list[Job] = []
+    for job in session.scalars(
+        select(Job).where(Job.type == "screen", Job.status == "queued", Job.paused_reason.is_not(None))
+    ):
+        try:
+            payload = json.loads(job.payload)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(payload, dict) and payload.get("announcement_id") in announcement_ids:
+            paused.append(job)
+    if not paused:
+        return None
+    job = min(paused, key=lambda item: item.next_run_at)
+    return PausedDigest(
+        reason=job.paused_reason or "signed_out",
+        resumes_at=datetime.strptime(job.next_run_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC),
+    )
+
+
+def _state(announcements: list[Announcement], paused: PausedDigest | None) -> str:
     states = {announcement.status for announcement in announcements}
     if not announcements or states == {"no_announcement"}:
         return "no_announcement"
     if "unavailable" in states:
         return "unavailable"
+    if paused is not None:
+        return "paused"
     if states & {"pending", "processing"}:
         return "processing"
     return "ready"
 
 
-def _context(session: Session, announce_date: str) -> dict[str, object]:
+def _context(session: Session, announce_date: str, language: str) -> dict[str, object]:
     announcements = list(
         session.scalars(
             select(Announcement).where(Announcement.announce_date == announce_date).order_by(Announcement.id)
         )
     )
     dates = list(session.scalars(select(Announcement.announce_date).distinct().order_by(Announcement.announce_date)))
-    state = _state(announcements)
+    initial_state = _state(announcements, None)
+    paused = _paused_digest(session, announcements) if initial_state == "processing" else None
+    state = _state(announcements, paused)
     entries = _entries(session, announce_date) if state == "ready" else []
     index = dates.index(announce_date) if announce_date in dates else -1
     return {
@@ -135,6 +190,7 @@ def _context(session: Session, announce_date: str) -> dict[str, object]:
         "previous_date": dates[index - 1] if index > 0 else None,
         "next_date": dates[index + 1] if 0 <= index < len(dates) - 1 else None,
         "state": state,
+        "paused": paused,
         "entries": entries,
         "budget_reached": state == "ready"
         and any(
@@ -145,10 +201,21 @@ def _context(session: Session, announce_date: str) -> dict[str, object]:
     }
 
 
+@router.get("/digest")
+def latest_digest(session: Annotated[Session, Depends(get_session)]) -> Response:
+    """Send the menu's Digest item to the newest announcement digest, or home before the first one."""
+    latest = session.scalar(select(Announcement.announce_date).order_by(Announcement.announce_date.desc()).limit(1))
+    return RedirectResponse(f"/digest/{latest}" if latest else "/", status_code=303)
+
+
 @router.get("/digest/{announce_date}")
 def digest_page(request: Request, announce_date: str, session: Annotated[Session, Depends(get_session)]) -> Response:
     """Render one announce-day digest, or its polling status fragment for HTMX."""
-    context = _context(session, announce_date)
+    try:
+        date.fromisoformat(announce_date)
+    except ValueError as error:
+        raise HTTPException(status_code=404) from error
+    context = _context(session, announce_date, getattr(request.state, "lang", "en"))
     if request.headers.get("HX-Request"):
         return render(request, "digest_status.html", **context)  # type: ignore[arg-type]
     return render(request, "digest.html", show_nav=True, **context)  # type: ignore[arg-type]
@@ -156,8 +223,8 @@ def digest_page(request: Request, announce_date: str, session: Annotated[Session
 
 @router.get("/")
 def home(request: Request, session: Annotated[Session, Depends(get_session)]) -> Response:
-    """Redirect to the newest announcement digest, retaining an empty state before the first one."""
-    latest = session.scalar(select(Announcement.announce_date).order_by(Announcement.announce_date.desc()).limit(1))
-    if latest is not None:
-        return RedirectResponse(f"/digest/{latest}", status_code=303)
-    return render(request, "home.html", show_nav=True)
+    """Show the overview card once onboarding is finished, otherwise the onboarding steps that remain."""
+    state = onboarding_state(session)
+    if state.finished:
+        return render(request, "overview.html", show_nav=True, **card_context(request, session))
+    return render(request, "home.html", show_nav=True, **onboarding_context(request, state))

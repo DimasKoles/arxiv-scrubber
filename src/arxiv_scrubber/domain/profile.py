@@ -11,6 +11,11 @@ from arxiv_scrubber.domain.messages import Message
 _CATEGORY_CODE = re.compile(r"^[a-z\-]+(?:\.[A-Za-z\-]+)?$")
 
 
+def is_category_code(value: str) -> bool:
+    """Tell whether a value has the shape of an arXiv category code."""
+    return _CATEGORY_CODE.fullmatch(value) is not None
+
+
 def validate_profile(
     categories: Sequence[str],
     topics: Sequence[str],

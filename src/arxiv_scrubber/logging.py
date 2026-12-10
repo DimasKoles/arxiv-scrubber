@@ -21,7 +21,7 @@ class _JsonFormatter(logging.Formatter):
             "service": self._service,
             "msg": record.getMessage(),
         }
-        for field in ("job", "paper", "announcement", "paper_count", "error_class"):
+        for field in ("job", "paper", "announcement", "paper_count", "error_class", "reason", "resume_at"):
             value = getattr(record, field, None)
             if value is not None:
                 entry[field] = value

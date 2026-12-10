@@ -31,6 +31,7 @@ class PaperDetail:
     score: int | None
     reason: str | None
     screening_status: str | None
+    failure_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -129,6 +130,7 @@ def _context(session: Session, paper_id: int) -> dict[str, object]:
             score=screening.score if screening is not None else None,
             reason=screening.reason if screening is not None else None,
             screening_status=status,
+            failure_reason=screening.failure_reason if screening is not None else None,
         ),
         "verdicts": _verdicts(session, paper.id),
         "analysis_running": _active_job(session, version.id, settings.profile_revision) is not None,

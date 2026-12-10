@@ -35,6 +35,8 @@ MESSAGE_TEXTS: Mapping[str, str | tuple[str, str]] = {
     ),
     "claim.required": "Enter a research claim.",
     "claim.length": "A research claim must be at most 1000 characters.",
+    "overview.period_order": "The start of the period must not be after its end.",
+    "overview.period_future": "The period must not lie in the future.",
     "search.period_too_long": "At most 12 months — the limit protects your spending budget",
     "search.period_invalid": "The search end date cannot be earlier than the start date.",
     "review.period_invalid": "The review end date cannot be earlier than the start date.",
@@ -80,7 +82,13 @@ MESSAGE_TEXTS: Mapping[str, str | tuple[str, str]] = {
     "connection.working_required": "Choose a connection that passed its test.",
     "connection.model_required": "Enter the model name, for example the one suggested for this connection.",
     "connection.in_use": "This connection is in use. Choose another connection for its roles first.",
+    "category.custom_invalid": "Enter a valid arXiv category code, for example astro-ph.XY, and a short name.",
+    "category.custom_exists": "Category '%(category)s' is already in the arXiv list.",
+    "category.remove_not_custom": "Category '%(category)s' is not a custom category.",
+    "category.remove_in_use": "Category '%(category)s' is used by your profile; remove it from the profile first.",
     "methods.added": ("Added %(count)s method to your profile.", "Added %(count)s methods to your profile."),
+    "digest.paused.limit_reached": "The model limit was reached; unprocessed papers will continue at the next run.",
+    "digest.paused.signed_out": "The model sign-in expired; unprocessed papers will continue after you sign in again.",
 }
 
 
@@ -117,6 +125,8 @@ _EXTRACTED_MESSAGES = (
     ),
     _("Enter a research claim."),
     _("A research claim must be at most 1000 characters."),
+    _("The start of the period must not be after its end."),
+    _("The period must not lie in the future."),
     _("At most 12 months — the limit protects your spending budget"),
     _("The search end date cannot be earlier than the start date."),
     _("The review end date cannot be earlier than the start date."),
@@ -125,6 +135,10 @@ _EXTRACTED_MESSAGES = (
     _("A one-off review limit is required."),
     _("Enter the one-off review limit as an amount in USD, for example 0.50."),
     _("The one-off review limit may have at most two decimal places."),
+    _("Enter a valid arXiv category code, for example astro-ph.XY, and a short name."),
+    _("Category '%(category)s' is already in the arXiv list."),
+    _("Category '%(category)s' is not a custom category."),
+    _("Category '%(category)s' is used by your profile; remove it from the profile first."),
     _("Only a finished review can be run again."),
     _("This review is not waiting for confirmation."),
     _("Connect a model on the Connections page before starting a review."),
@@ -161,6 +175,8 @@ _EXTRACTED_MESSAGES = (
     _("This connection is in use. Choose another connection for its roles first."),
     _("The one-off review limit must be at least 0.01 USD."),
     ngettext("Added %(count)s method to your profile.", "Added %(count)s methods to your profile.", 2),
+    _("The model limit was reached; unprocessed papers will continue at the next run."),
+    _("The model sign-in expired; unprocessed papers will continue after you sign in again."),
 )
 
 

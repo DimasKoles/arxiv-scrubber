@@ -5,10 +5,12 @@ One translation per term, used the same way on every page, message and instructi
 | English | Українська | Русский |
 |---|---|---|
 | AI connection | ШІ-підключення | ИИ-подключение |
+| Analytics | Аналітика | Аналитика |
 | Announcement | Оголошення | Объявление |
 | Candidate paper | Стаття-кандидат | Статья-кандидат |
 | Claim verdict | Вердикт щодо твердження | Вердикт по утверждению |
 | Deep analysis | Глибокий аналіз | Глубокий анализ |
+| Disputed verdict | Оскаржений вердикт | Оспоренный вердикт |
 | Digest | Дайджест | Дайджест |
 | Directly related | Прямо пов’язані | Напрямую связанные |
 | Draft | Чернетка | Черновик |
@@ -22,6 +24,7 @@ One translation per term, used the same way on every page, message and instructi
 | Method relevance | Релевантність за методом | Релевантность по методу |
 | Model role | Роль моделі | Роль модели |
 | One-off limit | Разовий ліміт | Разовый лимит |
+| Overview card | Огляд | Обзор |
 | Own paper | Власна стаття | Собственная статья |
 | Paper | Стаття | Статья |
 | Reading | Читання | Чтение |

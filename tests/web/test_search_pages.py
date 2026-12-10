@@ -21,6 +21,14 @@ def _form(client: TestClient, **values: str) -> dict[str, str]:
     } | values
 
 
+def test_search_form_has_an_indeterminate_progress_line_and_disables_submission(signed_in: TestClient) -> None:
+    page = signed_in.get("/search")
+
+    assert "data-submit-progress" in page.text
+    assert "disabled = true" in page.text
+    assert '<progress aria-label="Search"></progress>' in page.text
+
+
 def test_long_period_is_rejected_without_creating_a_search(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
@@ -190,10 +198,10 @@ def test_search_result_uses_the_same_groups_and_scores_as_the_review(
     assert direct < text.index("Direct paper") < other < text.index("Other paper") < rest
     assert text.index("Hidden paper") > rest
     assert text.index("Old paper") > rest
-    assert "Topic 80 · Method 30" in text
-    assert "Topic 20 · Method 90" in text
+    assert "Topic 80/100 · Method 30/100" in text
+    assert "Topic 20/100 · Method 90/100" in text
     assert "Other paper reason." in text
-    assert ">55<" in text
+    assert ">55/100<" in text
 
 
 def test_search_result_lists_model_scored_rows_before_ranked_only_rows_in_similarity_order(

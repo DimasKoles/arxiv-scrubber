@@ -1,10 +1,16 @@
 {% from "components/feedback_buttons.html" import feedback_buttons %}
 {% from "components/status_badge.html" import status_badge %}
+{% from "components/revised_badge.html" import revised_badge with context %}
 <article class="paper-entry">
-  <h3><a href="/papers/{{ entry.paper_id }}">{{ entry.title }}</a></h3>
+  <h3><a href="/papers/{{ entry.paper_id }}">{{ entry.title | math_text }}</a></h3>
+  {% if entry.topic_score is not none and entry.method_score is not none %}
+  <p class="score">{% trans topic=entry.topic_score, method=entry.method_score %}Topic score: {{ topic }}/100 · Method score: {{ method }}/100{% endtrans %}</p>
+  {% else %}
   <p class="score">{% trans topic=(entry.topic_score if entry.topic_score is not none else _("not judged")), method=(entry.method_score if entry.method_score is not none else _("not judged")) %}Topic score: {{ topic }} · Method score: {{ method }}{% endtrans %}</p>
+  {% endif %}
   <p><a href="https://arxiv.org/abs/{{ entry.arxiv_id }}" rel="noopener noreferrer">{% trans id=entry.arxiv_id %}arXiv:{{ id }}{% endtrans %}</a>{% if entry.status %} {{ status_badge(entry.status) }}{% endif %}</p>
-  {% if entry.reason %}<p class="reason">{{ entry.reason }}</p>{% endif %}
+  {{ revised_badge(entry) }}
+  {% if entry.reason %}<p class="reason">{{ entry.reason | math_text }}</p>{% endif %}
   {% if entry.full_text_read %}<p class="reason">{{ _("Full text read") }}</p>{% endif %}
   {{ feedback_buttons("screening-" ~ entry.screening_id, "/screenings/" ~ entry.screening_id, (("relevant", _("Relevant")), ("not_relevant", _("Not relevant"))), entry.mark, csrf_token) }}
 </article>

@@ -1,7 +1,7 @@
 {#- PaperGroups: Directly related, Related otherwise and an Earlier scoring section (digest rows stored before
     two-axis judging, shown only when present) and a collapsed Not relevant section. entries are already
     arranged (see web/groups.py) and each has group ("direct", "other", "earlier" or "none"); the PaperEntry fields apply. -#}
-{% from "components/paper_entry.html" import paper_entry %}
+{% from "components/paper_entry.html" import paper_entry with context %}
 {% macro paper_groups(entries, csrf_token) %}
 {% set direct = entries | selectattr("group", "equalto", "direct") | list %}
 {% set other = entries | selectattr("group", "equalto", "other") | list %}

@@ -1,0 +1,12 @@
+{#- ECharts 6.1.0 is vendored at static/echarts.min.js (registry.npmjs.org/echarts/-/echarts-6.1.0.tgz, dist/echarts.min.js);
+    the integrity value is the SHA-384 of that exact file. Its Apache-2.0 LICENSE and NOTICE are in licenses/. -#}
+{% extends "base.html" %}
+{% block title %}{{ _("Analytics") }} · {{ "arxiv_scrubber" }}{% endblock %}
+{% block content %}
+<section class="page page-analytics">
+<h1>{{ _("Analytics") }}</h1>
+{% include "analytics_body.html" %}
+<script src="/static/echarts.min.js" integrity="sha384-C2iskrW/uPW46KzOjrvJIQo4YkV8lkD+QS0CrDN18IIPIpT/g2USu8bTP3nvmIAD" defer></script>
+<script src="/static/analytics.js" defer></script>
+</section>
+{% endblock %}

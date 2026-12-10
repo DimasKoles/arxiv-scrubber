@@ -35,6 +35,7 @@ def test_profile_save_replaces_profile_and_enqueues_embedding(
 
     assert response.status_code == 200
     assert "Profile saved" in response.text
+    assert response.text.index("Profile saved") < response.text.index('<section class="page page-profile">')
     with sessions() as session:
         assert session.scalars(select(ProfileCategory.category).order_by(ProfileCategory.category)).all() == [
             "astro-ph.CO",
@@ -164,6 +165,32 @@ def test_profile_rejects_duplicate_method_categories_without_a_server_error(sign
     assert "Method category" in response.text
     assert "is duplicated." in response.text
     assert 'id="method_categories-error"' in response.text
+
+
+def test_profile_validation_error_has_a_banner_focuses_the_invalid_field_and_keeps_values(
+    signed_in: TestClient,
+) -> None:
+    token = csrf_from(signed_in, "/profile")
+    response = signed_in.post(
+        "/profile",
+        data={
+            "csrf_token": token,
+            "categories[]": "astro-ph.CO",
+            "topics": "CMB lensing",
+            "methods": "Bayesian inference",
+            "method_categories": "статистический вывод",
+        },
+    )
+
+    assert response.status_code == 422
+    assert "Profile not saved: fix the highlighted field" in response.text
+    assert 'id="method_categories-error"' in response.text
+    assert 'id="method_categories"' in response.text
+    assert 'document.getElementById("method_categories").focus()' in response.text
+    assert "CMB lensing" in response.text
+    assert "Bayesian inference" in response.text
+    assert "статистический" in response.text
+    assert "вывод" in response.text
 
 
 def test_profile_shows_method_errors_in_the_methods_field(signed_in: TestClient) -> None:

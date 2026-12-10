@@ -1,4 +1,6 @@
 {% from "connections/texts.html" import steps, cost, limits, policy, error as error_text %}
+{% from "components/terminal_progress.html" import terminal_progress %}
+{% from "components/field_help.html" import field_help %}
 <div id="popup-box" class="popup" role="dialog" aria-modal="true" aria-labelledby="popup-title">
   <h2 id="popup-title">{{ title }}</h2>
   {% if preset.key == "openrouter_free" %}
@@ -29,24 +31,25 @@
     </form>
     {% endif %}
   {% else %}
-  <form method="post" action="/connections" hx-post="/connections" hx-target="#popup-box" hx-swap="outerHTML">
+  <form method="post" action="/connections" hx-post="/connections" hx-target="#popup-box" hx-swap="outerHTML" onsubmit="this.querySelector('[data-submit-progress]').hidden = false; this.querySelector('button[type=submit]').disabled = true;">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="preset" value="{{ preset.key }}">
     <div class="field">
-      <label for="label">{{ _("Name") }}</label>
+      <div class="field-heading"><label for="label">{{ _("Name") }}</label>{{ field_help("connection_name", _("Name")) }}</div>
       <input id="label" name="label" type="text" value="{{ label }}" maxlength="80" placeholder="{{ title }}">
     </div>
     {% if preset.base_url is none %}
     <div class="field">
-      <label for="base_url">{{ _("Address") }}</label>
+      <div class="field-heading"><label for="base_url">{{ _("Address") }}</label>{{ field_help("connection_address", _("Address")) }}</div>
       <input id="base_url" name="base_url" type="url" value="{{ base_url }}" placeholder="https://…/v1" required>
     </div>
     {% endif %}
     <div class="field">
-      <label for="api_key">{{ _("Key") }}</label>
+      <div class="field-heading"><label for="api_key">{{ _("Key") }}</label>{{ field_help("connection_key", _("Key")) }}</div>
       <input id="api_key" name="api_key" type="password" value="" autocomplete="off" required>
     </div>
     <button type="submit">{{ _("Test") }}</button>
+    <div data-submit-progress hidden>{{ terminal_progress(_("Test")) }}</div>
     <button type="button" class="button-secondary" onclick="document.getElementById('popup-box').remove()">{{ _("Close") }}</button>
   </form>
   {% endif %}

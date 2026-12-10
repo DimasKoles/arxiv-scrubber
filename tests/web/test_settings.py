@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
-from arxiv_scrubber.adapters.store.models import Setting, SpendEntry
+from arxiv_scrubber.adapters.store.models import AIConnection, RoleBinding, Setting, SpendEntry
 from arxiv_scrubber.web.settings import mask_key
 
 from .web_helpers import csrf_from
@@ -74,6 +74,47 @@ def test_page_shows_todays_spend_against_budget(signed_in: TestClient, sessions:
         )
         session.commit()
     assert "today 0.41 of 2.00 USD" in signed_in.get("/settings").text
+
+
+def test_free_only_connections_show_request_count_in_the_budget_hint(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    with sessions.begin() as session:
+        connection = AIConnection(
+            kind="api",
+            preset="openrouter_free",
+            label="Free key",
+            base_url=None,
+            api_key="key",
+            cost_class="free",
+            status="working",
+            last_error=None,
+            tested_at=None,
+            created_at="2026-11-29T00:00:00Z",
+        )
+        session.add(connection)
+        session.flush()
+        session.add(RoleBinding(role="judging", connection_id=connection.id, model="m", evaluated=1))
+        session.add(
+            SpendEntry(
+                day=datetime.now(UTC).date().isoformat(),
+                stage="screen",
+                job_id=None,
+                connection_id=connection.id,
+                model="m",
+                cost_class="free",
+                reserved_micros=0,
+                actual_micros=0,
+                status="settled",
+                created_at="2026-11-29T00:00:00Z",
+                settled_at="2026-11-29T00:00:01Z",
+            )
+        )
+
+    text = signed_in.get("/settings").text
+
+    assert "Free: 1 request today." in text
+    assert "today 0.00 of 2.00 USD" not in text
 
 
 def test_save_stores_budget_and_thresholds_and_leaves_the_connection_alone(

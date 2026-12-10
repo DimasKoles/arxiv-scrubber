@@ -69,7 +69,14 @@ def run(config: AppConfig, *, once: bool = False) -> None:
                         registered(session, active_job, _job_deps(deps, session))
                     except JobPaused:
                         session.commit()
-                        logger.info("job paused", extra={"job": job.id})
+                        logger.info(
+                            "job paused",
+                            extra={
+                                "job": job.id,
+                                "reason": active_job.paused_reason,
+                                "resume_at": active_job.next_run_at,
+                            },
+                        )
                         if once:
                             return
                         continue

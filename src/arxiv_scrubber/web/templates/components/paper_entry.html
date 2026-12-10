@@ -2,19 +2,25 @@
     status (label or None), screening_id and mark. topic_score and method_score (None without two-axis judging)
     replace the single score. -#}
 {% from "components/status_badge.html" import status_badge %}
+{% from "components/analysis_failure.html" import failure_text, retry_analysis %}
 {% from "components/feedback_buttons.html" import feedback_buttons %}
+{% from "components/revised_badge.html" import revised_badge with context %}
 {% macro paper_entry(entry, csrf_token) %}
 <article class="paper-entry">
   {% if entry.topic_score is not none and entry.method_score is not none %}
-  <span class="score">{% trans topic=entry.topic_score, method=entry.method_score %}Topic {{ topic }} · Method {{ method }}{% endtrans %}</span>
+  <span class="score">{% trans topic=entry.topic_score, method=entry.method_score %}Topic {{ topic }}/100 · Method {{ method }}/100{% endtrans %}</span>
   {% else %}
-  <span class="score">{{ entry.score if entry.score is not none else entry.shown_score }}{% if entry.score is none %} {{ status_badge("ranked only") }}{% endif %}</span>
+  <span class="score">{{ entry.score if entry.score is not none else entry.shown_score }}/100{% if entry.score is none %} {{ status_badge("ranked only") }}{% endif %}</span>
   {% endif %}
-  <h3><a href="/papers/{{ entry.paper_id }}">{{ entry.title }}</a></h3>
+  <h3><a href="/papers/{{ entry.paper_id }}">{{ entry.title | math_text }}</a></h3>
   {% if entry.score is none %}<p>{{ _("Ranking only means this paper was ordered by relevance; deep analysis happens in the next scheduled run.") }}</p>{% endif %}
   <p><a href="https://arxiv.org/abs/{{ entry.arxiv_id }}" rel="noopener noreferrer">{% trans id=entry.arxiv_id %}arXiv:{{ id }}{% endtrans %}</a>
     {% if entry.status %}{{ status_badge(entry.status) }}{% endif %}</p>
-  {% if entry.reason %}<p class="reason">{{ entry.reason }}</p>{% endif %}
+  {{ revised_badge(entry) }}
+  {% if entry.status == "analysis failed" %}
+  <div id="retry-{{ entry.screening_id }}" class="analysis-failure"><p>{{ failure_text(entry.failure_reason) }}</p>{{ retry_analysis(entry.paper_id, csrf_token, "#retry-" ~ entry.screening_id) }}</div>
+  {% endif %}
+  {% if entry.reason %}<p class="reason">{{ entry.reason | math_text }}</p>{% endif %}
   {{ feedback_buttons("screening-" ~ entry.screening_id, "/screenings/" ~ entry.screening_id,
                       (("relevant", _("Relevant")), ("not_relevant", _("Not relevant"))), entry.mark, csrf_token) }}
 </article>

@@ -1,0 +1,31 @@
+{#- CategoryPicker: arXiv categories grouped in collapsible fieldsets with a search box; plain checkboxes post a list of codes. -#}
+{% macro category_picker(picker_id, field_name, groups, label_id, allow_remove=False, reason="") %}
+<div class="category-picker" id="{{ picker_id }}" tabindex="-1" role="group" aria-labelledby="{{ label_id }}" data-category-picker data-field="{{ field_name }}">
+  <div class="field">
+    <label for="{{ picker_id }}-search">{{ _("Search by code or name") }}</label>
+    <input id="{{ picker_id }}-search" type="search" autocomplete="off" data-picker-search>
+    <p class="field-help" role="status" aria-live="polite" data-picker-status data-suffix="{{ _("categories shown") }}"></p>
+  </div>
+  {% for group in groups %}
+  <details class="category-group"{% if group.open %} open{% endif %} data-picker-group>
+    <summary>{{ group.label }} <span class="category-count">({{ group.selected }}/{{ group.rows|length }})</span></summary>
+    <fieldset>
+      <legend class="visually-hidden">{{ group.label }}</legend>
+      {% for row in group.rows %}
+      <div class="category-row" data-picker-row data-search="{{ row.search }}">
+        <label>
+          <input type="checkbox" name="{{ field_name }}" value="{{ row.code }}"{% if row.checked %} checked{% endif %}{% if row.disabled %} disabled{% endif %}>
+          {{ row.label }}
+        </label>
+        {% if row.unlisted %}<span class="category-note">{{ _("not listed by arXiv any more") }}</span>{% endif %}
+        {% if reason %}<span class="category-note" data-picker-reason{% if not row.disabled %} hidden{% endif %}>{{ reason }}</span>{% endif %}
+        {% if allow_remove and row.removable %}
+        <button type="submit" class="button-link" formaction="/profile/categories/custom/remove" formnovalidate name="remove_code" value="{{ row.code }}">{{ _("Remove from the list") }}</button>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </fieldset>
+  </details>
+  {% endfor %}
+</div>
+{% endmacro %}

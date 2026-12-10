@@ -1,0 +1,11 @@
+{#- OnboardingSteps: the onboarding parts that remain. onboarding is the OnboardingState, gap_text the readable
+    review prerequisite that does not hold (or None). -#}
+{% macro onboarding_steps(onboarding, gap_text) %}
+<section class="onboarding-steps">
+  <h2>{{ _("Still to do before your first digest") }}</h2>
+  <ul>
+    {% if gap_text %}<li>{{ gap_text }} <a href="/profile">{{ _("Profile") }}</a> · <a href="/connections">{{ _("Connections") }}</a></li>{% endif %}
+    {% if not onboarding.review_or_digest %}<li>{{ _("Run the initial review on the Review page. It also counts as done once your first digest arrives.") }} <a href="/review/start">{{ _("Review") }}</a></li>{% endif %}
+  </ul>
+</section>
+{% endmacro %}

@@ -27,6 +27,14 @@ def test_schedule_page_shows_local_arxiv_times_and_browser_time_zone_prefill(sig
     assert "Intl.DateTimeFormat().resolvedOptions().timeZone" in response.text
 
 
+def test_run_now_has_an_indeterminate_progress_line_and_disables_submission(signed_in: TestClient) -> None:
+    page = signed_in.get("/schedule")
+
+    assert "data-submit-progress" in page.text
+    assert "disabled = true" in page.text
+    assert '<progress aria-label="Run now"></progress>' in page.text
+
+
 def test_schedule_saves_sorted_run_times_and_time_zone(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
     response = signed_in.post(
         "/schedule",

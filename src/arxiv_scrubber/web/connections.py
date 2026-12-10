@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Annotated
 from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from arxiv_scrubber.adapters.llm.presets import PRESETS, codex_subscription_enabled, offered_presets
-from arxiv_scrubber.adapters.store.models import AIConnection, ProfileTopic, RoleBinding
+from arxiv_scrubber.adapters.store.models import AIConnection, ProfileTopic, RoleBinding, SpendEntry
 from arxiv_scrubber.cli_runner.client import CliRunnerClient, DeviceCode, RunnerError
 from arxiv_scrubber.domain.errors import ConnectionInvalid
 from arxiv_scrubber.services import connections as service
@@ -59,6 +61,13 @@ def cli_runner_client() -> CliRunnerClient:
 
 
 def _connection_lines(session: Session, titles: dict[str, str]) -> list[dict[str, object]]:
+    free_counts = dict(
+        session.execute(
+            select(SpendEntry.connection_id, func.count())
+            .where(SpendEntry.cost_class == "free", SpendEntry.connection_id.is_not(None))
+            .group_by(SpendEntry.connection_id)
+        ).all()
+    )
     return [
         {
             "id": row.id,
@@ -68,7 +77,17 @@ def _connection_lines(session: Session, titles: dict[str, str]) -> list[dict[str
             "status": row.status,
             "cost_class": row.cost_class,
             "preset": row.preset,
+            "request_count": int(free_counts.get(row.id, 0)),
             "last_error": row.last_error,
+            "signed_out": row.status == "signed_out" or row.unavailable_until == "9999-12-31T00:00:00Z",
+            "unavailable_at": (
+                datetime.strptime(row.unavailable_until, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+                if row.unavailable_until
+                else None
+            ),
+            "unavailable": bool(
+                row.unavailable_until and row.unavailable_until > datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            ),
         }
         for row in session.scalars(select(AIConnection).order_by(AIConnection.id))
     ]
@@ -169,6 +188,7 @@ def add_connection(
     label = label.strip() or TITLES[preset]
     try:
         connection = service.create(session, preset=preset, label=label, api_key=api_key, base_url=base_url)
+        result = _test(session, connection, client)
     except ConnectionInvalid as invalid:
         return _dialog(
             request,
@@ -178,7 +198,18 @@ def add_connection(
             error=render_message(invalid.message, translator(request)),
             status_code=422,
         )
-    result = _test(session, connection, client)
+    except OperationalError as error:
+        if "database is locked" not in str(error.orig).lower():
+            raise
+        session.rollback()
+        return _dialog(
+            request,
+            preset,
+            label=label,
+            base_url=base_url,
+            error=translator(request).gettext("The database is busy. Please try again."),
+            status_code=503,
+        )
     return _dialog(
         request,
         preset,
@@ -333,6 +364,7 @@ def _working_connections(session: Session) -> list[AIConnection]:
 def _role_rows(request: Request, session: Session, working: list[AIConnection]) -> list[dict[str, object]]:
     """One row per role: the saved binding, or the first working connection's recommended default."""
     role_titles = _role_titles(translator(request).gettext)
+    titles = _titles(translator(request).gettext)
     rows: list[dict[str, object]] = []
     roles = list(ROLES)
     if session.get(RoleBinding, ANALYSIS_ROLE) is not None:
@@ -351,6 +383,18 @@ def _role_rows(request: Request, session: Session, working: list[AIConnection]) 
                 "connection_id": connection_id,
                 "model": model,
                 "evaluated": evaluated,
+                "backups": [
+                    {
+                        "position": position,
+                        "connection_id": connection.id,
+                        "label": connection.label,
+                        "title": titles[connection.preset],
+                        "model": backup_model,
+                        "allow_paid": allow_paid,
+                        "cost_class": connection.cost_class,
+                    }
+                    for connection, backup_model, allow_paid, position in service.role_chain(session, role)[1:]
+                ],
             }
         )
     return rows
@@ -367,14 +411,34 @@ def _roles_page(
 ) -> Response:
     working = _working_connections(session)
     titles = _titles(translator(request).gettext)
+    role_rows = _role_rows(request, session, working) if rows is None and working else rows or []
+    for row in role_rows:
+        row.setdefault(
+            "backups",
+            [
+                {
+                    "position": position,
+                    "connection_id": connection.id,
+                    "label": connection.label,
+                    "title": titles[connection.preset],
+                    "model": backup_model,
+                    "allow_paid": allow_paid,
+                    "cost_class": connection.cost_class,
+                }
+                for connection, backup_model, allow_paid, position in service.role_chain(session, str(row["role"]))[1:]
+            ],
+        )
     return render(
         request,
         "connections_roles.html",
         status_code=status_code,
         show_nav=True,
         flash=[("info", translator(request).gettext("Model roles saved."))] if saved else [],
-        working=[{"id": row.id, "label": row.label, "title": titles[row.preset]} for row in working],
-        rows=_role_rows(request, session, working) if rows is None and working else rows or [],
+        working=[
+            {"id": row.id, "label": row.label, "title": titles[row.preset], "cost_class": row.cost_class}
+            for row in working
+        ],
+        rows=role_rows,
         errors=errors or {},
     )
 
@@ -388,13 +452,73 @@ def roles_page(request: Request, session: Annotated[Session, Depends(get_session
 @router.get("/connections/roles/{role}/model")
 def role_model(request: Request, role: str, session: Annotated[Session, Depends(get_session)]) -> Response:
     """The model field of a role after its connection changed: that connection's recommended default."""
-    raw = request.query_params.get(f"{role}_connection", "")
+    backup = request.query_params.get("backup") == "1"
+    raw = request.query_params.get("connection" if backup else f"{role}_connection", "")
     connection = session.get(AIConnection, int(raw)) if raw.isdigit() else None
     if role not in (*ROLES, ANALYSIS_ROLE) or connection is None:
         raise HTTPException(404)
     chosen = service.default_model(connection.preset, "reading" if role == "reading" else "judging")
     model, evaluated = chosen or ("", False)
-    return render(request, "connections/_role_model.html", role=role, model=model, evaluated=evaluated)
+    return render(request, "connections/_role_model.html", role=role, model=model, evaluated=evaluated, backup=backup)
+
+
+@router.post("/connections/roles/{role}/backups")
+async def add_role_backup(request: Request, role: str, session: Annotated[Session, Depends(get_session)]) -> Response:
+    """Append one tested connection to a role's fallback chain."""
+    if role not in (*ROLES, ANALYSIS_ROLE):
+        raise HTTPException(404)
+    form = await request.form()
+    raw_connection = str(form.get("connection", ""))
+    connection_id = int(raw_connection) if raw_connection.isdigit() else 0
+    working_ids = {connection.id for connection in _working_connections(session)}
+    if connection_id not in working_ids:
+        return _roles_page(
+            request,
+            session,
+            errors={"form": translator(request).gettext("Choose a connection that passed its test.")},
+            status_code=422,
+        )
+    connection = session.get(AIConnection, connection_id)
+    try:
+        service.add_backup(
+            session,
+            role,
+            connection_id,
+            str(form.get("model", "")),
+            allow_paid=connection is not None
+            and connection.cost_class not in {"free", "subscription"}
+            and form.get("allow_paid") == "yes",
+        )
+    except ConnectionInvalid as invalid:
+        return _roles_page(
+            request, session, errors={"form": render_message(invalid.message, translator(request))}, status_code=422
+        )
+    return _roles_page(request, session)
+
+
+@router.post("/connections/roles/{role}/backups/{position}/remove")
+def remove_role_backup(
+    role: str, position: int, request: Request, session: Annotated[Session, Depends(get_session)]
+) -> Response:
+    if role not in (*ROLES, ANALYSIS_ROLE):
+        raise HTTPException(404)
+    try:
+        service.remove_backup(session, role, position)
+    except ConnectionInvalid:
+        raise HTTPException(404) from None
+    return _roles_page(request, session)
+
+
+@router.post("/connections/roles/{role}/backups/{position}/move")
+async def move_role_backup(
+    role: str, position: int, request: Request, session: Annotated[Session, Depends(get_session)]
+) -> Response:
+    if role not in (*ROLES, ANALYSIS_ROLE):
+        raise HTTPException(404)
+    form = await request.form()
+    direction = -1 if form.get("direction") == "up" else 1
+    service.move_backup(session, role, position, direction)
+    return _roles_page(request, session)
 
 
 @router.post("/connections/roles")

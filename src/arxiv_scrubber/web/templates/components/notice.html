@@ -1,0 +1,9 @@
+{#- Notice: a small message over the page. kind is info, warning or error; an autohide notice fades out by itself (static/notice.js
+    removes it), an error stays until closed. Render it into the #notices region of base.html. -#}
+{% macro notice(kind, message, autohide=false) %}
+<div class="notice banner banner-{{ kind if kind in ('info', 'warning', 'error') else 'info' }}" role="{{ 'alert' if kind == 'error' else 'status' }}"{% if kind != 'error' %} aria-live="polite"{% endif %}{% if autohide %} data-notice-autohide{% endif %} data-dismissible>
+  <svg class="banner-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 9v4m0 4h.01M10.3 3.9 2.8 17a2 2 0 0 0 1.7 3h15a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+  <span class="notice-text">{{ message }}</span>
+  <button type="button" class="notice-close" data-dismiss aria-label="{{ _('Close') }}">×</button>
+</div>
+{% endmacro %}

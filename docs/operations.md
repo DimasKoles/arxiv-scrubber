@@ -1,5 +1,13 @@
 # Operations
 
+## Release check
+
+Before each release, on an otherwise idle machine, run:
+
+```bash
+uv run pytest -q -m perf
+```
+
 ## Install
 
 Install Docker Engine and the Docker Compose plugin on the host. Clone this
@@ -92,7 +100,7 @@ the application with `curl --fail http://127.0.0.1:8000/healthz`.
 Both services write structured JSON logs to standard output. View them with:
 
 ```bash
-docker compose logs --follow web worker
+docker compose logs --tail 200 --follow web worker
 ```
 
 ## Expose through Caddy

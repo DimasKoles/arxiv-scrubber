@@ -394,9 +394,16 @@ def test_worker_handler_reads_drafts_through_the_reading_role_not_the_legacy_key
         # Consent is per connection (ARXI-123): the draft may go only to a connection it was consented for.
         session.add(DraftConsent(draft_id=draft_id, connection_id=connection.id, consented_at=STAMP))
         connection_id = connection.id
+
+    selected_draft_ids: list[int | None] = []
+
+    def selected_model(session: Session, stage: str, *, draft_id: int | None = None) -> ModelSelection:
+        selected_draft_ids.append(draft_id)
+        return ModelSelection(_model(["Claim A."]), "extract-model", session.get(AIConnection, 1))
+
     monkeypatch.setattr(
         "arxiv_scrubber.services.drafts.model_for",
-        lambda session, stage: ModelSelection(_model(["Claim A."]), "extract-model", session.get(AIConnection, 1)),
+        selected_model,
     )
 
     with sessions() as session:
@@ -410,6 +417,7 @@ def test_worker_handler_reads_drafts_through_the_reading_role_not_the_legacy_key
         assert session.scalars(select(SpendEntry.connection_id)).all() == [connection_id]
         draft = session.get(Draft, draft_id)
         assert draft is not None and draft.status == "done"
+    assert selected_draft_ids == [draft_id]
 
 
 def test_overlong_claim_in_a_reply_is_rejected_and_creates_no_proposals(tmp_path: Path) -> None:

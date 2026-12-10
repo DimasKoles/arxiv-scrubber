@@ -1,0 +1,16 @@
+{#- Accessible terminal-style progress line. A percent or a total means determinate progress; none is indeterminate. -#}
+{% macro terminal_progress(stage, done=none, total=none, percent=none) %}
+<div class="terminal-progress" role="status" aria-live="polite">
+  <span class="terminal-progress-stage">{{ stage }}</span>
+  {% if percent is not none %}
+  <progress value="{{ percent }}" max="100" aria-label="{{ stage }}"></progress>
+  <span class="terminal-progress-percent">{{ percent }}%</span>
+  {% elif total is not none %}
+  <progress value="{{ done }}" max="{{ total }}" aria-label="{{ stage }}"></progress>
+  <span class="terminal-progress-percent">{{ done * 100 // total if total else 100 }}%</span>
+  <span class="terminal-progress-count">{% trans done=done, total=total %}{{ done }} of {{ total }}{% endtrans %}</span>
+  {% else %}
+  <progress aria-label="{{ stage }}"></progress>
+  {% endif %}
+</div>
+{% endmacro %}

@@ -52,6 +52,7 @@ from arxiv_scrubber.services.review import (
     start_estimate,
 )
 from arxiv_scrubber.services.screen import embed_profile
+from arxiv_scrubber.web.review import ReviewProgress, _review_progress
 from arxiv_scrubber.worker.registry import HANDLERS, Deps
 
 NOW = datetime(2026, 2, 1, 6, 0, tzinfo=UTC)
@@ -92,8 +93,14 @@ class FakeSource:
 class ScriptedModel:
     """Judges by title and analyses by paper text, so replies do not depend on the call order."""
 
-    def __init__(self, judgements: dict[str, tuple[str, int, int]], explanation: str = "It does.") -> None:
+    def __init__(
+        self,
+        judgements: dict[str, tuple[str, int, int]],
+        explanation: str = "It does.",
+        matched_methods: dict[str, str] | None = None,
+    ) -> None:
         self.judgements = judgements
+        self.matched_methods = matched_methods or {}
         self.explanation = explanation
         self.calls: list[str] = []
 
@@ -123,6 +130,7 @@ class ScriptedModel:
                         "relation": relation,
                         "reason": "r",
                         "needs_full_text": False,
+                        "matched_method": self.matched_methods.get(title),
                     }
                 )
             return schema.model_validate({"papers": papers}), Usage(1, 1, JUDGE_PRICE)
@@ -633,6 +641,45 @@ def test_a_stale_state_is_not_run_again(tmp_path: Path) -> None:
         run_estimate(session, review_id, source=FakeSource(_listings()), now=NOW)  # type: ignore[arg-type]
 
 
+def test_a_review_stores_the_matched_profile_method_on_its_screening(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    source = FakeSource({"cs.LG": [_meta(1, "cs.LG", "lora study"), _meta(2, "cs.LG", "other study")], "stat.ME": []})
+    model = ScriptedModel(
+        {"lora study": ("studies_method", 20, 85), "other study": ("studies_method", 20, 85)},
+        matched_methods={"lora study": "  Low-Rank ADAPTATION ", "other study": "quantum gravity"},
+    )
+
+    review_id = _review(sessions, _deps(source, model))
+
+    with sessions() as session:
+        rows = session.scalars(select(Screening).where(Screening.review_id == review_id).order_by(Screening.id)).all()
+        assert [row.matched_method for row in rows] == ["low-rank adaptation", None]
+
+
+def test_a_review_reusing_a_stored_judgement_copies_its_matched_method_to_the_screening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sessions = _sessions(tmp_path)
+    source = FakeSource({"cs.LG": [], "stat.ME": [_meta(n, "stat.ME", f"old {n}") for n in range(1, 4)]})
+    model = ScriptedModel(
+        {f"old {n}": ("studies_method", 20, 85) for n in range(1, 4)},
+        matched_methods={f"old {n}": "low-rank adaptation" for n in range(1, 4)},
+    )
+    first = _review(sessions, _deps(source, model))
+    monkeypatch.setattr(review_service, "JUDGE_CHUNK", 8)
+    source.listings["cs.LG"] = [_meta(n, "cs.LG", f"new {n}") for n in range(10, 34)]
+
+    second = _rerun_confirmed(sessions, _deps(source, model), first, "0.01")
+
+    with sessions() as session:
+        rows = session.scalars(select(Screening).where(Screening.review_id == second).order_by(Screening.id)).all()
+        assert session.get(Review, second).status == "limit_reached"  # type: ignore[union-attr]
+        assert any(row.status == "not_judged_limit" for row in rows)
+        reused = [row for row in rows if row.paper_id <= 3]
+        assert [row.matched_method for row in reused] == ["low-rank adaptation"] * 3
+        assert all(row.matched_method is None for row in rows if row.paper_id > 3)
+
+
 def _rerun_confirmed(sessions: sessionmaker[Session], deps: Deps, first: int, limit: str) -> int:
     with sessions.begin() as session:
         second = rerun(session, first, now=NOW).id
@@ -924,3 +971,138 @@ def test_estimate_uses_rebound_models_not_legacy_settings_for_mixed_cost_analysi
             ("judging", "subscription connection", 10),
             ("analysis", "subscription connection", 4),
         ]
+
+
+def _bind_free_roles(session: Session) -> None:
+    _bind(session, "judging", 1, "free", model="judge-model")
+    _bind(session, "judging_analysis", 2, "free", model="analyse-model")
+    _bind(session, "reading", 3, "free", model="analyse-model")
+
+
+def test_confirm_sets_the_safety_cap_for_a_free_only_review_and_still_requires_a_limit_otherwise(
+    tmp_path: Path,
+) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions.begin() as session:
+        _bind_free_roles(session)
+        free_id = start_estimate(session, START, END, now=NOW).id
+    _work(sessions, _deps(FakeSource(_listings(5, 0), counts={"cs.LG": 80, "stat.ME": 0}), ScriptedModel({})))
+
+    with sessions.begin() as session:
+        review = confirm(session, free_id, None, now=NOW)
+        # 80 judged at 400 and 4 analysed at 10 000 micros: ceil(1.3 * 72 000) twice, up to whole cents
+        assert (review.status, review.limit_micros) == ("running", 190_000)
+
+    paid = tmp_path / "paid"
+    paid.mkdir()
+    paid_sessions = _sessions(paid)
+    with paid_sessions.begin() as session:
+        _bind(session, "judging", 1, "free", model="judge-model")
+        _bind(session, "judging_analysis", 2, "priced", model="analyse-model")
+        _bind(session, "reading", 3, "free", model="analyse-model")
+        paid_id = start_estimate(session, START, END, now=NOW).id
+    _work(paid_sessions, _deps(FakeSource(_listings(5, 0), counts={"cs.LG": 80, "stat.ME": 0}), ScriptedModel({})))
+    with paid_sessions.begin() as session, pytest.raises(ReviewInvalid) as error:
+        confirm(session, paid_id, None, now=NOW)
+    assert error.value.message.code == "review.limit_required"
+
+
+def test_free_only_review_with_the_safety_cap_stops_at_it_when_its_calls_become_priced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(review_service, "DEFAULT_JUDGE_MICROS", 1)
+    monkeypatch.setattr(review_service, "DEFAULT_ANALYSE_MICROS", 1)
+    sessions = _sessions(tmp_path)
+    source, judgements = _direct_papers(24)
+    started_as: list[tuple[str, int]] = []
+
+    class _FreeThenPriced(ScriptedModel):
+        """Reports a price for every call; notes how its ledger row looked while the call was in flight."""
+
+        def complete_json(self, **options: Any) -> tuple[BaseModel, Usage]:
+            with sessions() as session:
+                row = session.scalars(select(SpendEntry).where(SpendEntry.status == "reserved")).one()
+                started_as.append((row.cost_class, row.reserved_micros))
+            return super().complete_json(**options)
+
+    provider = _FreeThenPriced(judgements)
+    # The worker resolves the free connection bound to each role and builds its client; the provider is the fake.
+    monkeypatch.setattr("arxiv_scrubber.adapters.llm.factory.OpenAICompatibleChat", lambda *a, **k: provider)
+    deps = Deps(arxiv=source, llm=None, embedder=FakeEmbedder(), clock=lambda: NOW)
+    with sessions.begin() as session:
+        _bind_free_roles(session)
+        review_id = start_estimate(session, START, END, now=NOW).id
+    _work(sessions, deps)
+    with sessions.begin() as session:
+        review = confirm(session, review_id, None, now=NOW)
+        assert review.limit_micros == 10_000  # the one-cent minimum
+    _work(sessions, deps)
+
+    with sessions() as session:
+        review = session.get(Review, review_id)
+        assert review is not None and review.status == "limit_reached"
+        # ADR-0019: free calls reserve nothing, so the call that crosses the cap is the one accepted overshoot.
+        committed = committed_micros(session, "", review_id=review_id)
+        assert 10_000 < committed <= 10_000 + JUDGE_PRICE
+        entries = session.scalars(select(SpendEntry).where(SpendEntry.review_id == review_id)).all()
+        assert {entry.cost_class for entry in entries} == {"priced"}  # every call was reclassified when settled
+        assert {entry.status for entry in entries} == {"settled"}
+        # two judge calls fit under the cap, the third crosses it, and no analysis starts afterwards
+        assert [(entry.stage, entry.actual_micros) for entry in entries] == [("judge", JUDGE_PRICE)] * 3
+        assert "not_analysed_limit" in {s.status for s in session.scalars(select(Screening))}
+    assert started_as and len(started_as) == len(entries)
+    assert set(started_as) == {("free", 0)}  # each ledger row began free, with nothing reserved
+
+
+class _PollingModel(ScriptedModel):
+    """Records the review's progress each time the judge is asked, i.e. between the committed batches."""
+
+    def __init__(self, judgements: dict[str, tuple[str, int, int]], poll: Any) -> None:
+        super().__init__(judgements)
+        self.poll = poll
+
+    def complete_json(self, **options: Any) -> tuple[BaseModel, Usage]:
+        if options["model"] == "judge-model":
+            self.poll()
+        return super().complete_json(**options)
+
+
+def test_progress_is_visible_between_judging_batches_and_never_goes_down(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    source = FakeSource({"cs.LG": [_meta(n, "cs.LG", f"direct {n}") for n in range(1, 26)], "stat.ME": []})
+    source.texts = {f"2601.{n:05d}": SUPPORTING for n in range(1, 4)}
+    judgements = {f"direct {n}": ("same_problem" if n <= 3 else "unrelated", 90, 10) for n in range(1, 26)}
+    seen: list[ReviewProgress] = []
+
+    def poll() -> None:
+        with sessions() as session:
+            review = session.scalars(select(Review)).one()
+            seen.append(_review_progress(session, review))
+
+    model = _PollingModel(judgements, poll)
+    deps = _deps(source, model)
+    with sessions.begin() as session:
+        review_id = start_estimate(session, START, END, now=NOW).id
+    _work(sessions, deps)
+    with sessions.begin() as session:
+        confirm(session, review_id, Decimal("5.00"), now=NOW)
+    while True:  # poll after every step, as the status page does
+        with sessions.begin() as session:
+            job = claim_next(session, NOW)
+        if job is None:
+            break
+        with sessions() as session:
+            active = session.merge(job)
+            HANDLERS[active.type](session, active, deps)
+            complete(session, active)
+            session.commit()
+        poll()
+
+    judging = [p.done for p in seen if p.stage == "judging"]
+    assert any(0 < done < 25 for done in judging if done is not None)
+    assert [p.stage for p in seen][0] == "listing" and seen[-1].stage == "complete"
+    assert {"listing", "judging", "analysing", "complete"} <= {p.stage for p in seen}
+    percents = [p.percent for p in seen]
+    assert percents == sorted(percents) and percents[-1] == 100
+    assert (seen[-1].total, seen[-1].analysed) == (25, 3)
+    assert model.calls.count("judge-model") == 4  # 25 papers, 8 per call, as before

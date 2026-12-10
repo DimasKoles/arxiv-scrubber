@@ -39,6 +39,7 @@ class JudgedPaper(BaseModel):
     relation: Relation
     reason: str = Field(max_length=_REASON_MAX)
     needs_full_text: bool
+    matched_method: str | None = None
 
 
 class JudgeReply(BaseModel):
@@ -58,6 +59,7 @@ class JudgeResult:
     relation: Relation | None = None
     reason: str = ""
     full_text_read: bool = False
+    matched_method: str | None = None
 
 
 FullTextFetcher = Callable[[str, int], FullText]
@@ -97,13 +99,15 @@ def judge(
     batch_size: int = JUDGE_BATCH_SIZE,
     connection_id: int | None = None,
     cost_class: str = "priced",
+    on_batch: Callable[[dict[int, JudgeResult]], None] | None = None,
 ) -> list[JudgeResult]:
     """Judge the latest version of each paper against the profile and return one result per paper, in order.
 
     Judgements already stored for the current profile fingerprint are reused for free. The rest are judged
     ``batch_size`` papers per call; a paper the model cannot settle from its abstract is judged again alone on its
     full text. Papers left when the spending limit is reached come back as ``not_judged_limit``, papers whose reply
-    stays invalid as ``judge_failed``. Provider failures propagate to the caller.
+    stays invalid as ``judge_failed``. Provider failures propagate to the caller. ``on_batch`` gets the results so far
+    after the stored judgements are read and after every model batch, so the caller can show progress.
     """
     timestamp = _iso(now)
     items = _items(session, papers)
@@ -129,10 +133,14 @@ def judge(
         cost_class,
         in_language(JUDGE_SYSTEM, "reason", explanation_language(session)),
     )
+    if on_batch is not None and results:
+        on_batch(results)
     for start in range(0, len(pending), batch_size):
         batch = pending[start : start + batch_size]
         try:
             run.judge_batch(batch, results)
+            if on_batch is not None:
+                on_batch(results)
         except _Stop:
             for item in pending[start:]:
                 results.setdefault(item.version_id, JudgeResult(item.version_id, "not_judged_limit"))
@@ -190,14 +198,16 @@ class _Run:
             )
 
     def _finish(self, item: _Item, reply: JudgedPaper) -> JudgeResult:
-        result = _to_result(item.version_id, reply, full_text_read=False)
+        result = _to_result(item.version_id, reply, self._profile.methods, full_text_read=False)
         if reply.needs_full_text:
             text = self._text(item)
             if text is not None:  # without a full text the abstract judgement stands
                 replies = self._ask([item], paper_text=text)  # a reached limit propagates, nothing is stored
                 if replies is None:
                     return JudgeResult(item.version_id, "judge_failed")
-                result = _to_result(item.version_id, replies[item.version_id], full_text_read=True)
+                result = _to_result(
+                    item.version_id, replies[item.version_id], self._profile.methods, full_text_read=True
+                )
         self._store(result)
         return result
 
@@ -267,13 +277,22 @@ class _Run:
                 relation=result.relation.value,
                 reason=result.reason,
                 full_text_read=int(result.full_text_read),
+                matched_method=result.matched_method,
                 created_at=self._timestamp,
             )
         )
         self._session.flush()
 
 
-def _to_result(version_id: int, reply: JudgedPaper, *, full_text_read: bool) -> JudgeResult:
+def _profile_method(value: str | None, methods: Sequence[str]) -> str | None:
+    """Return the profile's own spelling of the method the model named, or None when it names no profile method."""
+    if value is None:
+        return None
+    wanted = value.strip().casefold()
+    return next((method for method in methods if method.strip().casefold() == wanted), None)
+
+
+def _to_result(version_id: int, reply: JudgedPaper, methods: Sequence[str], *, full_text_read: bool) -> JudgeResult:
     reason = reply.reason
     if full_text_read:
         reason = reason[: _REASON_MAX - len(_FULL_TEXT_NOTE)].rstrip() + _FULL_TEXT_NOTE
@@ -285,6 +304,7 @@ def _to_result(version_id: int, reply: JudgedPaper, *, full_text_read: bool) -> 
         relation=reply.relation,
         reason=reason,
         full_text_read=full_text_read,
+        matched_method=_profile_method(reply.matched_method, methods),
     )
 
 
@@ -303,6 +323,7 @@ def _from_row(row: Judgement) -> JudgeResult:
         relation=Relation(row.relation),
         reason=row.reason,
         full_text_read=bool(row.full_text_read),
+        matched_method=row.matched_method,
     )
 
 

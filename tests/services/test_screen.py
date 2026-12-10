@@ -153,7 +153,14 @@ class JudgingModel:
 def _answer(
     relation: str = "same_problem", topic: int = 80, method: int = 10, *, full: bool = False
 ) -> dict[str, object]:
-    return {"topic": topic, "method": method, "relation": relation, "reason": f"{relation}", "needs_full_text": full}
+    return {
+        "topic": topic,
+        "method": method,
+        "relation": relation,
+        "reason": f"{relation}",
+        "needs_full_text": full,
+        "matched_method": None,
+    }
 
 
 def _by_parity(version_id: int) -> dict[str, object]:
@@ -269,6 +276,49 @@ def test_full_text_judgement_is_stored_with_its_flag(tmp_path: Path) -> None:
         screening = session.scalars(select(Screening)).one()
         assert (screening.full_text_read, screening.grp, screening.status) == (1, "direct", "analysis_queued")
         assert screening.reason is not None and screening.reason.endswith("Full text read.")
+
+
+def test_the_matched_method_of_a_judgement_is_copied_to_the_screening(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+
+    def rule(version_id: int) -> dict[str, object]:
+        if version_id == 1:
+            return {**_answer("studies_method", 20, 80), "matched_method": " Low-Rank Adaptation"}
+        if version_id == 2:
+            return {**_answer("studies_method", 20, 80), "matched_method": "not a profile method"}
+        return _answer("studies_method", 20, 80)
+
+    with _tx(sessions) as session:
+        _add_papers(session, 3)
+        _profile(session, "quantum")
+        session.add(ProfileTopic(kind="method", text="low-rank adaptation", created_at=STAMP, updated_at=STAMP))
+        session.flush()
+        _screen(session, JudgingModel(rule))
+
+    with _tx(sessions) as session:
+        found = {s.paper_id: s.matched_method for s in session.scalars(select(Screening))}
+        assert found == {1: "low-rank adaptation", 2: None, 3: None}
+
+
+def test_a_reused_judgement_without_the_matched_method_leaves_the_screening_empty(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with _tx(sessions) as session:
+        _add_papers(session, 1)
+        _profile(session, "quantum")
+        session.add(ProfileTopic(kind="method", text="low-rank adaptation", created_at=STAMP, updated_at=STAMP))
+        session.flush()
+        _screen(session, JudgingModel(lambda _: {**_answer("studies_method", 20, 80)}))
+        screening = session.scalars(select(Screening)).one()
+        screening.status = "ranked"  # re-screened under the same profile: the stored judgement is reused
+        screening.matched_method = "stale"
+        session.flush()
+        llm = JudgingModel(lambda _: _answer("unrelated", 1, 1))
+        _screen(session, llm)
+
+    with _tx(sessions) as session:
+        screening = session.scalars(select(Screening)).one()
+        assert (screening.relation, screening.matched_method) == ("studies_method", None)
+    assert llm.calls == []
 
 
 def test_no_model_leaves_papers_ranked_and_digest_ready(tmp_path: Path) -> None:
@@ -649,7 +699,8 @@ def test_digest_pauses_at_a_provider_limit_and_keeps_finished_work(
         assert (job.status, job.paused_reason, job.attempts) == ("queued", reason, 0)
         assert job.next_run_at == "2026-01-03T05:30:00Z"
         announcement = session.get(Announcement, 1)
-        assert announcement is not None and announcement.status != "ready" and announcement.last_error
+        assert announcement is not None and announcement.status != "ready"
+        assert announcement.last_error == f"digest.paused.{reason}"
 
     resumed = JudgingModel(lambda _: _answer("unrelated", 5, 5))
     with _tx(sessions) as session:

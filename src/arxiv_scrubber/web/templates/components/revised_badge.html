@@ -1,0 +1,8 @@
+{#- RevisedBadge: marks a replaced paper, so an old arXiv id does not look like a new submission. entry has revised_version
+    (None = not revised) and first_submitted (the original submission month, or None). -#}
+{% macro revised_badge(entry) %}
+{% if entry.revised_version is not none %}
+<p class="revised"><span class="badge badge-revised">{% trans version=entry.revised_version %}updated version (v{{ version }}){% endtrans %}</span>
+  {% if entry.first_submitted %}{% trans month=(entry.first_submitted | format_month) %}originally submitted {{ month }}{% endtrans %}{% endif %}</p>
+{% endif %}
+{% endmacro %}

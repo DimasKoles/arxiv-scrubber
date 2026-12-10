@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from sqlalchemy import func, select
@@ -31,7 +32,7 @@ from arxiv_scrubber.adapters.store.models import (
 from arxiv_scrubber.config import AppConfig
 from arxiv_scrubber.domain.relevance import Group, Relation, place
 from arxiv_scrubber.services.judge import JudgeResult, judge
-from arxiv_scrubber.services.prompts import JUDGE_SYSTEM, judge_user
+from arxiv_scrubber.services.prompts import JUDGE_PROMPT_VERSION, JUDGE_SYSTEM, judge_user
 
 NOW = datetime(2026, 1, 2, 6, 0, tzinfo=UTC)
 STAMP = "2026-01-01T00:00:00Z"
@@ -107,8 +108,9 @@ def _entry(
     method: int = 20,
     needs_full_text: bool = False,
     reason: str = "because",
+    matched_method: str | None | Literal["omit"] = None,
 ) -> dict[str, object]:
-    return {
+    entry: dict[str, object] = {
         "id": paper_id,
         "topic": topic,
         "method": method,
@@ -116,6 +118,9 @@ def _entry(
         "reason": reason,
         "needs_full_text": needs_full_text,
     }
+    if matched_method != "omit":
+        entry["matched_method"] = matched_method
+    return entry
 
 
 def _reply(*entries: dict[str, object]) -> tuple[dict[str, object], Usage]:
@@ -194,6 +199,61 @@ def test_directly_related_and_other_groups_follow_the_relation_not_the_method(tm
 
     groups = [place(r.relation, r.topic_score, r.method_score) for r in results if r.relation is not None]
     assert groups == [Group.DIRECT, Group.OTHER, Group.NONE]
+
+
+@pytest.mark.parametrize(
+    ("named", "stored"),
+    [
+        ("low-rank adaptation", "low-rank adaptation"),
+        ("  Low-Rank ADAPTATION ", "low-rank adaptation"),
+        ("sparse attention", None),
+        ("", None),
+        (None, None),
+        ("omit", None),
+    ],
+)
+def test_the_matched_method_is_kept_only_when_it_is_a_profile_method(
+    tmp_path: Path, named: str | None, stored: str | None
+) -> None:
+    sessions = _sessions(tmp_path, papers=1)
+    llm = _model(_reply(_entry(1, "studies_method", topic=30, method=85, matched_method=named)))
+    with _tx(sessions) as session:
+        (result,) = _judge(session, llm)
+
+    assert result.matched_method == stored
+    assert len(llm.calls) == 1
+    with _tx(sessions) as session:
+        assert session.scalars(select(Judgement)).one().matched_method == stored
+
+
+def test_the_matched_method_of_a_full_text_rejudgement_is_the_one_stored(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path, papers=1)
+    llm = _model(
+        _reply(_entry(1, "studies_method", needs_full_text=True, matched_method="not a method")),
+        _reply(_entry(1, "studies_method", matched_method="LOW-RANK adaptation")),
+    )
+    with _tx(sessions) as session:
+        (result,) = _judge(session, llm)
+
+    assert result.matched_method == "low-rank adaptation"
+    with _tx(sessions) as session:
+        assert session.scalars(select(Judgement)).one().matched_method == "low-rank adaptation"
+
+
+def test_a_stored_judgement_without_the_matched_method_is_reused_as_it_is(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path, papers=1)
+    with _tx(sessions) as session:
+        _judge(session, _model(_reply(_entry(1, "studies_method", matched_method="omit"))))
+    llm = _model()
+    with _tx(sessions) as session:
+        (result,) = _judge(session, llm)
+
+    assert llm.calls == [] and result.matched_method is None
+
+
+def test_the_judge_prompt_version_is_not_bumped_for_the_matched_method() -> None:
+    assert "matched_method" in JUDGE_SYSTEM
+    assert JUDGE_PROMPT_VERSION == 2
 
 
 def test_papers_are_split_into_batches_of_the_given_size(tmp_path: Path) -> None:

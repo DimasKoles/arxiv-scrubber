@@ -10,10 +10,19 @@ from fastapi import Request, Response
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from starlette.templating import Jinja2Templates
 
-from arxiv_scrubber.i18n import format_datetime, format_money, format_number, format_relative, get_translations
+from arxiv_scrubber.i18n import (
+    format_datetime,
+    format_money,
+    format_month,
+    format_number,
+    format_relative,
+    format_usd_number,
+    get_translations,
+)
 from arxiv_scrubber.web.csrf import csrf_token_for
 from arxiv_scrubber.web.deps import is_local_development_request
 from arxiv_scrubber.web.i18n_routes import languages
+from arxiv_scrubber.web.math_text import format_math_text
 
 WEB_DIR = Path(__file__).parent
 
@@ -28,9 +37,12 @@ def build_environment() -> Environment:
     )
     environment.filters.update(
         format_datetime=format_datetime,
+        format_month=format_month,
         format_number=format_number,
+        format_usd_number=format_usd_number,
         format_money=format_money,
         format_relative=format_relative,
+        math_text=format_math_text,
     )
     cast(Any, environment).install_null_translations(newstyle=True)
     return environment

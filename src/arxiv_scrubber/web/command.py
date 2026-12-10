@@ -23,5 +23,6 @@ def run_web(arguments: argparse.Namespace) -> int:
         host=arguments.host,
         port=arguments.port,
         proxy_headers=not config.local_development,
+        access_log=False,
     )
     return 0

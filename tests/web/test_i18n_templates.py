@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import re
 from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -35,6 +37,16 @@ DATA = (
     "2611.00001",
     "boom: upstream said no",
     "2026-11-27T22:00:00Z",
+    "Fri, 27 November",
+)
+
+
+# Official arXiv category names are shown in English in every language (owner decision).
+CATEGORY_LABELS = tuple(
+    f"{entry['name']} ({entry['code']})"
+    for entry in json.loads(
+        (Path(__file__).parents[2] / "src" / "arxiv_scrubber" / "data" / "arxiv_taxonomy.json").read_text("utf-8")
+    )
 )
 
 
@@ -99,7 +111,7 @@ def _unprefixed(html: str) -> list[str]:
         text = node
         while (stripped := re.sub(rf"{MARK}[^{MARK}»]*»", "", text)) != text:  # innermost spans first: they nest
             text = stripped
-        for item in (*DATA, *DEFERRED):
+        for item in (*CATEGORY_LABELS, *DATA, *DEFERRED):
             text = text.replace(item, "")
         if any(char.isalpha() for char in text):
             bad.append(" ".join(node.split()))
@@ -256,7 +268,7 @@ def test_status_page_branches_are_translated(signed_in: TestClient, sessions: se
     page = signed_in.get("/status").text
 
     assert f"{MARK}extract draft»" in page
-    assert f"{MARK}1 job paused until the next run" in page
+    assert f"{MARK}1 job paused: {MARK}the subscription sign-in expired»; resumes Fri, 27 November, 22:00.»" in page
     assert f"{MARK}the subscription sign-in expired»" in page
     assert f"{MARK}ready in 1h12m»" in page
     assert "extract_draft" not in page
@@ -286,7 +298,7 @@ def test_claim_sources_show_labels_not_stored_identifiers(
 
 
 def test_untranslated_text_falls_back_to_english(signed_in: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.undo()  # drop the prefixing catalog: use the real uk catalog
+    monkeypatch.setattr(templating, "get_translations", lambda language: Translations())
     page = signed_in.get("/settings", cookies={"lang": "uk"})
 
     assert 'lang="uk"' in page.text

@@ -1,4 +1,5 @@
-<span id="{{ role }}-model-field">
-  <input id="{{ role }}_model" name="{{ role }}_model" type="text" value="{{ model }}" maxlength="200" required>
+{% set is_backup = backup|default(false) %}
+<span id="{{ role }}{% if is_backup %}-backup{% endif %}-model-field">
+  <input id="{{ role }}{% if is_backup %}_backup{% endif %}_model" name="{% if is_backup %}model{% else %}{{ role }}_model{% endif %}" type="text" value="{{ model }}" maxlength="200" required>
   {% if model and not evaluated %}<span class="badge">{{ _("not evaluated") }}</span>{% endif %}
 </span>

@@ -19,9 +19,18 @@ from arxiv_scrubber.domain.errors import ReviewInvalid
 from arxiv_scrubber.domain.messages import Message
 from arxiv_scrubber.domain.relevance import Group, order_key
 from arxiv_scrubber.domain.review import ReviewStatus
-from arxiv_scrubber.services.review import confirm, estimate_calls, highlights, rerun, start_estimate
+from arxiv_scrubber.services.review import (
+    category_count,
+    confirm,
+    estimate_calls,
+    free_limit_usd,
+    highlights,
+    rerun,
+    start_estimate,
+)
 from arxiv_scrubber.web.deps import get_session, require_researcher
 from arxiv_scrubber.web.messages import render_message
+from arxiv_scrubber.web.revision import original_month, replaced_paper_ids
 from arxiv_scrubber.web.status import retry_time, safe_job_error
 from arxiv_scrubber.web.templating import render, translator
 
@@ -42,6 +51,19 @@ class ReviewEntry:
     full_text_read: bool
     status: str | None
     mark: str | None
+    revised_version: int | None = None
+    first_submitted: date | None = None
+
+
+@dataclass(frozen=True)
+class ReviewProgress:
+    """The current review stage, its completed work units and the overall percent of the whole review."""
+
+    stage: str
+    percent: int = 0
+    done: int | None = None
+    total: int | None = None
+    analysed: int | None = None
 
 
 def _parse_date(value: str) -> date | None:
@@ -120,6 +142,7 @@ def _entries(session: Session, review_id: int, group: Group) -> list[ReviewEntry
         .outerjoin(Feedback, Feedback.screening_id == Screening.id)
         .where(Screening.review_id == review_id, Screening.grp == group.value)
     ).all()
+    replaced = replaced_paper_ids(session, {paper.id for _, paper, _ in rows})
     entries = [
         ReviewEntry(
             paper_id=paper.id,
@@ -132,6 +155,8 @@ def _entries(session: Session, review_id: int, group: Group) -> list[ReviewEntry
             full_text_read=bool(screening.full_text_read),
             status=_limit_label(screening.status),
             mark=mark,
+            revised_version=screening.paper_version if paper.id in replaced else None,
+            first_submitted=original_month(paper.arxiv_id) if paper.id in replaced else None,
         )
         for screening, paper, mark in rows
     ]
@@ -163,8 +188,57 @@ def _review_context(session: Session, review: Review, translations: Translations
         ),
         "entry_count": len(direct) + len(other) + len(hidden),
         "running": review.status in {ReviewStatus.ESTIMATING.value, ReviewStatus.RUNNING.value},
+        "progress": _review_progress(session, review),
         **_retry_context(session, review.id, translations),
     }
+
+
+# Share of the overall bar given to each stage: listing, judging, deep analysis.
+_LISTING_SHARE, _JUDGING_SHARE = 10, 60
+
+
+def _review_progress(session: Session, review: Review) -> ReviewProgress:
+    """Derive cheap, pollable progress from the review's existing screening rows.
+
+    One overall percent covers the whole review and never goes down: listing fills the first 10 %, judging the next
+    60 % and deep analysis the last 30 %. The stage counts are kept separately for the stage line.
+    """
+    rows = session.execute(select(Screening.status, Screening.grp).where(Screening.review_id == review.id)).all()
+    total = len(rows)
+    analysis_rows = [(status, group) for status, group in rows if group in {"direct", "other"}]
+    pending_analysis = sum(status in {"scored", "analysis_queued"} for status, _ in analysis_rows)
+    analysed = len(analysis_rows) - pending_analysis
+    if review.status == ReviewStatus.DONE.value:
+        return ReviewProgress("complete", 100, total, total, analysed)
+    remaining = _listing_categories_remaining(session, review.id)
+    if remaining:
+        categories = max(category_count(session), remaining)
+        return ReviewProgress("listing", _LISTING_SHARE * (categories - remaining) // categories)
+    ranked = sum(status == "ranked" for status, _ in rows)
+    if ranked:
+        judged = total - ranked
+        return ReviewProgress("judging", _LISTING_SHARE + _JUDGING_SHARE * judged // total, judged, total)
+    base = _LISTING_SHARE + _JUDGING_SHARE
+    if not analysis_rows:
+        return ReviewProgress("analysing", base)
+    return ReviewProgress(
+        "analysing", base + (100 - base) * analysed // len(analysis_rows), analysed, len(analysis_rows)
+    )
+
+
+def _listing_categories_remaining(session: Session, review_id: int) -> int:
+    """How many categories a queued or active worker still has to list for the review."""
+    jobs = session.scalars(
+        select(Job).where(Job.type == "review_run", Job.status.in_(("queued", "running"))).order_by(Job.id.desc())
+    )
+    for job in jobs:
+        try:
+            payload = json.loads(job.payload)
+        except (TypeError, ValueError):
+            continue
+        if payload.get("review_id") == review_id:
+            return len(payload.get("categories") or [])
+    return 0
 
 
 def _retrying_job(session: Session, review_id: int) -> Job | None:
@@ -208,6 +282,7 @@ def _estimate_page(
         show_nav=True,
         review=review,
         calls=estimate_calls(session, review),
+        free_limit=free_limit_usd(session, review),
         errors=errors or {},
         limit=limit,
         running=review.status == ReviewStatus.ESTIMATING.value,
@@ -241,10 +316,14 @@ def review_status(request: Request, review_id: int, session: Annotated[Session, 
             "review/estimate_status.html",
             review=review,
             calls=estimate_calls(session, review),
+            free_limit=free_limit_usd(session, review),
             running=review.status == "estimating",
             **_retry_context(session, review.id, translator(request)),
         )
-    return render(request, "review/status.html", **_review_context(session, review, translator(request)))
+    response = render(request, "review/status.html", **_review_context(session, review, translator(request)))
+    if review.status != ReviewStatus.RUNNING.value:
+        response.headers["HX-Refresh"] = "true"
+    return response
 
 
 @router.post("/review/{review_id}/confirm")
@@ -254,7 +333,7 @@ def confirm_review(
     session: Annotated[Session, Depends(get_session)],
     limit: Annotated[str, Form()] = "",
 ) -> Response:
-    """Confirm the displayed estimate with a positive one-off limit."""
+    """Confirm the displayed estimate; a free-only review may leave the limit empty for its safety cap."""
     review = session.get(Review, review_id)
     if review is None:
         raise HTTPException(status_code=404)

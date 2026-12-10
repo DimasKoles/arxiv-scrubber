@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
+from babel.dates import format_datetime
 from babel.support import Translations
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import func, select
@@ -28,10 +29,14 @@ from arxiv_scrubber.adapters.store.models import (
     SpendEntry,
 )
 from arxiv_scrubber.domain.budget import micros_to_usd
+from arxiv_scrubber.domain.messages import Message
 from arxiv_scrubber.domain.schedule import expected_announce_date, is_announce_day, previous_announce_date
-from arxiv_scrubber.services.budget import committed_micros
+from arxiv_scrubber.services.budget import committed_micros, free_call_count
+from arxiv_scrubber.services.connections import switches_today
+from arxiv_scrubber.services.review import uses_only_free_connections
 from arxiv_scrubber.services.schedule import late_runs, next_run_time
 from arxiv_scrubber.web.deps import get_session, require_researcher
+from arxiv_scrubber.web.messages import render_message
 from arxiv_scrubber.web.settings import load_settings
 from arxiv_scrubber.web.templating import render, translator
 
@@ -60,6 +65,24 @@ class AnnouncementLine:
     restored: bool = False
 
 
+@dataclass(frozen=True)
+class PausedGroup:
+    reason: str
+    resumes_at: datetime
+    waiting: list[str]
+
+
+@dataclass(frozen=True)
+class SwitchLine:
+    role: str
+    from_label: str
+    to_label: str | None
+    reason: str
+    at: datetime
+    resumes_at: datetime | None
+    needs_sign_in: bool
+
+
 def safe_job_error(error: str | None, translations: Translations) -> str:
     """Return a fixed user-facing reason without exposing stored exception details."""
     if error in {"ArxivUnavailable", "arXiv unavailable"}:
@@ -79,6 +102,8 @@ def format_delay(published_at: str | None, ready_at: str | None) -> str | None:
         datetime.strptime(ready_at, _TIME_FORMAT) - datetime.strptime(published_at, _TIME_FORMAT)
     ).total_seconds()
     minutes = max(0, int(seconds // 60))
+    if minutes == 0:
+        return None
     return f"{minutes // 60}h{minutes % 60:02d}m"
 
 
@@ -140,6 +165,13 @@ def _not_fetched_lines(session: Session, now: datetime, announcements: list[Anno
     return lines
 
 
+def _announcement_note(value: str | None, translations: Translations) -> str | None:
+    """Render persisted pause codes without exposing them as internal identifiers."""
+    if value in {"digest.paused.limit_reached", "digest.paused.signed_out"}:
+        return render_message(Message(value), translations)
+    return value
+
+
 def _waiting_papers(session: Session, job: Job, translations: Translations) -> str:
     """Describe the papers a paused digest job holds back: an announcement's batch or one paper."""
     payload = json.loads(job.payload)
@@ -157,7 +189,11 @@ def _waiting_papers(session: Session, job: Job, translations: Translations) -> s
             "%(count)s paper of %(category)s on %(date)s",
             "%(count)s papers of %(category)s on %(date)s",
             count or 0,
-        ) % {"count": count, "category": announcement.category, "date": announcement.announce_date}
+        ) % {
+            "count": count,
+            "category": announcement.category,
+            "date": announcement.announce_date,
+        }
     paper = session.scalar(
         select(Paper)
         .join(PaperVersion, PaperVersion.paper_id == Paper.id)
@@ -167,20 +203,22 @@ def _waiting_papers(session: Session, job: Job, translations: Translations) -> s
     return translations.gettext("one paper") if paper is None else f"{paper.arxiv_id} {paper.title}"
 
 
-def paused_lines(session: Session, translations: Translations) -> list[str]:
-    """List the paused digest jobs with their reason and the papers waiting behind each."""
-    _ = translations.gettext
-    reasons = {
-        "limit_reached": _("the model limit was reached"),
-        "signed_out": _("the subscription sign-in expired"),
-    }
+def paused_groups(session: Session, translations: Translations) -> list[PausedGroup]:
+    """Group paused digest jobs by their recorded reason and resume time."""
     jobs = session.scalars(
         select(Job).where(Job.paused_reason.is_not(None)).order_by(Job.next_run_at, Job.id).limit(_PAUSED_JOBS_SHOWN)
     )
+    grouped: dict[tuple[str, str], list[str]] = {}
+    for job in jobs:
+        reason = job.paused_reason or "signed_out"
+        grouped.setdefault((reason, job.next_run_at), []).append(_waiting_papers(session, job, translations))
     return [
-        f"{_waiting_papers(session, job, translations)} — "
-        f"{reasons.get(job.paused_reason or '', _('the model is not available'))}"
-        for job in jobs
+        PausedGroup(
+            reason=reason,
+            resumes_at=datetime.strptime(resume_at, _TIME_FORMAT).replace(tzinfo=UTC),
+            waiting=waiting,
+        )
+        for (reason, resume_at), waiting in grouped.items()
     ]
 
 
@@ -220,33 +258,89 @@ def provider_reachability(session: Session, translations: Translations) -> Reach
     return Reachability(translations.gettext("unreachable: %(reason)s") % {"reason": reason}, unreachable=True)
 
 
-def next_run_line(settings: Setting, now: datetime) -> str:
-    """Return the next run time as ``2026-01-05 05:30 Europe/Berlin`` in the researcher's time zone."""
+def next_run_line(settings: Setting, now: datetime, language: str) -> str:
+    """Return the next run in the researcher's zone and interface language."""
     local = next_run_time(settings, now).astimezone(ZoneInfo(settings.time_zone))
-    return f"{local:%Y-%m-%d %H:%M} {settings.time_zone}"
+    return format_datetime(local, format="EEE, d MMMM, HH:mm", locale=language)
 
 
 def retry_time(job: Job, settings: Setting) -> str:
-    """Format a queued retry's scheduled time in the researcher's local time."""
+    """Format a review retry's scheduled time in the researcher's local time."""
     when = datetime.strptime(job.next_run_at, _TIME_FORMAT).replace(tzinfo=UTC)
     local = when.astimezone(ZoneInfo(settings.time_zone))
     return f"{local:%Y-%m-%d %H:%M} {settings.time_zone}"
 
 
-def late_run_lines(session: Session, translations: Translations) -> list[str]:
+def status_retry_time(job: Job, settings: Setting, language: str) -> str:
+    """Format a status-page retry in local interface language and time."""
+    when = datetime.strptime(job.next_run_at, _TIME_FORMAT).replace(tzinfo=UTC)
+    local = when.astimezone(ZoneInfo(settings.time_zone))
+    return format_datetime(local, format="EEE, d MMMM, HH:mm", locale=language)
+
+
+def job_time(job: Job, settings: Setting, language: str = "en") -> str:
+    """Format a completed or failed job's recorded moment in local interface time."""
+    value = job.finished_at or job.created_at
+    when = datetime.strptime(value, _TIME_FORMAT).replace(tzinfo=UTC)
+    return format_datetime(when, format="EEE, d MMMM, HH:mm", tzinfo=ZoneInfo(settings.time_zone), locale=language)
+
+
+def late_run_lines(session: Session, translations: Translations, settings: Setting, language: str) -> list[str]:
     """Describe each recent run that started more than five minutes after its run time."""
     return [
         translations.gettext("run due %(due)s started %(started)s")
-        % {"due": job.scheduled_for, "started": job.locked_at}
+        % {
+            "due": format_datetime(
+                datetime.strptime(job.scheduled_for or "", _TIME_FORMAT).replace(tzinfo=UTC),
+                format="EEE, d MMMM, HH:mm",
+                tzinfo=ZoneInfo(settings.time_zone),
+                locale=language,
+            ),
+            "started": format_datetime(
+                datetime.strptime(job.locked_at or "", _TIME_FORMAT).replace(tzinfo=UTC),
+                format="EEE, d MMMM, HH:mm",
+                tzinfo=ZoneInfo(settings.time_zone),
+                locale=language,
+            ),
+        }
         for job in late_runs(session)
     ]
+
+
+def switch_lines(session: Session, today: str) -> list[SwitchLine]:
+    """Resolve today's stored switch ids to the labels safe to show on the status page."""
+    result: list[SwitchLine] = []
+    for switch in switches_today(session, today):
+        source = session.get(AIConnection, switch.from_connection_id)
+        destination = session.get(AIConnection, switch.to_connection_id) if switch.to_connection_id else None
+        if source is None:
+            continue
+        result.append(
+            SwitchLine(
+                switch.role,
+                source.label,
+                destination.label if destination is not None else None,
+                switch.reason,
+                datetime.strptime(switch.at, _TIME_FORMAT).replace(tzinfo=UTC),
+                (
+                    datetime.strptime(source.unavailable_until, _TIME_FORMAT).replace(tzinfo=UTC)
+                    if source.unavailable_until and not source.unavailable_until.startswith("9999-")
+                    else None
+                ),
+                bool(source.unavailable_until and source.unavailable_until.startswith("9999-")),
+            )
+        )
+    return result
 
 
 @router.get("/status")
 def status_page(request: Request, session: Annotated[Session, Depends(get_session)]) -> Response:
     """Show what the system did: announcements, spend, reachability and dead-lettered jobs."""
     settings = load_settings(session)
-    today = datetime.now(UTC).date().isoformat()
+    language = getattr(request.state, "lang", "en")
+    now = datetime.now(UTC)
+    ledger_today = now.date().isoformat()
+    switches_today = now.astimezone(ZoneInfo(settings.time_zone)).date().isoformat()
     translations = translator(request)
     arxiv = arxiv_reachability(session, translations)
     provider = provider_reachability(session, translations)
@@ -274,21 +368,31 @@ def status_page(request: Request, session: Annotated[Session, Depends(get_sessio
             )
             if state.unreachable
         ],
-        paused_lines=paused_lines(session, translations),
+        paused_groups=paused_groups(session, translations),
         paused_jobs=session.scalar(select(func.count()).select_from(Job).where(Job.paused_reason.is_not(None))) or 0,
-        announcements=_announcement_lines(session, datetime.now(UTC)),
-        spent_usd=f"{micros_to_usd(committed_micros(session, today)):.2f}",
-        budget_usd=f"{micros_to_usd(settings.daily_budget_micros):.2f}",
+        announcements=_announcement_lines(session, now),
+        spent_usd=micros_to_usd(committed_micros(session, ledger_today)),
+        budget_usd=micros_to_usd(settings.daily_budget_micros),
+        free_only=uses_only_free_connections(session),
+        free_requests=free_call_count(session, ledger_today),
         arxiv=arxiv.text,
         provider=provider.text,
         needs_connection=(
             session.scalar(select(AIConnection.id).limit(1)) is None
             and provider.text == translations.gettext("unknown")
         ),
-        next_run=next_run_line(settings, datetime.now(UTC)),
-        late_runs=late_run_lines(session, translations),
+        next_run=next_run_line(settings, now, language),
+        late_runs=late_run_lines(session, translations, settings, language),
         failed_jobs=failed_jobs,
         retrying_jobs=retrying_jobs,
-        retry_time=lambda job: retry_time(job, settings),
+        retry_time=lambda job: status_retry_time(job, settings, language),
+        job_time=lambda job: job_time(job, settings, language),
         safe_job_error=lambda error: safe_job_error(error, translations),
+        switches=switch_lines(session, switches_today),
+        switch_time=lambda switch: format_datetime(
+            switch.at, format="HH:mm", tzinfo=ZoneInfo(settings.time_zone), locale=language
+        ),
+        switch_resume_time=lambda switch: format_datetime(
+            switch.resumes_at, format="HH:mm", tzinfo=ZoneInfo(settings.time_zone), locale=language
+        ),
     )

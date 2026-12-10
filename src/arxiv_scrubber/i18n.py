@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import calendar
+from datetime import UTC, date, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -9,13 +11,29 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from babel import Locale
 from babel.dates import format_datetime as babel_format_datetime
-from babel.dates import format_timedelta
+from babel.dates import format_skeleton, format_timedelta
 from babel.numbers import format_currency, format_decimal
 from babel.support import Translations
 from jinja2 import pass_context
 
 SUPPORTED = ("en", "uk", "ru")
 _LOCALES_DIR = Path(__file__).parent / "locales"
+
+
+def researcher_today(time_zone: str, now: datetime | None = None) -> date:
+    """Return today's date in the researcher's time zone, falling back to UTC for an unknown zone."""
+    try:
+        zone = ZoneInfo(time_zone)
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = ZoneInfo("UTC")
+    return (now or datetime.now(UTC)).astimezone(zone).date()
+
+
+def month_bounds(today: date) -> tuple[date, date]:
+    """Return the first and last day of the calendar month containing ``today``."""
+    first = today.replace(day=1)
+    last = first.replace(day=calendar.monthrange(today.year, today.month)[1])
+    return first, last
 
 
 def is_supported(language: str | None) -> bool:
@@ -60,9 +78,21 @@ def format_datetime(context: Any, value: Any, format: str = "medium") -> str:  #
 
 
 @pass_context
+def format_month(context: Any, value: date) -> str:
+    """Format a date as month and year using the interface locale."""
+    return format_skeleton("yMMMM", value, locale=_locale(context))
+
+
+@pass_context
 def format_number(context: Any, value: Any) -> str:
     """Format a decimal value using the interface locale."""
     return format_decimal(value, locale=_locale(context))
+
+
+@pass_context
+def format_usd_number(context: Any, value: Any) -> str:
+    """Format a USD amount with two locale-aware decimal places for paired budget values."""
+    return format_decimal(value, format="# ,##0.00".replace(" ", ""), locale=_locale(context))
 
 
 @pass_context

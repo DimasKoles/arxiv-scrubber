@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import json
+
 from fastapi.testclient import TestClient
-from sqlalchemy import event
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from arxiv_scrubber.adapters.store.models import Announcement, Paper, Screening
+from arxiv_scrubber.adapters.store.models import Announcement, Job, Paper, PaperVersion, Screening
+
+from .web_helpers import csrf_from
 
 STAMP = "2026-11-27T21:00:00Z"
 
@@ -81,6 +85,12 @@ def test_digest_orders_scored_entries_before_mapped_rankings_and_deduplicates_pa
     assert "https://arxiv.org/abs/2611.00001" in response.text
 
 
+def test_digest_returns_not_found_for_an_invalid_announcement_day(signed_in: TestClient) -> None:
+    response = signed_in.get("/digest/not-a-date")
+
+    assert response.status_code == 404
+
+
 def test_digest_shows_processing_and_unavailable_and_no_announcement_states(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
@@ -103,6 +113,33 @@ def test_digest_shows_processing_and_unavailable_and_no_announcement_states(
     assert "arXiv unavailable, will retry" in unavailable.text
     assert "No announcement today" in no_announcement.text
     assert "No announcement today" in absent_day.text
+
+
+def test_digest_explains_a_paused_day_and_links_to_status(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    with sessions.begin() as session:
+        announcement = _announcement("2026-11-25", status="processing")
+        session.add(announcement)
+        session.flush()
+        session.add(
+            Job(
+                type="screen",
+                payload=json.dumps({"announcement_id": announcement.id}),
+                status="queued",
+                attempts=0,
+                max_attempts=5,
+                next_run_at="2026-11-26T07:30:00Z",
+                paused_reason="limit_reached",
+                created_at=STAMP,
+            )
+        )
+
+    response = signed_in.get("/digest/2026-11-25")
+
+    assert "Paused: the model limit was reached; continues at" in response.text
+    assert "Today's announcement is being processed" not in response.text
+    assert 'href="/status"' in response.text
 
 
 def test_digest_marks_days_restored_from_the_export_api(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
@@ -136,19 +173,18 @@ def test_digest_marks_both_budget_limited_states(signed_in: TestClient, sessions
     assert "screened only — budget reached" in response.text
 
 
-def test_home_redirects_to_latest_digest_or_shows_profile_empty_state(
+def test_home_shows_onboarding_steps_before_onboarding_and_the_menu_digest_leads_to_the_latest_digest(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
     empty = signed_in.get("/")
     assert empty.status_code == 200
     assert "Build your research profile" in empty.text
+    assert signed_in.get("/digest").headers["location"] == "/"
 
     with sessions.begin() as session:
         session.add(_announcement("2026-11-27"))
 
-    latest = signed_in.get("/")
-    assert latest.status_code == 303
-    assert latest.headers["location"] == "/digest/2026-11-27"
+    assert signed_in.get("/digest").headers["location"] == "/digest/2026-11-27"
 
 
 def test_digest_uses_a_constant_number_of_queries_for_500_entries(
@@ -244,8 +280,8 @@ def test_digest_renders_two_groups_with_both_scores_and_a_collapsed_rest(
     assert text.index("Earlier scoring") < text.index("Paper 6") < rest
     for title in ("Paper 4", "Paper 5"):
         assert text.index(title) > rest
-    assert "Topic 95 · Method 40" in text
-    assert "Topic 30 · Method 85" in text
+    assert "Topic 95/100 · Method 40/100" in text
+    assert "Topic 30/100 · Method 85/100" in text
     assert "Direct stronger." in text
     assert "Method fit." in text
     assert "ranked only — budget reached" in text
@@ -281,7 +317,7 @@ def test_digest_without_placed_papers_opens_the_rest_and_marks_both_groups_empty
     assert '<details class="group group-none" open>' in text
     assert "Not relevant (2)" in text
     assert "Earlier scoring" not in text
-    assert "Topic 40 · Method 10" in text
+    assert "Topic 40/100 · Method 10/100" in text
     assert "Paper 2" in text
 
 
@@ -307,8 +343,8 @@ def test_digest_lists_rows_scored_before_two_axis_judging_in_their_own_section_a
 
     earlier, rest = text.index("Earlier scoring"), text.index("Not relevant (1)")
     assert earlier < text.index("Paper 3") < text.index("Paper 1") < rest < text.index("Paper 2")
-    assert ">95<" in text
-    assert ">90<" in text
+    assert ">95/100<" in text
+    assert ">90/100<" in text
     assert "analysed" in text
     assert '<details class="group group-none">' in text
 
@@ -391,3 +427,50 @@ def test_digest_prefers_the_model_scored_row_of_a_paper_over_a_ranked_only_one(
 
     assert text.index("Paper 1") < text.index("Paper 2")
     assert text.count("Paper 1") == 1
+
+
+def test_digest_card_of_a_failed_analysis_shows_the_reason_and_retries(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    with sessions.begin() as session:
+        announcement = _announcement("2026-11-27")
+        paper = _paper(1)
+        session.add_all((announcement, paper))
+        session.flush()
+        failed = _screening(paper.id, announcement.id, score=95, similarity=0.7, status="analysis_failed")
+        failed.failure_reason = "reply_schema_mismatch"
+        version = PaperVersion(paper_id=paper.id, version=1, created_at=STAMP)
+        session.add_all((failed, version))
+        session.flush()
+        paper_id, version_id = paper.id, version.id
+
+    page = signed_in.get("/digest/2026-11-27")
+
+    assert "The model returned a reply in the wrong format." in page.text
+    assert "Retry analysis" in page.text
+    assert f'hx-post="/papers/{paper_id}/reanalyse"' in page.text
+
+    token = csrf_from(signed_in, "/digest/2026-11-27")
+    queued = signed_in.post(f"/papers/{paper_id}/reanalyse", data={"csrf_token": token})
+
+    assert queued.status_code == 200 and "Analysis queued" in queued.text
+    with sessions() as session:
+        job = session.scalars(select(Job).where(Job.type == "analyse_paper")).one()
+        assert job.payload == f'{{"paper_version_id":{version_id},"screening_id":1}}'
+        screening = session.scalars(select(Screening)).one()
+        assert screening.status == "analysis_queued"
+
+
+def test_digest_card_of_an_old_failed_analysis_without_a_reason_still_offers_a_retry(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    with sessions.begin() as session:
+        announcement = _announcement("2026-11-27")
+        paper = _paper(1)
+        session.add_all((announcement, paper))
+        session.flush()
+        session.add(_screening(paper.id, announcement.id, score=95, similarity=0.7, status="analysis_failed"))
+
+    page = signed_in.get("/digest/2026-11-27")
+
+    assert "The analysis failed." in page.text and "Retry analysis" in page.text

@@ -195,11 +195,14 @@ JUDGE_SYSTEM = (
     "applies_method_elsewhere: the paper only applies a listed method to a different problem. "
     "unrelated: none of the above. "
     "Give a reason of at most 300 characters. "
+    "Set matched_method to the exact phrase of the listed method the paper studies or develops, "
+    "copied unchanged from the list of research methods, or to null when it matches none of them. "
     "Set needs_full_text to true only when the title and abstract cannot settle the relation; "
     "when the full text is already given, set it to false. "
     'Reply with JSON only: {"papers": [{"id": <integer id from the list>, "topic": <integer 0-100>, '
     '"method": <integer 0-100>, "relation": "same_problem|studies_method|applies_method_elsewhere|'
-    'neighbouring_topic|unrelated", "reason": "<at most 300 characters>", "needs_full_text": <true|false>}]}. '
+    'neighbouring_topic|unrelated", "reason": "<at most 300 characters>", "needs_full_text": <true|false>, '
+    '"matched_method": "<exact method phrase from the list>|null"}]}. '
     "Return every paper exactly once."
 )
 

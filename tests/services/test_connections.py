@@ -15,7 +15,15 @@ from sqlalchemy.orm import Session, sessionmaker
 from arxiv_scrubber.adapters.llm.client import ProviderUnavailable
 from arxiv_scrubber.adapters.store.db import make_engine, session_factory, utcnow_iso
 from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME, run_migrations
-from arxiv_scrubber.adapters.store.models import AIConnection, Job, RoleBinding, Setting, SpendEntry
+from arxiv_scrubber.adapters.store.models import (
+    AIConnection,
+    Job,
+    RoleBackup,
+    RoleBinding,
+    RoleSwitch,
+    Setting,
+    SpendEntry,
+)
 from arxiv_scrubber.cli_runner.client import RunnerError
 from arxiv_scrubber.config import AppConfig
 from arxiv_scrubber.domain.errors import ConnectionInvalid
@@ -387,6 +395,23 @@ def test_delete_is_refused_while_a_role_uses_the_connection(tmp_path: Path) -> N
         assert session.get(AIConnection, spare.id) is None
 
 
+def test_delete_removes_its_switch_history_before_deleting_the_connection(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions() as session:
+        connection = _new(session, "openrouter")
+        session.add(
+            RoleSwitch(
+                role="reading", from_connection_id=connection.id, to_connection_id=None, reason="quota", at="now"
+            )
+        )
+        session.commit()
+
+        connections.delete(session, connection.id)
+
+        assert session.get(AIConnection, connection.id) is None
+        assert list(session.scalars(select(RoleSwitch))) == []
+
+
 LATER = "2999-01-01T00:00:00Z"
 
 
@@ -456,11 +481,12 @@ def test_binding_a_missing_role_to_a_working_connection_resumes_the_paused_jobs(
         assert screen.paused_reason is None and before <= screen.next_run_at <= utcnow_iso()
 
 
-def test_default_roles_from_a_new_connection_resume_paused_digest_work(tmp_path: Path) -> None:
+def test_default_roles_from_a_first_connection_resume_jobs_paused_without_a_connection(tmp_path: Path) -> None:
     sessions = _sessions(tmp_path)
     with sessions() as session:
         connection = _new(session, "openrouter")
         screen = _paused_job(session, "screen")
+        screen.paused_reason = "signed_out"
         session.commit()
         before = utcnow_iso()
 
@@ -483,3 +509,75 @@ def test_default_roles_skip_an_overlong_compatible_model_id(tmp_path: Path) -> N
 
         assert result.ok
         assert session.scalars(select(RoleBinding)).all() == []
+
+
+def test_successful_backup_test_clears_unavailability_and_resumes_paused_work(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions() as session:
+        primary, backup = _new(session, "openrouter"), _new(session, "openrouter")
+        backup.unavailable_until = "9999-12-31T00:00:00Z"
+        session.add_all(
+            [
+                RoleBinding(role="judging", connection_id=primary.id, model="m", evaluated=0),
+                RoleBackup(role="judging", position=1, connection_id=backup.id, model="backup", allow_paid=0),
+            ]
+        )
+        screen = _paused_job(session, "screen")
+        session.commit()
+
+        result = connections.test(session, backup.id, client=_provider(models=_openrouter_models()))
+
+        assert result.ok
+        assert backup.unavailable_until is None
+        assert screen.paused_reason is None and screen.next_run_at != LATER
+
+
+def test_role_chain_and_backup_edits_keep_positions_and_paid_opt_in(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions() as session:
+        primary, first, second = _new(session, "openrouter"), _new(session, "openrouter"), _new(session, "openrouter")
+        session.add(RoleBinding(role="judging", connection_id=primary.id, model="primary", evaluated=0))
+        session.commit()
+        connections.add_backup(session, "judging", first.id, " first ", allow_paid=True)
+        connections.add_backup(session, "judging", second.id, "second")
+
+        assert [(item[0].id, item[1], item[2], item[3]) for item in connections.role_chain(session, "judging")] == [
+            (primary.id, "primary", True, None),
+            (first.id, "first", True, 1),
+            (second.id, "second", False, 2),
+        ]
+        connections.move_backup(session, "judging", 2, -1)
+        connections.remove_backup(session, "judging", 1)
+
+        assert [(item[0].id, item[3]) for item in connections.role_chain(session, "judging")] == [
+            (primary.id, None),
+            (first.id, 1),
+        ]
+
+
+def test_switches_today_uses_the_researchers_local_day(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions() as session:
+        connection = _new(session, "openrouter")
+        session.get(Setting, 1).time_zone = "America/Los_Angeles"  # type: ignore[union-attr]
+        session.add_all(
+            [
+                RoleSwitch(
+                    role="judging",
+                    from_connection_id=connection.id,
+                    to_connection_id=None,
+                    reason="quota",
+                    at="2026-01-02T07:59:59Z",
+                ),
+                RoleSwitch(
+                    role="judging",
+                    from_connection_id=connection.id,
+                    to_connection_id=None,
+                    reason="quota",
+                    at="2026-01-02T08:00:00Z",
+                ),
+            ]
+        )
+        session.commit()
+
+        assert [item.at for item in connections.switches_today(session, "2026-01-01")] == ["2026-01-02T07:59:59Z"]

@@ -89,7 +89,7 @@ def test_gemini_is_priced_from_its_table_without_asking_the_provider() -> None:
         (402, "Payment Required", "credit"),
         (429, '{"error":{"code":"insufficient_quota"}}', "credit"),
         (400, '{"error":{"message":"Your credit balance is too low"}}', "credit"),
-        (429, '{"error":{"status":"RESOURCE_EXHAUSTED","message":"You exceeded your current quota"}}', "quota"),
+        (429, '{"error":{"status":"RESOURCE_EXHAUSTED","message":"You exceeded your daily quota"}}', "quota"),
         (429, "Rate limit exceeded: free-models-per-day", "quota"),
     ],
 )
@@ -124,6 +124,23 @@ def test_plain_rate_limit_stays_provider_unavailable_after_retries() -> None:
     assert not isinstance(error.value, LimitReached)
     assert error.value.status_code == 429
     assert len(calls) == 3
+
+
+def test_daily_quota_pauses_even_when_the_provider_includes_a_retry_hint() -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return httpx.Response(
+            429,
+            headers={"Retry-After": "4"},
+            text="Rate limit exceeded: free-models-per-day",
+        )
+
+    with pytest.raises(LimitReached):
+        _call(_chat(httpx.MockTransport(handler)))
+
+    assert len(calls) == 1
 
 
 def test_list_models_strips_the_models_prefix() -> None:

@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Callable
+from html.parser import HTMLParser
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import create_engine, select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
-from arxiv_scrubber.adapters.store.models import AIConnection, RoleBinding
+from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME
+from arxiv_scrubber.adapters.store.models import AIConnection, RoleBackup, RoleBinding, SpendEntry
 from arxiv_scrubber.cli_runner.client import DeviceCode
+from arxiv_scrubber.config import AppConfig
 from arxiv_scrubber.web.connections import CARD_ORDER, cli_runner_client, provider_client
 
 from .web_helpers import csrf_from
@@ -20,6 +26,24 @@ KEY = "sk-wizard-key-1234"
 HAIKU = "anthropic/claude-haiku-5.5"
 TERRA = "openai/gpt-6.1-terra"
 RAW = "raw-provider-text-that-must-not-show"
+
+
+class _FormNesting(HTMLParser):
+    """Record whether a rendered page contains invalid nested forms."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.depth = 0
+        self.nested = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "form":
+            self.nested |= self.depth > 0
+            self.depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "form":
+            self.depth -= 1
 
 
 def _provider(
@@ -64,6 +88,70 @@ def _connections(sessions: sessionmaker[Session]) -> list[AIConnection]:
         rows = list(session.scalars(select(AIConnection).order_by(AIConnection.id)))
         session.expunge_all()
         return rows
+
+
+def test_add_connection_waits_for_a_brief_worker_write_lock(signed_in: TestClient, config: AppConfig) -> None:
+    """A worker write on the shared SQLite file does not turn a save into a 500."""
+    database_path = config.data_dir / DATABASE_FILENAME
+    worker_engine = create_engine(f"sqlite:///{database_path}")
+    worker_sessions = sessionmaker(worker_engine)
+    lock_held = threading.Event()
+
+    def hold_write_lock() -> None:
+        with worker_sessions() as worker_session:
+            worker_session.execute(text("BEGIN IMMEDIATE"))
+            lock_held.set()
+            time.sleep(0.1)
+            worker_session.rollback()
+
+    worker = threading.Thread(target=hold_write_lock)
+    worker.start()
+    assert lock_held.wait(timeout=1)
+    try:
+        _use(signed_in, _provider())
+        response = _add(signed_in)
+    finally:
+        worker.join(timeout=1)
+        worker_engine.dispose()
+
+    assert not worker.is_alive()
+    assert response.status_code == 200
+    assert "It works." in response.text
+
+
+def test_add_connection_returns_a_retry_message_when_the_database_lock_times_out(
+    signed_in: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An exhausted SQLite busy timeout stays a recoverable form error."""
+    from arxiv_scrubber.services import connections as service
+
+    def locked(*_: object, **__: object) -> AIConnection:
+        raise OperationalError("INSERT", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(service, "create", locked)
+
+    response = _add(signed_in)
+
+    assert response.status_code == 503
+    assert "The database is busy. Please try again." in response.text
+
+
+def test_add_connection_returns_a_retry_message_when_post_create_commit_is_locked(
+    signed_in: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lock after the initial save remains a recoverable form error."""
+    from arxiv_scrubber.services import connections as service
+
+    def locked(*_: object, **__: object) -> None:
+        raise OperationalError("COMMIT", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(service, "bind_defaults", locked)
+    _use(signed_in, _provider())
+
+    response = _add(signed_in)
+
+    assert response.status_code == 503
+    assert "The database is busy. Please try again." in response.text
 
 
 def _bindings(sessions: sessionmaker[Session]) -> dict[str, tuple[int, str, int]]:
@@ -270,6 +358,8 @@ def test_each_card_opens_numbered_steps_with_key_link_cost_limits_and_data_polic
         assert fragment in text
     assert "Cost" in text and "Limits" in text and "Your data" in text
     assert 'name="api_key"' in text and ">Test<" in text
+    assert "data-submit-progress" in text and "disabled = true" in text
+    assert '<progress aria-label="Test"></progress>' in text
     assert ('name="base_url"' in text) == (preset == "compatible")
 
 
@@ -339,6 +429,43 @@ def test_a_free_connection_is_reported_as_free(signed_in: TestClient) -> None:
     text = _add(signed_in, "openrouter_free").text
 
     assert "Calls through this connection are free." in text
+
+
+def test_connection_list_shows_the_request_count_for_a_free_connection(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    with sessions.begin() as session:
+        connection = AIConnection(
+            kind="api",
+            preset="openrouter_free",
+            label="Free key",
+            base_url=None,
+            api_key=KEY,
+            cost_class="free",
+            status="working",
+            last_error=None,
+            tested_at=None,
+            created_at="2026-11-29T00:00:00Z",
+        )
+        session.add(connection)
+        session.flush()
+        session.add(
+            SpendEntry(
+                day="2026-11-29",
+                stage="screen",
+                job_id=None,
+                connection_id=connection.id,
+                model="m",
+                cost_class="free",
+                reserved_micros=0,
+                actual_micros=0,
+                status="settled",
+                created_at="2026-11-29T00:00:00Z",
+                settled_at="2026-11-29T00:00:01Z",
+            )
+        )
+
+    assert "free · 1 request" in signed_in.get("/connections").text
 
 
 def test_the_gemini_key_is_counted_as_a_safety_cap(signed_in: TestClient) -> None:
@@ -491,6 +618,86 @@ def test_roles_page_shows_the_bound_models_prefilled_with_defaults_and_saves_cha
         "judging": (connection.id, TERRA, 1),
     }
     assert "not evaluated" in response.text
+
+
+def test_roles_page_adds_reorders_and_removes_backups(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in)
+    _add(signed_in)
+    first, second = _connections(sessions)
+    token = csrf_from(signed_in, "/connections/roles")
+    added = signed_in.post(
+        "/connections/roles/reading/backups",
+        data={"csrf_token": token, "connection": str(second.id), "model": "backup-model"},
+    )
+    assert added.status_code == 200 and "backup-model" in added.text
+    moved = signed_in.post("/connections/roles/reading/backups/1/move", data={"csrf_token": token, "direction": "up"})
+    assert moved.status_code == 200
+    removed = signed_in.post("/connections/roles/reading/backups/1/remove", data={"csrf_token": token})
+    assert removed.status_code == 200
+    with sessions() as session:
+        assert list(session.scalars(select(RoleBackup))) == []
+
+
+def test_roles_page_has_no_nested_backup_forms(signed_in: TestClient) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in)
+
+    parser = _FormNesting()
+    parser.feed(signed_in.get("/connections/roles").text)
+
+    assert not parser.nested
+
+
+def test_backup_paid_checkbox_is_only_shown_for_priced_connections(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in)
+    [connection] = _connections(sessions)
+    with sessions.begin() as session:
+        session.get(AIConnection, connection.id).cost_class = "free"  # type: ignore[union-attr]
+    assert "Allow paid calls" not in signed_in.get("/connections/roles").text
+    with sessions.begin() as session:
+        session.get(AIConnection, connection.id).cost_class = "priced"  # type: ignore[union-attr]
+    assert "Allow paid calls" in signed_in.get("/connections/roles").text
+    with sessions.begin() as session:
+        session.get(AIConnection, connection.id).cost_class = None  # type: ignore[union-attr]
+    assert "Allow paid calls" in signed_in.get("/connections/roles").text
+    added = signed_in.post(
+        "/connections/roles/reading/backups",
+        data={
+            "csrf_token": csrf_from(signed_in, "/connections/roles"),
+            "connection": str(connection.id),
+            "model": "backup-model",
+            "allow_paid": "yes",
+        },
+    )
+    assert added.status_code == 200
+    with sessions() as session:
+        assert session.scalar(select(RoleBackup.allow_paid)) == 1
+
+
+def test_connections_page_shows_out_until(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in)
+    with sessions.begin() as session:
+        session.scalar(select(AIConnection)).unavailable_until = "9999-12-31T12:34:00Z"  # type: ignore[union-attr]
+    assert "Out until 12:34" in signed_in.get("/connections").text
+
+
+def test_connections_page_shows_sign_in_again_for_a_signed_out_connection(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in)
+    with sessions.begin() as session:
+        session.scalar(select(AIConnection)).unavailable_until = "9999-12-31T00:00:00Z"  # type: ignore[union-attr]
+
+    page = signed_in.get("/connections").text
+
+    assert "Sign in again" in page
+    assert "Out until 00:00" not in page
 
 
 def test_defaults_of_a_not_evaluated_preset_carry_the_tag_and_follow_the_chosen_connection(

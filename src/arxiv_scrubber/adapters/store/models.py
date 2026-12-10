@@ -37,6 +37,7 @@ class Setting(Base):
     run_times: Mapped[str] = mapped_column(Text, server_default='["05:30"]')
     time_zone: Mapped[str] = mapped_column(Text, server_default="UTC")
     explanations_follow_ui: Mapped[int] = mapped_column(Integer, server_default="0")
+    categories_synced_at: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[str] = mapped_column(Text)
 
 
@@ -52,6 +53,7 @@ class AIConnection(Base):
     status: Mapped[str] = mapped_column(Text)
     last_error: Mapped[str | None] = mapped_column(Text)
     tested_at: Mapped[str | None] = mapped_column(Text)
+    unavailable_until: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[str] = mapped_column(Text)
 
 
@@ -61,6 +63,25 @@ class RoleBinding(Base):
     connection_id: Mapped[int] = mapped_column(ForeignKey("ai_connections.id"))
     model: Mapped[str] = mapped_column(Text)
     evaluated: Mapped[int] = mapped_column(Integer)
+
+
+class RoleBackup(Base):
+    __tablename__ = "role_backups"
+    role: Mapped[str] = mapped_column(Text, primary_key=True)
+    position: Mapped[int] = mapped_column(Integer, primary_key=True)
+    connection_id: Mapped[int] = mapped_column(ForeignKey("ai_connections.id"))
+    model: Mapped[str] = mapped_column(Text)
+    allow_paid: Mapped[int] = mapped_column(Integer)
+
+
+class RoleSwitch(Base):
+    __tablename__ = "role_switches"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    role: Mapped[str] = mapped_column(Text)
+    from_connection_id: Mapped[int] = mapped_column(ForeignKey("ai_connections.id"))
+    to_connection_id: Mapped[int | None] = mapped_column(ForeignKey("ai_connections.id"))
+    reason: Mapped[str] = mapped_column(Text)
+    at: Mapped[str] = mapped_column(Text)
 
 
 class SigninAttempt(Base):
@@ -74,6 +95,16 @@ class ProfileCategory(Base):
     __tablename__ = "profile_categories"
     category: Mapped[str] = mapped_column(Text, primary_key=True)
     created_at: Mapped[str] = mapped_column(Text)
+
+
+class ArxivCategory(Base):
+    __tablename__ = "arxiv_categories"
+    code: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+    group_name: Mapped[str] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(Text)
+    listed: Mapped[int] = mapped_column(Integer, server_default="1")
+    updated_at: Mapped[str] = mapped_column(Text)
 
 
 class ProfileTopic(Base):
@@ -196,8 +227,13 @@ class Screening(Base):
     relation: Mapped[str | None] = mapped_column(Text)
     grp: Mapped[str | None] = mapped_column(Text)
     reason: Mapped[str | None] = mapped_column(Text)
+    # Profile method the paper developed, recorded at screening; null on rows made before it was recorded.
+    matched_method: Mapped[str | None] = mapped_column(Text)
     full_text_read: Mapped[int] = mapped_column(Integer, server_default="0")
     status: Mapped[str] = mapped_column(Text)
+    # Category of the last analysis failure (reply_*, provider_unavailable, text_unavailable, other); set only with
+    # status analysis_failed.
+    failure_reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[str] = mapped_column(Text)
     updated_at: Mapped[str] = mapped_column(Text)
 
@@ -210,6 +246,7 @@ class Judgement(Base):
     method_score: Mapped[int] = mapped_column(Integer)
     relation: Mapped[str] = mapped_column(Text)
     reason: Mapped[str] = mapped_column(Text)
+    matched_method: Mapped[str | None] = mapped_column(Text)
     full_text_read: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[str] = mapped_column(Text)
 

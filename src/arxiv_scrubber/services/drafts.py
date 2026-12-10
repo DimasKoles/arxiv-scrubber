@@ -171,7 +171,7 @@ def extract_draft(session: Session, draft_id: int, *, llm: Any, job_id: int | No
         return
 
     settings = session.get(Setting, 1)
-    selection = model_for(session, "extract") if llm is None else None
+    selection = model_for(session, "extract", draft_id=draft_id) if llm is None else None
     llm = selection.llm if selection is not None else llm
     model = selection.model if selection is not None else settings.model_extract if settings is not None else None
     if llm is None or model is None:
@@ -189,6 +189,7 @@ def extract_draft(session: Session, draft_id: int, *, llm: Any, job_id: int | No
             max_tokens=_MAX_TOKENS,
             connection_id=selection.connection.id if selection is not None else None,
             cost_class=(selection.connection.cost_class if selection is not None else None) or "priced",
+            draft_id=draft_id,
         )
     except (PriceUnknown, ProviderUnavailable) as error:
         raise DraftUnavailable("extraction model unavailable") from error

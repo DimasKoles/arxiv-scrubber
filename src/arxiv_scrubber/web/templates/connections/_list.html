@@ -5,8 +5,8 @@
     <thead><tr><th>{{ _("Name") }}</th><th>{{ _("Option") }}</th><th>{{ _("Key") }}</th><th>{{ _("State") }}</th><th>{{ _("Cost") }}</th><th></th></tr></thead>
     <tbody>{% for line in lines %}<tr>
       <td data-label="{{ _("Name") }}">{{ line.label }}</td><td data-label="{{ _("Option") }}">{{ line.title }}</td><td data-label="{{ _("Key") }}">{{ line.masked_key }}</td>
-      <td data-label="{{ _("State") }}">{{ _("works") if line.status == "working" else (_("not working") if line.status == "failing" else _("not tested")) }}</td>
-      <td data-label="{{ _("Cost") }}">{{ _("free") if line.cost_class == "free" else (_("free key (counted as a safety cap)") if line.preset == "gemini" else (_("costs money") if line.cost_class == "priced" else (_("subscription") if line.cost_class == "subscription" else ""))) }}</td>
+      <td data-label="{{ _("State") }}">{% if line.signed_out %}{{ _("Sign in again") }}{% elif line.unavailable %}{{ _("Out until %(when)s", when=line.unavailable_at|format_datetime("HH:mm")) }}{% else %}{{ _("works") if line.status == "working" else (_("not working") if line.status == "failing" else _("not tested")) }}{% endif %}</td>
+      <td data-label="{{ _("Cost") }}">{% if line.cost_class == "free" %}{% trans count=line.request_count %}free · {{ count }} request{% pluralize %}free · {{ count }} requests{% endtrans %}{% else %}{{ _("free key (counted as a safety cap)") if line.preset == "gemini" else (_("costs money") if line.cost_class == "priced" else (_("subscription") if line.cost_class == "subscription" else "")) }}{% endif %}</td>
       <td class="connection-actions"><form method="post" action="/connections/{{ line.id }}/test" hx-post="/connections/{{ line.id }}/test" hx-target="#popup" hx-swap="innerHTML" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">{{ _("Test again") }}</button></form><form method="post" action="/connections/{{ line.id }}/delete" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">{{ _("Delete") }}</button></form></td>
     </tr>{% endfor %}</tbody>
   </table>

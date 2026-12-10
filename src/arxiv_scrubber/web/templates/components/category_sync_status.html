@@ -1,0 +1,4 @@
+{#- "Last updated" line of the category list; oob lets an HTMX response refresh it on the profile page in place. -#}
+{% macro sync_status(synced_at, oob=false) %}
+<span id="category-sync-status"{% if oob %} hx-swap-oob="true"{% endif %}>{% if synced_at %}{{ _("Category list last updated from arXiv:") }} {{ synced_at|format_datetime }}{% else %}{{ _("The category list is the bundled arXiv snapshot; it has not been updated from arXiv yet.") }}{% endif %}</span>
+{% endmacro %}

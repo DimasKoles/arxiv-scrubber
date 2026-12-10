@@ -1,0 +1,23 @@
+{#- What a category-list update would change, with the explicit apply form; shared by the full page and the profile-page panel. -#}
+{% macro sync_diff(diff, used, payload, csrf_token) %}
+{% if diff.added %}
+<h2>{{ _("New categories") }} ({{ diff.added|length }})</h2>
+<ul>{% for entry in diff.added %}<li>{{ entry.name }} ({{ entry.code }}) — {{ entry.group }}</li>{% endfor %}</ul>
+{% endif %}
+{% if diff.changed %}
+<h2>{{ _("Renamed, moved or listed again") }} ({{ diff.changed|length }})</h2>
+<ul>{% for row, entry in diff.changed %}<li>{{ row.name }} → {{ entry.name }} ({{ entry.code }}) — {{ row.group }} → {{ entry.group }}{% if not row.listed %} · {{ _("listed by arXiv again") }}{% endif %}</li>{% endfor %}</ul>
+{% endif %}
+{% if diff.unlisted %}
+<h2>{{ _("No longer listed by arXiv") }} ({{ diff.unlisted|length }})</h2>
+<p class="field-help">{{ _("These stay available while your profile uses them and are never removed from the profile.") }}</p>
+<ul>{% for row in diff.unlisted %}<li>{{ row.name }} ({{ row.code }}){% if row.code in used %} · {{ _("used by your profile") }}{% endif %}</li>{% endfor %}</ul>
+{% endif %}
+{% if payload and not diff.empty %}
+<form method="post" action="/profile/categories/sync/apply">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="payload" value="{{ payload }}">
+  <button type="submit">{{ _("Apply these changes") }}</button>
+</form>
+{% endif %}
+{% endmacro %}

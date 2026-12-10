@@ -1,0 +1,50 @@
+{#- Counters: the number behind each counter key, its short explanation and the link to the list of papers behind it. -#}
+{% from "components/field_help.html" import field_help %}
+{% macro counter_title(key) %}
+{%- set titles = {
+  "own_papers": _("Own papers"),
+  "related_all": _("Directly related, all time"),
+  "related_month": _("Directly related, this month"),
+  "related_otherwise_all": _("Related otherwise, all time"),
+  "related_otherwise_month": _("Related otherwise, this month"),
+  "screened": _("Screened papers"),
+  "deeply_analysed": _("Deeply analysed papers"),
+  "supports": _("Supports"),
+  "contradicts": _("Contradicts"),
+  "extends": _("Extends"),
+  "unclear": _("Unclear"),
+  "disputed": _("Disputed by you"),
+  "out_of_date": _("Out of date"),
+  "earlier_wording": _("Made for the earlier wording"),
+} -%}
+{{- titles[key] -}}
+{% endmacro %}
+{% macro counter_help(key) %}
+{%- set texts = {
+  "own_papers": _("Papers you imported or wrote that are in your library."),
+  "related_all": _("Papers judged directly related to your interests, each counted once."),
+  "related_month": _("Directly related papers placed in the current calendar month."),
+  "related_otherwise_all": _("Papers judged related otherwise, each counted once."),
+  "related_otherwise_month": _("Related otherwise papers placed in the current calendar month."),
+  "screened": _("Every paper that was scored against your profile, each counted once."),
+  "deeply_analysed": _("Papers that have at least one verdict on a research claim."),
+  "supports": _("Verdicts saying a paper supports one of your claims."),
+  "contradicts": _("Verdicts saying a paper contradicts one of your claims."),
+  "extends": _("Verdicts saying a paper extends one of your claims."),
+  "unclear": _("Verdicts where the paper does not settle the claim."),
+  "disputed": _("Verdicts you marked as wrong."),
+  "out_of_date": _("Verdicts made for an older version of the paper."),
+  "earlier_wording": _("Verdicts made before you changed the claim."),
+} -%}
+{{- texts[key] -}}
+{% endmacro %}
+{% macro counter_value(key, value) %}
+{% if value %}<a href="/overview/list/{{ key }}">{{ value | format_number }}</a>{% else %}{{ value | format_number }}{% endif %}
+{% endmacro %}
+{% macro counter_row(key, value, secondary_key=None, secondary_value=None) %}
+<tr>
+  <th scope="row"><span class="field-heading">{{ counter_title(key) }}{{ field_help("counter_" ~ key, counter_title(key)) }}</span><small>{{ counter_help(key) }}</small></th>
+  <td>{{ counter_value(key, value) }}</td>
+  <td>{% if secondary_key %}<small>{{ counter_title(secondary_key) }}: {{ counter_value(secondary_key, secondary_value) }}</small>{{ field_help("counter_" ~ secondary_key, counter_title(secondary_key)) }}{% endif %}</td>
+</tr>
+{% endmacro %}

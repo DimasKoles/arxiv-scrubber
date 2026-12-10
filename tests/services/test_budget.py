@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from arxiv_scrubber.adapters.llm import client as client_module
 from arxiv_scrubber.adapters.llm.client import (
+    LimitReached,
     ModelOutputInvalid,
     OpenAICompatibleChat,
     PriceUnknown,
@@ -22,7 +23,7 @@ from arxiv_scrubber.adapters.llm.client import (
 from arxiv_scrubber.adapters.llm.fake import FakeChatModel
 from arxiv_scrubber.adapters.store.db import make_engine, session_factory
 from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME, run_migrations
-from arxiv_scrubber.adapters.store.models import AIConnection, Review, Setting, SpendEntry
+from arxiv_scrubber.adapters.store.models import AIConnection, Review, RoleBinding, RoleSwitch, Setting, SpendEntry
 from arxiv_scrubber.config import AppConfig
 from arxiv_scrubber.services.budget import BudgetReached, committed_micros, paid_call, release, reserve, settle
 
@@ -372,6 +373,124 @@ def _paid(session: Session, llm: object, **overrides: object) -> object:
     }
     arguments.update(overrides)
     return paid_call(session, llm, **arguments)  # type: ignore[arg-type]
+
+
+def test_quota_switches_to_backup_and_ledgers_the_backup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A refused primary is not billed; the successful backup owns the ledger row."""
+    from arxiv_scrubber.adapters.llm import factory
+    from arxiv_scrubber.adapters.llm.factory import ModelSelection
+
+    sessions = _sessions(tmp_path, budget=100)
+    primary = FakeChatModel([LimitReached("quota")], prices={"primary": 50})
+    backup = FakeChatModel([({"value": "ok"}, Usage(1, 1, 20))], prices={"backup": 50})
+    with sessions.begin() as session:
+        session.add_all(
+            [
+                AIConnection(
+                    id=1,
+                    kind="api",
+                    preset="openai",
+                    label="Primary",
+                    base_url=None,
+                    api_key="key",
+                    cost_class="priced",
+                    status="working",
+                    last_error=None,
+                    tested_at=None,
+                    created_at="now",
+                ),
+                AIConnection(
+                    id=2,
+                    kind="api",
+                    preset="openai",
+                    label="Backup",
+                    base_url=None,
+                    api_key="key",
+                    cost_class="priced",
+                    status="working",
+                    last_error=None,
+                    tested_at=None,
+                    created_at="now",
+                ),
+            ]
+        )
+
+    def switch(
+        session: Session, stage: str, connection_id: int, reason: str, *, draft_id: int | None = None
+    ) -> ModelSelection:
+        assert (stage, connection_id, reason, draft_id) == ("analyse", 1, "quota", None)
+        connection = session.get(AIConnection, 2)
+        assert connection is not None
+        session.add(RoleSwitch(role="judging", from_connection_id=1, to_connection_id=2, reason=reason, at="now"))
+        session.commit()
+        return ModelSelection(backup, "backup", connection)
+
+    monkeypatch.setattr(factory, "switch_after_refusal", switch)
+    with sessions() as session:
+        result = _paid(session, primary, model="primary", connection_id=1)
+        entries = list(session.scalars(select(SpendEntry).order_by(SpendEntry.id)))
+
+    assert result == Result(value="ok")
+    assert [(entry.connection_id, entry.status) for entry in entries] == [(1, "released"), (2, "settled")]
+    assert entries[0].actual_micros is None and entries[1].actual_micros == 20
+
+
+@pytest.mark.parametrize("error", [LimitReached("per_minute"), ModelOutputInvalid(Usage(1, 1, 1), "bad")])
+def test_non_durable_failures_do_not_switch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    sessions = _sessions(tmp_path, budget=100)
+    called = False
+
+    def switch(*_: object, **__: object) -> None:
+        nonlocal called
+        called = True
+
+    from arxiv_scrubber.adapters.llm import factory
+
+    monkeypatch.setattr(factory, "switch_after_refusal", switch)
+    replies = [error] if isinstance(error, LimitReached) else [error, error]
+    llm = FakeChatModel(replies, prices={"model": 50})
+    with sessions() as session:
+        if isinstance(error, LimitReached):
+            with pytest.raises(LimitReached):
+                _paid(session, llm)
+        else:
+            with pytest.raises(ModelOutputInvalid):
+                _paid(session, llm)
+    assert not called
+
+
+def test_exhausted_chain_records_the_switch_and_reraises_the_original_refusal(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path, budget=100)
+    error = LimitReached("quota")
+    llm = FakeChatModel([error], prices={"primary": 50})
+    with sessions.begin() as session:
+        session.add(
+            AIConnection(
+                id=1,
+                kind="api",
+                preset="openai",
+                label="Primary",
+                base_url=None,
+                api_key="key",
+                cost_class="priced",
+                status="working",
+                last_error=None,
+                tested_at=None,
+                created_at="now",
+            )
+        )
+        session.add(RoleBinding(role="judging", connection_id=1, model="primary", evaluated=1))
+    with sessions() as session, pytest.raises(LimitReached) as raised:
+        _paid(session, llm, stage="screen", model="primary", connection_id=1)
+    with sessions() as session:
+        switch = session.scalar(select(RoleSwitch))
+
+    assert raised.value is error
+    assert switch is not None and (switch.from_connection_id, switch.to_connection_id, switch.reason) == (
+        1,
+        None,
+        "quota",
+    )
 
 
 def test_failure_after_the_request_was_sent_settles_at_the_reserved_amount(tmp_path: Path) -> None:

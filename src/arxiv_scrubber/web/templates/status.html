@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "components/empty_state.html" import empty_state %}
+{% from "components/field_help.html" import field_help %}
 {% from "status_labels.html" import status_label, job_label %}
 {% block title %}{{ _("Status — arxiv_scrubber") }}{% endblock %}
 {% block content %}
@@ -18,18 +19,37 @@
   {% endif %}
 </section>
 {% if paused_jobs %}
-<p>{% trans count=paused_jobs, start_link='<a href="/connections">'|safe, end_link='</a>'|safe %}{{ count }} job paused until the next run: the model connection is not available. {{ start_link }}Check the connections{{ end_link }}.{% pluralize %}{{ count }} jobs paused until the next run: the model connection is not available. {{ start_link }}Check the connections{{ end_link }}.{% endtrans %}</p>
-<ul>
-  {% for line in paused_lines %}
-  <li>{{ _("Waiting: %(papers)s", papers=line) }}</li>
+{% for group in paused_groups %}
+<section>
+  {% set reason = _("the model limit was reached") if group.reason == "limit_reached" else _("the subscription sign-in expired") %}
+  <p>{% trans count=group.waiting|length, reason=reason, when=group.resumes_at|format_datetime("EEE, d MMMM, HH:mm") %}{{ count }} job paused: {{ reason }}; resumes {{ when }}.{% pluralize %}{{ count }} jobs paused: {{ reason }}; resumes {{ when }}.{% endtrans %}</p>
+  {% if group.reason == "limit_reached" %}
+  <form method="post" action="/schedule/run-now"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">{{ _("Run now") }}</button></form>
+  {% else %}
+  <p><a href="/connections">{{ _("Check the connections") }}</a></p>
+  {% endif %}
+  <ul>
+  {% for papers in group.waiting %}
+  <li>{{ _("Waiting: %(papers)s", papers=papers) }}</li>
   {% endfor %}
-</ul>
+  </ul>
+</section>
+{% endfor %}
+{% endif %}
+{% if switches %}
+<section>
+  <div class="field-heading"><h2>{{ _("Switched connections today") }}</h2>{{ field_help("role_switches", _("Switched connections today")) }}</div>
+  <ul>{% for switch in switches %}
+    {% set role = _("Reading") if switch.role == "reading" else (_("Judging") if switch.role == "judging" else _("Analysis decision")) %}
+    <li>{% if switch.to_label %}{{ _("%(role)s switched from %(from_label)s to %(to_label)s at %(when)s: %(reason)s", role=role, from_label=switch.from_label, to_label=switch.to_label, when=switch_time(switch), reason=_("daily limit reached") if switch.reason in ("quota", "credit") else _("sign-in expired")) }}{% elif switch.needs_sign_in %}{{ _("%(role)s switched from %(from_label)s: no backup left; work paused until you sign in again", role=role, from_label=switch.from_label) }}{% else %}{{ _("%(role)s switched from %(from_label)s: no backup left; work paused until %(when)s", role=role, from_label=switch.from_label, when=switch_resume_time(switch)) }}{% endif %}</li>
+  {% endfor %}</ul>
+</section>
 {% endif %}
 <p>{{ _("Next run: %(when)s", when=next_run) }}</p>
 {% for line in late_runs %}
 <p>{{ _("Ran late: %(details)s", details=line) }}</p>
 {% endfor %}
-<p>{{ _("Spend today %(spent)s / %(budget)s USD", spent=spent_usd, budget=budget_usd) }}</p>
+{% if free_only %}<p>{% trans count=free_requests %}Free: {{ count }} request today.{% pluralize %}Free: {{ count }} requests today.{% endtrans %}</p>{% else %}<p>{{ _("Spend today %(spent)s / %(budget)s USD", spent=spent_usd|format_usd_number, budget=budget_usd|format_usd_number) }}</p>{% endif %}
 <p>{{ _("arXiv: %(arxiv)s", arxiv=arxiv) }}{% if needs_connection %} · {{ _("Connect a model on the") }} <a href="/connections">{{ _("Connections") }}</a> {{ _("page.") }}{% else %} · {{ _("Provider: %(provider)s", provider=provider) }}{% endif %}</p>
 <section>
   <h2>{{ _("Retrying jobs") }}</h2>
@@ -42,6 +62,8 @@
       {% endfor %}
     </tbody>
   </table>
+  {% else %}
+  <p>{{ _("No jobs are waiting to retry.") }}</p>
   {% endif %}
 </section>
 <section>
@@ -52,7 +74,7 @@
     <tbody>
       {% for job in failed_jobs %}
       {% set error = job.last_error or "" %}
-      <tr><td>{{ job_label(job.type) }}</td><td>{{ job.attempts }}×</td><td class="job-error"><span class="job-error-summary">{{ error.split("\n", 1)[0][:200] }}</span>{% if error %}<details class="job-error-details"><summary>{{ _("Show full reason") }}</summary><pre>{{ error }}</pre></details>{% endif %}</td><td>{{ job.finished_at or job.created_at }}</td></tr>
+      <tr><td>{{ job_label(job.type) }}</td><td>{{ job.attempts }}×</td><td class="job-error"><span class="job-error-summary">{{ error.split("\n", 1)[0][:200] }}</span>{% if error %}<details class="job-error-details"><summary>{{ _("Show full reason") }}</summary><pre>{{ error }}</pre></details>{% endif %}</td><td>{{ job_time(job) }}</td></tr>
       {% endfor %}
     </tbody>
   </table>

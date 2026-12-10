@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "components/empty_state.html" import empty_state %}
 {% from "components/form_field.html" import form_field %}
+{% from "components/field_help.html" import field_help %}
 {% from "status_labels.html" import source_label %}
 {% block title %}{{ _("Research claims — arxiv_scrubber") }}{% endblock %}
 {% block content %}
@@ -11,7 +12,7 @@
   <article class="claim-row">
     <form method="post" action="/claims/{{ claim.id }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      {{ form_field("text", _("Claim %(id)s", id=claim.id), values.get("claim-" ~ claim.id, claim.text), errors.get("claim-" ~ claim.id), kind="textarea", field_id="claim-" ~ claim.id) }}
+      {{ form_field("text", _("Claim %(id)s", id=claim.id), values.get("claim-" ~ claim.id, claim.text), errors.get("claim-" ~ claim.id), kind="textarea", field_id="claim-" ~ claim.id, help="claim") }}
       <p>{% if claim.source_ref %}{{ _("Source: %(source)s %(ref)s", source=source_label(claim.source), ref=claim.source_ref) }}{% else %}{{ _("Source: %(source)s", source=source_label(claim.source)) }}{% endif %}</p>
       <button type="submit">{{ _("Save changes") }}</button>
     </form>
@@ -26,10 +27,10 @@
 {% endif %}
 <form method="post" action="/claims" class="form-card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  {{ form_field("text", _("New claim"), values.get("text", ""), errors.get("text"), kind="textarea") }}
+  {{ form_field("text", _("New claim"), values.get("text", ""), errors.get("text"), kind="textarea", help="claim") }}
   {% if disclosure_needed %}
   <p class="banner banner-info" role="status">{{ disclosure_message }}</p>
-  <label><input type="checkbox" name="disclosure_ack" value="yes"> {{ _("I understand") }}</label>
+  <div class="field field-check"><label><input type="checkbox" name="disclosure_ack" value="yes"> {{ _("I understand") }}</label>{{ field_help("claims_disclosure", _("I understand")) }}</div>
   {% endif %}
   <button type="submit">{{ _("Add claim") }}</button>
 </form>

@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy.orm import Session, sessionmaker
 
 from arxiv_scrubber.adapters.llm.cli import CliChat
-from arxiv_scrubber.adapters.llm.factory import ModelRoleUnavailable, model_for
+from arxiv_scrubber.adapters.llm.factory import ModelRoleUnavailable, model_for, switch_after_refusal
 from arxiv_scrubber.adapters.store.db import make_engine, session_factory
 from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME, run_migrations
-from arxiv_scrubber.adapters.store.models import AIConnection, RoleBinding, Setting
+from arxiv_scrubber.adapters.store.models import AIConnection, RoleBackup, RoleBinding, RoleSwitch, Setting
 from arxiv_scrubber.config import AppConfig
 
 
@@ -103,6 +105,112 @@ def test_model_for_refuses_a_missing_or_non_working_role(tmp_path: Path) -> None
         model_for(session, "screen")
 
 
+def test_model_for_uses_the_first_eligible_backup(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions.begin() as session:
+        primary = session.get(AIConnection, 2)
+        assert primary is not None
+        primary.unavailable_until = "9999-12-31T00:00:00Z"
+        session.add(
+            AIConnection(
+                id=3,
+                kind="api",
+                preset="openai",
+                label="Backup",
+                base_url=None,
+                api_key="backup-key",
+                cost_class="free",
+                status="working",
+                last_error=None,
+                tested_at=None,
+                created_at="2026-01-01T00:00:00Z",
+            )
+        )
+        session.add(RoleBackup(role="judging", position=1, connection_id=3, model="backup-model", allow_paid=0))
+    with sessions() as session:
+        _, model, connection = model_for(session, "screen")
+
+    assert (model, connection.id) == ("backup-model", 3)
+
+
+def test_model_for_skips_a_paid_backup_without_opt_in(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions.begin() as session:
+        primary = session.get(AIConnection, 2)
+        assert primary is not None
+        primary.status = "failing"
+        session.add(
+            AIConnection(
+                id=3,
+                kind="api",
+                preset="openai",
+                label="Paid backup",
+                base_url=None,
+                api_key="backup-key",
+                cost_class="priced",
+                status="working",
+                last_error=None,
+                tested_at=None,
+                created_at="2026-01-01T00:00:00Z",
+            )
+        )
+        session.add(RoleBackup(role="judging", position=1, connection_id=3, model="backup-model", allow_paid=0))
+    with sessions() as session, pytest.raises(ModelRoleUnavailable):
+        model_for(session, "screen")
+
+
+def test_model_for_skips_an_unclassified_backup_without_opt_in(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions.begin() as session:
+        primary = session.get(AIConnection, 2)
+        assert primary is not None
+        primary.status = "failing"
+        session.add(
+            AIConnection(
+                id=3,
+                kind="api",
+                preset="openai",
+                label="Unclassified backup",
+                base_url=None,
+                api_key="backup-key",
+                cost_class=None,
+                status="working",
+                last_error=None,
+                tested_at=None,
+                created_at="2026-01-01T00:00:00Z",
+            )
+        )
+        session.add(RoleBackup(role="judging", position=1, connection_id=3, model="backup-model", allow_paid=0))
+    with sessions() as session, pytest.raises(ModelRoleUnavailable):
+        model_for(session, "screen")
+
+
+def test_model_for_requires_draft_consent_for_every_chain_entry(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions.begin() as session:
+        primary = session.get(AIConnection, 1)
+        assert primary is not None
+        primary.unavailable_until = "9999-12-31T00:00:00Z"
+        session.add(
+            AIConnection(
+                id=3,
+                kind="api",
+                preset="openai",
+                label="Backup",
+                base_url=None,
+                api_key="backup-key",
+                cost_class="free",
+                status="working",
+                last_error=None,
+                tested_at=None,
+                created_at="2026-01-01T00:00:00Z",
+            )
+        )
+        session.add(RoleBackup(role="reading", position=1, connection_id=3, model="backup-model", allow_paid=0))
+    with sessions() as session, pytest.raises(ModelRoleUnavailable):
+        model_for(session, "extract", draft_id=99)
+
+
 def test_model_for_refuses_cli_connections_when_the_subscription_flag_is_off(tmp_path: Path) -> None:
     sessions = _sessions(tmp_path)
     with sessions.begin() as session:
@@ -127,3 +235,78 @@ def test_model_for_builds_the_cli_adapter_for_a_working_subscription_binding(
 
     assert isinstance(llm, CliChat)
     assert (model, connection.kind) == ("reader-model", "cli")
+
+
+def _backup(session: Session, role: str = "judging") -> AIConnection:
+    backup = AIConnection(
+        id=3,
+        kind="api",
+        preset="openai",
+        label="Backup",
+        base_url=None,
+        api_key="backup-key",
+        cost_class="free",
+        status="working",
+        last_error=None,
+        tested_at=None,
+        created_at="2026-01-01T00:00:00Z",
+    )
+    session.add_all([backup, RoleBackup(role=role, position=1, connection_id=3, model="backup-model", allow_paid=0)])
+    return backup
+
+
+def test_switch_after_quota_uses_the_backup_records_resolved_role_and_trims_history(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions.begin() as session:
+        session.get(Setting, 1).time_zone = "Asia/Tokyo"  # type: ignore[union-attr]
+        session.delete(session.get(RoleBinding, "judging_analysis"))  # type: ignore[arg-type]
+        _backup(session)
+        session.add(
+            RoleSwitch(
+                role="judging", from_connection_id=2, to_connection_id=None, reason="quota", at="2000-01-01T00:00:00Z"
+            )
+        )
+    with sessions() as session:
+        selected = switch_after_refusal(session, "analyse", 2, "quota")
+        primary = session.get(AIConnection, 2)
+        switches = list(session.query(RoleSwitch).order_by(RoleSwitch.id))
+
+    assert selected is not None and (selected.model, selected.connection.id) == ("backup-model", 3)
+    assert primary is not None and primary.unavailable_until is not None
+    unavailable = datetime.strptime(primary.unavailable_until, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    local = unavailable.astimezone(ZoneInfo("Asia/Tokyo"))
+    assert (local.hour, local.minute, local.second) == (0, 0, 0)
+    assert local.date() == datetime.now(UTC).astimezone(ZoneInfo("Asia/Tokyo")).date() + timedelta(days=1)
+    assert [(item.role, item.from_connection_id, item.to_connection_id, item.reason) for item in switches] == [
+        ("judging", 2, 3, "quota")
+    ]
+
+
+def test_switch_after_sign_in_expiry_marks_the_primary_indefinitely(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions.begin() as session:
+        _backup(session)
+    with sessions() as session:
+        selected = switch_after_refusal(session, "screen", 2, "signed_out")
+        primary = session.get(AIConnection, 2)
+        switch = session.query(RoleSwitch).one()
+
+    assert selected is not None and selected.connection.id == 3
+    assert primary is not None and primary.unavailable_until == "9999-12-31T00:00:00Z"
+    assert (switch.role, switch.to_connection_id, switch.reason) == ("judging", 3, "signed_out")
+
+
+def test_switch_after_refusal_records_an_exhausted_chain(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions() as session:
+        assert switch_after_refusal(session, "screen", 2, "quota") is None
+        primary = session.get(AIConnection, 2)
+        switch = session.query(RoleSwitch).one()
+
+    assert primary is not None and primary.unavailable_until is not None
+    assert (switch.role, switch.from_connection_id, switch.to_connection_id, switch.reason) == (
+        "judging",
+        2,
+        None,
+        "quota",
+    )

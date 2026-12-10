@@ -187,6 +187,36 @@ def test_retry_honours_retry_after_capped_at_thirty_seconds() -> None:
     assert sleeps == [7.0, 30.0]
 
 
+def test_gemini_per_minute_quota_retries_after_its_recorded_hint() -> None:
+    responses = [
+        httpx.Response(
+            429,
+            json={
+                "error": {
+                    "status": "RESOURCE_EXHAUSTED",
+                    "details": [
+                        {
+                            "@type": "type.googleapis.com/google.rpc.RetryInfo",
+                            "retryDelay": "61s",
+                        },
+                        {
+                            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                            "metadata": {"quota_limit": "GenerateRequestsPerMinutePerProject"},
+                        },
+                    ],
+                }
+            },
+        ),
+        _ok(),
+    ]
+    sleeps: list[float] = []
+
+    _complete(_client(httpx.MockTransport(lambda _: responses.pop(0)), sleeps.append))
+
+    assert responses == []
+    assert sleeps == [61.0]
+
+
 def test_retry_ignores_an_unusable_retry_after() -> None:
     responses = [httpx.Response(429, headers={"Retry-After": "soon"}), _ok()]
     sleeps: list[float] = []
@@ -359,3 +389,79 @@ def test_openrouter_repeated_400_is_not_retried_more_than_once() -> None:
 
     assert len(bodies) == 2
     assert captured.value.never_billed is True
+
+
+def _reply(content: str | None, finish_reason: str = "stop") -> Callable[[httpx.Request], httpx.Response]:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": content}, "finish_reason": finish_reason}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "cost": 0},
+            },
+        )
+
+    return handler
+
+
+@pytest.mark.parametrize("wrapper", ["```json\n{body}\n```", "```\n{body}\n```", "  ```JSON\n{body}```\n"])
+def test_reply_wrapped_in_a_code_fence_is_accepted(wrapper: str) -> None:
+    handler = _reply(wrapper.format(body='{"answer":"yes"}'))
+
+    result, _ = _client(httpx.MockTransport(handler)).complete_json(  # type: ignore[misc]
+        model="model", system="system", user="user", schema=Reply, max_tokens=10
+    )
+
+    assert result == Reply(answer="yes")
+
+
+@pytest.mark.parametrize(
+    ("content", "finish_reason", "reason"),
+    [
+        ("", "stop", "empty_reply"),
+        (None, "length", "truncated"),
+        ('{"answer": "cut off mid', "length", "truncated"),
+        ("Sorry, I cannot do that.", "stop", "not_json"),
+        ('{"other": 1}', "stop", "schema_mismatch"),
+    ],
+)
+def test_rejected_reply_carries_a_reason_code(content: str | None, finish_reason: str, reason: str) -> None:
+    with pytest.raises(ModelOutputInvalid) as captured:
+        _complete(_client(httpx.MockTransport(_reply(content, finish_reason))))
+
+    assert captured.value.reason == reason
+
+
+def _gemini(handler: Callable[[httpx.Request], httpx.Response]) -> OpenAICompatibleChat:
+    return OpenAICompatibleChat(
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        "api-key-that-must-not-leak",
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+        sleep=lambda _: None,
+    )
+
+
+def test_gemini_request_switches_thinking_off() -> None:
+    bodies: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return _ok()
+
+    _complete(_gemini(handler))
+
+    assert bodies[0]["reasoning_effort"] == "none"
+
+
+def test_gemini_400_is_retried_once_without_reasoning_effort() -> None:
+    bodies: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return (
+            httpx.Response(400, json={"error": {"message": "cannot disable thinking"}}) if len(bodies) == 1 else _ok()
+        )
+
+    _complete(_gemini(handler))
+
+    assert ["reasoning_effort" in body for body in bodies] == [True, False]

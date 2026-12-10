@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "components/banner.html" import banner %}
 {% from "components/empty_state.html" import empty_state %}
-{% from "components/paper_groups.html" import paper_groups %}
+{% from "components/paper_groups.html" import paper_groups with context %}
 {% block title %}{{ _("Search result") }} · {{ "arxiv_scrubber" }}{% endblock %}
 {% block content %}
 <section class="page page-search">

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import TypeVar
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from arxiv_scrubber.adapters.llm.client import (
     LimitReached,
@@ -13,6 +13,7 @@ from arxiv_scrubber.adapters.llm.client import (
     ProviderUnavailable,
     SignInExpired,
     Usage,
+    parse_reply,
 )
 from arxiv_scrubber.cli_runner.client import CliRunnerClient, RunnerError
 
@@ -62,8 +63,5 @@ class CliChat:
         if _TOKEN.search(raw_reply):
             # ``paid_call`` may ask a model to repair a malformed reply. Never put a credential-shaped value into
             # that follow-up prompt or any exception object; an empty invalid reply is still rejected and repaired.
-            raise ModelOutputInvalid(usage, "")
-        try:
-            return schema.model_validate_json(raw_reply), usage
-        except (ValidationError, ValueError) as error:
-            raise ModelOutputInvalid(usage, raw_reply) from error
+            raise ModelOutputInvalid(usage, "", "empty_reply")
+        return parse_reply(schema, raw_reply, usage), usage

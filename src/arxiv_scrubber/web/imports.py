@@ -138,6 +138,7 @@ def _result(
     context = {
         "record": record,
         "items": items,
+        "progress_done": sum(item.status in {"done", "not_found", "budget_reached"} for item in items),
         "not_found": [item.arxiv_id for item in items if item.status == "not_found"],
         "proposals": {item.arxiv_id: [p for p in proposals if p.arxiv_id == item.arxiv_id] for item in items},
         "running": record.status in {"queued", "running"},

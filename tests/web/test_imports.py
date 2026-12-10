@@ -25,6 +25,14 @@ def _start(client: TestClient, ids: str = "2401.00001 2305.12345 9999.99999") ->
     return client.post("/imports", data={"csrf_token": csrf_from(client, "/imports/new"), "arxiv_ids": ids})
 
 
+def test_import_form_has_an_indeterminate_progress_line_and_disables_submission(signed_in: TestClient) -> None:
+    page = signed_in.get("/imports/new")
+
+    assert "data-submit-progress" in page.text
+    assert "disabled = true" in page.text
+    assert '<progress aria-label="Import"></progress>' in page.text
+
+
 def _run_job(sessions: sessionmaker[Session], replies: list[object] | None = None) -> None:
     llm = FakeChatModel(
         replies
@@ -67,6 +75,9 @@ def test_import_shows_progress_then_proposals_with_not_found_banner(
 
     running = signed_in.get("/imports/1", headers={"HX-Request": "true"})
     assert 'hx-trigger="every 3s"' in running.text and 'id="import-status"' in running.text
+    assert "Importing papers" in running.text
+    assert '<progress value="0" max="3"' in running.text
+    assert "0%" in running.text
 
     _run_job(sessions)
     page = signed_in.get("/imports/1")

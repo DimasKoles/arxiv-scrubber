@@ -207,6 +207,100 @@ def test_start_estimate_and_confirmation_require_a_valid_period_and_limit(
         assert session.scalar(select(Job).where(Job.type == "review_run")) is not None
 
 
+def test_estimate_form_has_an_indeterminate_progress_line_and_disables_submission(signed_in: TestClient) -> None:
+    page = signed_in.get("/review/start")
+
+    assert "data-submit-progress" in page.text
+    assert 'onsubmit="this.querySelector' in page.text
+    assert "disabled = true" in page.text
+    assert '<progress aria-label="Calculating the paper count and cost estimate."></progress>' in page.text
+    assert "%" not in page.text[page.text.index("data-submit-progress") : page.text.index("data-submit-progress") + 500]
+
+
+def test_running_review_renders_advancing_known_total_progress(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    review_id = _review_fixture(sessions)
+    with sessions.begin() as session:
+        review = session.get(Review, review_id)
+        assert review is not None
+        review.status = "running"
+        review.estimate_papers = 25
+        for number in range(4, 26):
+            paper = _paper(session, number, f"Progress paper {number}")
+            session.add(
+                Screening(
+                    paper_id=paper.id,
+                    review_id=review_id,
+                    paper_version=1,
+                    rank_similarity=0.5,
+                    status="ranked" if number <= 15 else "scored",
+                    created_at=STAMP,
+                    updated_at=STAMP,
+                )
+            )
+
+    running = signed_in.get(f"/review/{review_id}/status").text
+
+    assert "Stage 2 of 3: judging papers — 13 of 25" in running
+    assert '<progress value="41" max="100"' in running
+    assert "41%" in running
+
+    with sessions.begin() as session:
+        rows = session.scalars(
+            select(Screening).where(Screening.review_id == review_id, Screening.status == "ranked")
+        ).all()
+        for row in rows:
+            row.status = "scored"
+        candidates = session.scalars(
+            select(Screening)
+            .join(Paper)
+            .where(Screening.review_id == review_id, Paper.arxiv_id >= "2601.00016", Screening.status == "scored")
+        ).all()
+        for row in candidates:
+            row.grp = "direct"
+        existing_other = session.scalar(
+            select(Screening).join(Paper).where(Screening.review_id == review_id, Paper.arxiv_id == "2601.00002")
+        )
+        assert existing_other is not None
+        existing_other.grp = "none"
+
+    analysing = signed_in.get(f"/review/{review_id}/status").text
+
+    assert "Stage 3 of 3: deep analysis of selected papers — 1 of 11" in analysing
+    assert '<progress value="72" max="100"' in analysing
+    assert "72%" in analysing
+
+    with sessions.begin() as session:
+        review = session.get(Review, review_id)
+        assert review is not None
+        review.status = "done"
+
+    finished = signed_in.get(f"/review/{review_id}/status").text
+
+    assert "Review complete: 25 judged, 1 deeply analysed" in finished
+    assert '<progress value="100" max="100"' in finished
+    assert "100%" in finished
+
+
+def test_running_review_with_no_analysable_papers_holds_the_bar_at_the_analysis_start(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    review_id = _review_fixture(sessions)
+    with sessions.begin() as session:
+        review = session.get(Review, review_id)
+        assert review is not None
+        review.status = "running"
+        for row in session.scalars(select(Screening).where(Screening.review_id == review_id)):
+            row.grp = "none"
+            row.status = "scored"
+
+    poll = signed_in.get(f"/review/{review_id}/status", headers={"HX-Request": "true"}).text
+
+    assert "Stage 3 of 3: deep analysis of selected papers" in poll
+    assert '<progress value="70" max="100"' in poll
+
+
 @pytest.mark.parametrize(
     ("method", "path"),
     [
@@ -236,6 +330,8 @@ def test_review_renders_highlights_groups_hidden_entries_and_saves_feedback(
     assert page.text.index("Highlights") < page.text.index("Directly related") < page.text.index("Related otherwise")
     assert "confirms" in page.text
     assert "The effect is real" in page.text
+    assert 'href="/papers/1">Direct paper</a>' in page.text
+    assert 'href="https://arxiv.org/abs/2601.00001"' in page.text
     assert "Full text read" in page.text
     assert "Not relevant (1)" in page.text
     assert "Hidden paper" in page.text
@@ -261,6 +357,22 @@ def test_review_renders_highlights_groups_hidden_entries_and_saves_feedback(
     with sessions() as session:
         assert session.scalar(select(Feedback).where(Feedback.screening_id == screening_id)) is not None
         assert session.scalar(select(Feedback).where(Feedback.verdict_id == verdict_id)) is not None
+
+
+def test_review_leaves_the_score_scale_off_unjudged_entries(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    review_id = _review_fixture(sessions)
+    with sessions.begin() as session:
+        screening = session.scalar(select(Screening).where(Screening.review_id == review_id, Screening.grp == "other"))
+        assert screening is not None
+        screening.topic_score = None
+        screening.method_score = None
+
+    page = signed_in.get(f"/review/{review_id}")
+
+    assert "Topic score: not judged · Method score: not judged" in page.text
+    assert "not judged/100" not in page.text
 
 
 @pytest.mark.parametrize(
@@ -455,6 +567,55 @@ def test_running_review_shows_that_its_last_attempt_is_retrying(
     assert "2026-01-01 00:04 UTC" in text
 
 
+def test_review_status_refreshes_results_when_a_running_review_finishes(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    review_id = _review_fixture(sessions)
+    with sessions.begin() as session:
+        review = session.get(Review, review_id)
+        assert review is not None
+        review.status = "running"
+        for screening in session.scalars(select(Screening).where(Screening.review_id == review_id)):
+            session.delete(screening)
+
+    running_page = signed_in.get(f"/review/{review_id}")
+
+    assert "Papers are still being assigned…" in running_page.text
+    assert "No directly related papers yet" not in running_page.text
+    assert "No related papers otherwise" not in running_page.text
+
+    with sessions.begin() as session:
+        review = session.get(Review, review_id)
+        assert review is not None
+        review.status = "done"
+        paper = _paper(session, 4, "Placed after polling")
+        session.add(
+            Screening(
+                paper_id=paper.id,
+                review_id=review_id,
+                paper_version=1,
+                rank_similarity=0.9,
+                score=90,
+                topic_score=90,
+                method_score=70,
+                relation="same_problem",
+                grp="direct",
+                reason="Placed after polling.",
+                full_text_read=0,
+                status="scored",
+                created_at=STAMP,
+                updated_at=STAMP,
+            )
+        )
+
+    poll = signed_in.get(f"/review/{review_id}/status", headers={"HX-Request": "true"})
+
+    assert poll.headers["HX-Refresh"] == "true"
+
+    finished_page = signed_in.get(f"/review/{review_id}")
+    assert "Placed after polling" in finished_page.text
+
+
 def test_estimate_page_shows_calls_for_a_connection_without_a_per_call_price(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
@@ -495,3 +656,56 @@ def test_estimate_page_shows_calls_for_a_connection_without_a_per_call_price(
     for text in (page.text, fragment.text):
         assert "About 10 calls for judging through My subscription" in text
         assert "Estimated cost" not in text
+
+
+def test_free_only_estimate_hides_cost_and_confirms_with_the_safety_cap(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    with sessions.begin() as session:
+        session.add(
+            AIConnection(
+                id=1,
+                kind="api",
+                preset="openrouter_free",
+                label="My free key",
+                base_url=None,
+                api_key="key",
+                cost_class="free",
+                status="working",
+                last_error=None,
+                tested_at=None,
+                created_at=STAMP,
+            )
+        )
+        session.flush()
+        session.add(RoleBinding(role="judging", connection_id=1, model="m", evaluated=1))
+        session.add(RoleBinding(role="judging_analysis", connection_id=1, model="m", evaluated=1))
+        review = Review(
+            period_start="2026-01-01",
+            period_end="2026-01-31",
+            status="awaiting_confirmation",
+            estimate_papers=80,
+            estimate_low_micros=0,
+            estimate_high_micros=0,
+            created_at=STAMP,
+        )
+        session.add(review)
+        session.flush()
+        review_id = review.id
+
+    page = signed_in.get(f"/review/{review_id}")
+    summary = page.text.split("<details")[0]
+    confirmed = signed_in.post(
+        f"/review/{review_id}/confirm", data={"csrf_token": csrf_from(signed_in, f"/review/{review_id}")}
+    )
+
+    assert "Free key: no money is charged" in summary
+    assert "About 10 calls for judging through My free key" in summary
+    assert "$" not in summary
+    assert "<details>" in page.text and "Safety limit: $0.19" in page.text
+    assert 'name="limit"' in page.text and 'value="0.19"' in page.text and " required" not in page.text
+    # 80 papers: 10 judge calls at 400 micros per paper, 4 analyses at 10 000; ceil(1.3 * 72 000) doubled is 0.19
+    assert confirmed.status_code == 303
+    with sessions() as session:
+        review = session.get(Review, review_id)
+        assert review is not None and review.status == "running" and review.limit_micros == 190_000

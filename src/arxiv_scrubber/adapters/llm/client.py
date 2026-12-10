@@ -32,8 +32,10 @@ _DEFAULT_TIMEOUT_SECONDS = 120.0
 _CREDIT_WORDING = re.compile(
     r"insufficient[_ ]?(credit|quota|funds)|credit balance|out of credits?|more credits|billing|payment required", re.I
 )
-_QUOTA_WORDING = re.compile(r"quota|resource_exhausted|per[- ]day|daily|free-models", re.I)
+_DAILY_QUOTA_WORDING = re.compile(r"per[- ]day|daily|free-models", re.I)
+_QUOTA_WORDING = re.compile(r"quota|resource_exhausted", re.I)
 _SAFE_ERROR_REASON = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
+_RETRY_DELAY = re.compile(r"(?P<seconds>\d+(?:\.\d+)?)s$")
 
 
 @dataclass(frozen=True)
@@ -49,10 +51,38 @@ class Usage:
 class ModelOutputInvalid(Exception):
     """Raised when an otherwise successful response does not match its schema."""
 
-    def __init__(self, usage: Usage, raw_reply: str) -> None:
+    def __init__(self, usage: Usage, raw_reply: str, reason: str = "schema_mismatch") -> None:
         super().__init__("Model response did not match the required JSON schema.")
         self.usage = usage
         self.raw_reply = raw_reply
+        # empty_reply, truncated (cut off at the token limit), not_json or schema_mismatch; safe to log.
+        self.reason = reason
+
+
+_CODE_FENCE = re.compile(r"\A\s*```[A-Za-z]*\s*\n(?P<body>.*?)\n?\s*```\s*\Z", re.DOTALL)
+
+
+def parse_reply[T: BaseModel](schema: type[T], raw_reply: str, usage: Usage, *, truncated: bool = False) -> T:
+    """Validate a model reply, tolerating a markdown code fence around the JSON.
+
+    Raises ``ModelOutputInvalid`` with the reason code: ``empty_reply``, ``truncated``, ``not_json`` or
+    ``schema_mismatch``. ``truncated`` is the provider's own report that the reply hit the token limit.
+    """
+    if not raw_reply.strip():
+        raise ModelOutputInvalid(usage, "", "truncated" if truncated else "empty_reply")
+    fenced = _CODE_FENCE.match(raw_reply)
+    body = fenced.group("body") if fenced else raw_reply
+    try:
+        return schema.model_validate_json(body)
+    except ValidationError as error:
+        kinds = {str(detail["type"]) for detail in error.errors()}
+        if "json_invalid" in kinds:
+            reason = "truncated" if truncated else "not_json"
+        else:
+            reason = "schema_mismatch"
+        raise ModelOutputInvalid(usage, raw_reply, reason) from error
+    except ValueError as error:
+        raise ModelOutputInvalid(usage, raw_reply, "not_json") from error
 
 
 class PriceUnknown(Exception):
@@ -194,24 +224,34 @@ class OpenAICompatibleChat:
                 # Some models cannot disable reasoning and reject the field: send the request once without it.
                 del payload["reasoning"]
                 response = self._request("POST", "/chat/completions", json=payload)
+        elif urlparse(self._base_url).hostname == "generativelanguage.googleapis.com":
+            # Gemini 2.5 thinking tokens count against ``max_tokens`` and cut a long answer short.
+            payload["reasoning_effort"] = "none"
+            try:
+                response = self._request("POST", "/chat/completions", json=payload)
+            except ProviderUnavailable as error:
+                if error.status_code != 400 or isinstance(error, LimitReached):
+                    raise
+                # Models that cannot switch thinking off reject the field: send the request once without it.
+                del payload["reasoning_effort"]
+                response = self._request("POST", "/chat/completions", json=payload)
         else:
             response = self._request("POST", "/chat/completions", json=payload)
         # The reply arrived, so the provider may have billed it: nothing below may claim ``never_billed``.
         try:
             body = response.json()
-            raw_reply = body["choices"][0]["message"]["content"]
+            choice = body["choices"][0]
+            raw_reply = choice["message"]["content"]
+            truncated = choice.get("finish_reason") == "length"
             usage = self._usage(body.get("usage", {}), model)
         except Exception as error:
             raise ProviderUnavailable("Provider returned an unusable chat response.") from error
         # A reasoning model can spend the whole token budget thinking and answer 200 with no content.
-        if raw_reply is None or raw_reply == "":
-            raise ModelOutputInvalid(usage, "")
+        if raw_reply is None:
+            raw_reply = ""
         if not isinstance(raw_reply, str):
             raise ProviderUnavailable("Provider returned an unusable chat response.")
-        try:
-            return schema.model_validate_json(raw_reply), usage
-        except (ValidationError, ValueError) as error:
-            raise ModelOutputInvalid(usage, raw_reply) from error
+        return parse_reply(schema, raw_reply, usage, truncated=truncated), usage
 
     def _usage(self, response_usage: object, model: str) -> Usage:
         if not isinstance(response_usage, dict):
@@ -330,7 +370,11 @@ def _safe_error_reason(response: httpx.Response) -> str | None:
 
 
 def _limit_reason(response: httpx.Response) -> str | None:
-    """Classify a quota or payment refusal as ``credit`` or ``quota``; the body is read, never kept."""
+    """Classify a permanent quota or payment refusal; the body is read, never kept.
+
+    Gemini uses ``RESOURCE_EXHAUSTED`` for both short per-minute throttles and daily allowance exhaustion.
+    Only the latter pauses a digest until its next scheduled run; the former remains retryable.
+    """
     status = response.status_code
     if status == 402:
         return "credit"
@@ -339,20 +383,59 @@ def _limit_reason(response: httpx.Response) -> str | None:
     text = response.text
     if _CREDIT_WORDING.search(text):
         return "credit"
-    if status == 429 and _QUOTA_WORDING.search(text):
+    if status == 429 and _DAILY_QUOTA_WORDING.search(text):
+        return "quota"
+    if status == 429 and _QUOTA_WORDING.search(text) and _retry_hint(response) is None:
         return "quota"
     return None
 
 
 def _retry_delay(response: httpx.Response, attempt: int) -> float:
-    """Honour a numeric ``Retry-After`` capped at 30 s, else back off 1 s, then 2 s."""
-    try:
-        requested = float(response.headers["Retry-After"])
-    except (KeyError, ValueError):
+    """Honour Gemini's retry delay, cap HTTP hints at 30 s, else back off."""
+    gemini_delay = _gemini_retry_delay(response)
+    if gemini_delay is not None and math.isfinite(gemini_delay) and gemini_delay >= 0:
+        return gemini_delay
+    requested = _http_retry_after(response)
+    if requested is None:
         return float(2**attempt)
     if not math.isfinite(requested) or requested < 0:
         return float(2**attempt)
     return min(requested, _MAX_RETRY_AFTER_SECONDS)
+
+
+def _retry_hint(response: httpx.Response) -> float | None:
+    """Return a valid HTTP or Gemini retry delay without retaining provider text."""
+    http_delay = _http_retry_after(response)
+    return http_delay if http_delay is not None else _gemini_retry_delay(response)
+
+
+def _http_retry_after(response: httpx.Response) -> float | None:
+    """Return a numeric HTTP Retry-After header, if provided."""
+    try:
+        return float(response.headers["Retry-After"])
+    except (KeyError, ValueError):
+        return None
+
+
+def _gemini_retry_delay(response: httpx.Response) -> float | None:
+    """Read Gemini's structured ``RetryInfo`` duration without retaining provider text."""
+    try:
+        payload = response.json()
+        error = payload.get("error") if isinstance(payload, dict) else None
+        details = error.get("details") if isinstance(error, dict) else None
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(details, list):
+        return None
+    for detail in details:
+        if not isinstance(detail, dict) or not str(detail.get("@type", "")).endswith("google.rpc.RetryInfo"):
+            continue
+        retry_delay = detail.get("retryDelay")
+        if isinstance(retry_delay, str):
+            match = _RETRY_DELAY.fullmatch(retry_delay)
+            if match is not None:
+                return float(match["seconds"])
+    return None
 
 
 def _decimal(value: object) -> Decimal | None:

@@ -296,6 +296,7 @@ def _rank(
             screening.topic_score = None
             screening.method_score = None
             screening.relation = None
+            screening.matched_method = None
             screening.grp = None
             screening.reason = None
             screening.full_text_read = 0
@@ -396,6 +397,7 @@ def _store_judgement(screening: Screening, result: JudgeResult, relation: Relati
     screening.relation = relation.value
     screening.grp = group.value
     screening.reason = result.reason
+    screening.matched_method = result.matched_method
     screening.full_text_read = int(result.full_text_read)
     screening.status = "scored"
 

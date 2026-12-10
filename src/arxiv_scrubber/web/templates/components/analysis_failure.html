@@ -1,0 +1,16 @@
+{#- AnalysisFailure: the short reason an analysis gave up and the retry action. reason is the stored failure category
+    (None for rows from before reasons were recorded); csrf_token is the form token. -#}
+{% macro failure_text(reason) -%}
+{%- if reason is none or reason == "other" -%}{{ _("The analysis failed.") }}
+{%- elif reason == "reply_truncated" -%}{{ _("The model's reply was cut off before it was complete.") }}
+{%- elif reason.startswith("reply_") -%}{{ _("The model returned a reply in the wrong format.") }}
+{%- elif reason == "provider_unavailable" -%}{{ _("The model provider was unavailable.") }}
+{%- elif reason == "text_unavailable" -%}{{ _("The full text of the paper could not be fetched.") }}
+{%- else -%}{{ _("The analysis failed.") }}{%- endif -%}
+{%- endmacro %}
+{% macro retry_analysis(paper_id, csrf_token, target) %}
+<form method="post" action="/papers/{{ paper_id }}/reanalyse" hx-post="/papers/{{ paper_id }}/reanalyse" hx-target="{{ target }}" hx-swap="outerHTML">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <button type="submit">{{ _("Retry analysis") }}</button>
+</form>
+{% endmacro %}

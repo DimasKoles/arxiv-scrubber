@@ -1,0 +1,10 @@
+{#- FieldHelp: a small "?" button next to a field title that opens a four-part explanation (what, why, how it is used, example).
+    A native <details>, so it opens by mouse, keyboard and without JavaScript; static/field_help.js only syncs aria-expanded and closes on Escape.
+    The texts live in components/field_help_texts.html under the same key. -#}
+{% from "components/field_help_texts.html" import help_text %}
+{% macro field_help(key, label=None) %}
+<details class="help-toggle" data-field-help="{{ key }}">
+  <summary class="help-button" aria-expanded="false" aria-label="{% if label %}{{ _("What is this? %(field)s", field=label) }}{% else %}{{ _("What is this?") }}{% endif %}"><span aria-hidden="true">?</span></summary>
+  <div class="help-panel">{{ help_text(key) }}</div>
+</details>
+{% endmacro %}

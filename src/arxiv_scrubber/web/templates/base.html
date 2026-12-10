@@ -9,6 +9,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}arxiv_scrubber{% endblock %}</title>
   <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/field_help.js" defer></script>
+  <script src="/static/notice.js" defer></script>
   <script src="/static/htmx.min.js" integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+"></script>
 </head>
 <body hx-headers='{{ {"X-CSRF-Token": csrf_token}|tojson }}'>
@@ -21,5 +23,6 @@
   <div class="flash">{% for kind, message in flash %}{{ banner(kind, message) }}{% endfor %}</div>
   {% block content %}{% endblock %}
 </main>
+<div id="notices" class="notices"></div>
 </body>
 </html>

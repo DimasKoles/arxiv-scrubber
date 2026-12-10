@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "components/empty_state.html" import empty_state %}
 {% from "components/form_field.html" import form_field %}
+{% from "components/field_help.html" import field_help %}
 {% from "status_labels.html" import status_label %}
 {% block title %}{{ _("Drafts · arxiv_scrubber") }}{% endblock %}
 {% block content %}
@@ -18,7 +19,7 @@
 <form method="post" action="/drafts" enctype="multipart/form-data" class="form-card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <div class="field{% if errors.get('file') %} field-error{% endif %}">
-    <label for="file">{{ _("PDF draft (up to 50 MB)") }}</label>
+    <div class="field-heading"><label for="file">{{ _("PDF draft (up to 50 MB)") }}</label>{{ field_help("draft_file", _("PDF draft (up to 50 MB)")) }}</div>
     <input id="file" name="file" type="file" accept="application/pdf,.pdf" required>
     {% if errors.get("file") %}<p class="error-text" id="file-error">{{ errors["file"] }}</p>{% endif %}
   </div>

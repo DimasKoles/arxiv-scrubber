@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, ClassVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -46,19 +47,52 @@ _MAX_SUMMARY_CHARS = 300
 
 
 class AnalysisUnavailable(Exception):
-    """Analysis cannot continue, optionally because a later retry may fix it."""
+    """Analysis cannot continue, optionally because a later retry may fix it.
 
-    def __init__(self, reason: str, *, retryable: bool = True, pause_reason: str | None = None) -> None:
+    ``failure`` is the category stored on the screening when the analysis gives up.
+    """
+
+    def __init__(
+        self,
+        reason: str,
+        *,
+        retryable: bool = True,
+        pause_reason: str | None = None,
+        failure: str = "other",
+    ) -> None:
         super().__init__(reason)
         self.retryable = retryable
         self.pause_reason = pause_reason
+        self.failure = failure
+
+
+@dataclass(frozen=True)
+class ReplyRejected:
+    """The model's reply did not match the schema; ``reason`` is the ``ModelOutputInvalid`` code."""
+
+    reason: str
 
 
 class ClaimVerdict(BaseModel):
     claim_id: int
     verdict: Verdict
     quote: str | None = None
-    explanation: str = Field(max_length=400)
+    explanation: str = ""
+
+    _EXPLANATION_LIMIT: ClassVar[int] = 400
+
+    @field_validator("verdict", mode="before")
+    @classmethod
+    def _tolerate_verdict_case(cls, value: object) -> object:
+        return value.strip().lower() if isinstance(value, str) else value
+
+    @field_validator("explanation", mode="before")
+    @classmethod
+    def _clip_explanation(cls, value: object) -> object:
+        """A too long or missing explanation is a harmless flaw, not a reason to discard every verdict."""
+        if value is None:
+            return ""
+        return value[: cls._EXPLANATION_LIMIT] if isinstance(value, str) else value
 
 
 class AnalysisReply(BaseModel):
@@ -68,7 +102,7 @@ class AnalysisReply(BaseModel):
 
 
 class ReviewClaimVerdict(ClaimVerdict):
-    explanation: str = Field(max_length=800)
+    _EXPLANATION_LIMIT: ClassVar[int] = 800
 
 
 class ReviewAnalysisReply(AnalysisReply):
@@ -195,18 +229,18 @@ def analyse_paper(
         if isinstance(outcome, BudgetReached):
             _set_status(screening, "screened_only_budget" if review_id is None else "not_analysed_limit", timestamp)
             return
-        if outcome is None:
-            _set_status(screening, "analysis_failed", timestamp)
+        if isinstance(outcome, ReplyRejected):
+            _set_status(screening, "analysis_failed", timestamp, failure=f"reply_{outcome.reason}")
             return
         _store(session, version.id, claims, outcome, text, paper.abstract, decision_model, timestamp)
     _set_status(screening, "analysed", timestamp)
     _LOG.info("paper analysed", extra={"paper_version": version.id, "claim_count": len(claims)})
 
 
-def mark_analysis_failed(session: Session, screening_id: int | None, now: datetime) -> None:
-    """Record that the analysis gave up after its last attempt."""
+def mark_analysis_failed(session: Session, screening_id: int | None, now: datetime, failure: str = "other") -> None:
+    """Record that the analysis gave up after its last attempt, with the category of the failure."""
     screening = session.get(Screening, screening_id) if screening_id is not None else None
-    _set_status(screening, "analysis_failed", _iso(now))
+    _set_status(screening, "analysis_failed", _iso(now), failure=failure)
 
 
 def _latest_version(session: Session, paper_version_id: int) -> PaperVersion:
@@ -245,10 +279,10 @@ def _full_text(session: Session, version: PaperVersion, arxiv: Any, timestamp: s
     try:
         fetched = arxiv.fetch_full_text(paper.arxiv_id, version.version)
     except ArxivUnavailable as error:
-        raise AnalysisUnavailable("full text unavailable") from error
+        raise AnalysisUnavailable("full text unavailable", failure="text_unavailable") from error
     text = " ".join(fetched.text.split())
     if not text:
-        raise AnalysisUnavailable("full text is empty", retryable=False)
+        raise AnalysisUnavailable("full text is empty", retryable=False, failure="text_unavailable")
     session.add(PaperText(paper_version_id=version.id, source=fetched.source, text=text, fetched_at=timestamp))
     session.flush()
     return text
@@ -266,7 +300,7 @@ def _ask(
     connection_id: int | None = None,
     cost_class: str | None = None,
     language: str | None = None,
-) -> AnalysisReply | BudgetReached | None:
+) -> AnalysisReply | BudgetReached | ReplyRejected:
     return _call(
         session,
         llm,
@@ -295,8 +329,8 @@ def _call[T: BaseModel](
     review_id: int | None,
     connection_id: int | None = None,
     cost_class: str | None = None,
-) -> T | BudgetReached | None:
-    """One paid analysis-stage call; ``None`` when the model's reply does not match the schema."""
+) -> T | BudgetReached | ReplyRejected:
+    """One paid analysis-stage call; ``ReplyRejected`` when the model's reply does not match the schema."""
     try:
         result = paid_call(
             session,
@@ -323,12 +357,12 @@ def _call[T: BaseModel](
             "analysis model sign-in expired", retryable=False, pause_reason="signed_out"
         ) from None
     except ProviderUnavailable as error:
-        raise AnalysisUnavailable("analysis model unavailable") from error
-    except ModelOutputInvalid:
-        result = None
-    if result is None or isinstance(result, ModelOutputInvalid):
-        _LOG.warning("analysis reply rejected")
-        return None
+        raise AnalysisUnavailable("analysis model unavailable", failure="provider_unavailable") from error
+    except ModelOutputInvalid as invalid:
+        result = invalid
+    if isinstance(result, ModelOutputInvalid):
+        _LOG.warning("analysis reply rejected", extra={"reason": result.reason})
+        return ReplyRejected(result.reason)
     return result
 
 
@@ -346,7 +380,7 @@ def _ask_split(
     llm: Any | None = None,
     settings: Setting | None = None,
     language: str | None = None,
-) -> AnalysisReply | BudgetReached | None:
+) -> AnalysisReply | BudgetReached | ReplyRejected | None:
     """Read the paper with the cheap model, then decide with the analysis model.
 
     Returns ``None`` when the evidence reply is invalid, so the caller falls back to the one-step call.
@@ -376,8 +410,8 @@ def _ask_split(
         connection_id=reader.connection.id if reader is not None else None,
         cost_class=reader.connection.cost_class if reader is not None else "priced",
     )
-    if evidence is None:
-        _LOG.warning("evidence reply rejected, falling back to one step")
+    if isinstance(evidence, ReplyRejected):
+        _LOG.warning("evidence reply rejected, falling back to one step", extra={"reason": evidence.reason})
         return None
     if isinstance(evidence, BudgetReached):
         return evidence
@@ -431,9 +465,10 @@ def _store(
     session.flush()
 
 
-def _set_status(screening: Screening | None, status: str, timestamp: str) -> None:
+def _set_status(screening: Screening | None, status: str, timestamp: str, *, failure: str | None = None) -> None:
     if screening is not None:
         screening.status = status
+        screening.failure_reason = failure
         screening.updated_at = timestamp
 
 

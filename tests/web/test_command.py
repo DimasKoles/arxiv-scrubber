@@ -26,4 +26,15 @@ def test_local_development_allows_a_loopback_bind(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr("arxiv_scrubber.web.command.uvicorn.run", lambda *_, **kwargs: calls.append(kwargs))
 
     assert run_web(argparse.Namespace(host="127.0.0.1", port=8000)) == 0
-    assert calls == [{"factory": True, "host": "127.0.0.1", "port": 8000, "proxy_headers": False}]
+    assert calls == [{"factory": True, "host": "127.0.0.1", "port": 8000, "proxy_headers": False, "access_log": False}]
+
+
+def test_web_command_hides_healthcheck_access_logs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    config = AppConfig(data_dir=tmp_path, local_development=True)
+    monkeypatch.setattr("arxiv_scrubber.web.command.load_config", lambda: config)
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr("arxiv_scrubber.web.command.uvicorn.run", lambda *_, **kwargs: calls.append(kwargs))
+
+    run_web(argparse.Namespace(host="127.0.0.1", port=8000))
+
+    assert calls[0]["access_log"] is False

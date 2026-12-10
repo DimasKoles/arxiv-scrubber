@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/field_help.html" import field_help %}
 {% block title %}{{ _("Model roles") }} — {{ "arxiv_scrubber" }}{% endblock %}
 {% block content %}
 <section class="page page-connections">
@@ -15,7 +16,7 @@
   <fieldset>
     <legend>{{ row.title }}</legend>
     <div class="field{% if errors.get(row.role) %} field-error{% endif %}">
-      <label for="{{ row.role }}_connection">{{ _("Connection") }}</label>
+      <div class="field-heading"><label for="{{ row.role }}_connection">{{ _("Connection") }}</label>{{ field_help("role_connection", _("Connection")) }}</div>
       <select id="{{ row.role }}_connection" name="{{ row.role }}_connection"
               hx-get="/connections/roles/{{ row.role }}/model" hx-trigger="change" hx-target="#{{ row.role }}-model-field" hx-swap="outerHTML"
               hx-include="this">
@@ -25,7 +26,7 @@
       </select>
     </div>
     <div class="field">
-      <label for="{{ row.role }}_model">{{ _("Model") }}</label>
+      <div class="field-heading"><label for="{{ row.role }}_model">{{ _("Model") }}</label>{{ field_help("role_model", _("Model")) }}</div>
       {% with role=row.role, model=row.model, evaluated=row.evaluated %}{% include "connections/_role_model.html" %}{% endwith %}
     </div>
     {% if errors.get(row.role) %}<p class="error-text" id="{{ row.role }}-error">{{ errors[row.role] }}</p>{% endif %}
@@ -36,6 +37,33 @@
   {% endfor %}
   <button type="submit">{{ _("Save") }}</button>
 </form>
+{% for row in rows %}
+<section class="role-backups">
+  <div class="field-heading"><h2>{{ row.title }} — {{ _("Backups") }}</h2>{{ field_help("role_backups", _("Backups")) }}</div>
+  {% for backup in row.backups|default([]) %}
+  <div class="backup-row">
+    <span>{{ backup.label }} ({{ backup.title }}) · {{ backup.model }}</span>
+    {% if backup.cost_class == "priced" %}<span>{{ _("Paid calls allowed") if backup.allow_paid else _("Paid calls not allowed") }}</span>{% endif %}
+    <form method="post" action="/connections/roles/{{ row.role }}/backups/{{ backup.position }}/move" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="direction" value="up"><button type="submit">{{ _("Move up") }}</button></form>
+    <form method="post" action="/connections/roles/{{ row.role }}/backups/{{ backup.position }}/move" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="direction" value="down"><button type="submit">{{ _("Move down") }}</button></form>
+    <form method="post" action="/connections/roles/{{ row.role }}/backups/{{ backup.position }}/remove" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">{{ _("Remove") }}</button></form>
+  </div>
+  {% endfor %}
+  <form method="post" action="/connections/roles/{{ row.role }}/backups" class="backup-add">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="field"><div class="field-heading"><label for="{{ row.role }}_backup_connection">{{ _("Add backup") }}</label>{{ field_help("role_backups", _("Add backup")) }}</div>
+      <select id="{{ row.role }}_backup_connection" name="connection" hx-get="/connections/roles/{{ row.role }}/model?backup=1" hx-trigger="change" hx-target="#{{ row.role }}-backup-model-field" hx-swap="outerHTML">
+        {% for connection in working %}<option value="{{ connection.id }}">{{ connection.label }} ({{ connection.title }})</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field"><div class="field-heading"><label for="{{ row.role }}_backup_model">{{ _("Model") }}</label>{{ field_help("role_model", _("Model")) }}</div>
+      <span id="{{ row.role }}-backup-model-field"><input id="{{ row.role }}_backup_model" name="model" type="text" maxlength="200" required></span>
+    </div>
+    {% if working|rejectattr("cost_class", "equalto", "free")|rejectattr("cost_class", "equalto", "subscription")|list %}<div class="field field-check"><label><input type="checkbox" name="allow_paid" value="yes"> {{ _("Allow paid calls") }}</label>{{ field_help("role_allow_paid", _("Allow paid calls")) }}<small>{{ _("Paid calls count against the daily budget.") }}</small></div>{% endif %}
+    <button type="submit">{{ _("Add backup") }}</button>
+  </form>
+</section>
+{% endfor %}
 {% for row in rows if row.role == "judging_analysis" %}
 <form id="drop-analysis" method="post" action="/connections/roles/analysis/remove">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

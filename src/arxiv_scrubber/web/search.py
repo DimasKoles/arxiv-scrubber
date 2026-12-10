@@ -18,6 +18,7 @@ from arxiv_scrubber.services.search import start_search
 from arxiv_scrubber.web.deps import get_session, require_researcher
 from arxiv_scrubber.web.groups import arrange, group_of
 from arxiv_scrubber.web.messages import render_message
+from arxiv_scrubber.web.revision import original_month, replaced_paper_ids
 from arxiv_scrubber.web.templating import render, translator
 
 router = APIRouter(dependencies=[Depends(require_researcher)])
@@ -37,6 +38,8 @@ class SearchEntry:
     topic_score: int | None = None
     method_score: int | None = None
     mark: str | None = None
+    revised_version: int | None = None
+    first_submitted: date | None = None
 
 
 def _parse_date(value: str) -> date | None:
@@ -120,6 +123,7 @@ def _entries(session: Session, search_id: int) -> list[SearchEntry]:
         select(Screening, Paper).join(Paper, Paper.id == Screening.paper_id).where(Screening.search_id == search_id)
     ).all()
     similarity = {screening.id: screening.rank_similarity for screening, _ in rows}
+    replaced = replaced_paper_ids(session, {paper.id for _, paper in rows})
     entries = [
         SearchEntry(
             paper_id=paper.id,
@@ -133,6 +137,8 @@ def _entries(session: Session, search_id: int) -> list[SearchEntry]:
             group=group_of(screening.grp),
             topic_score=screening.topic_score,
             method_score=screening.method_score,
+            revised_version=screening.paper_version if paper.id in replaced else None,
+            first_submitted=original_month(paper.arxiv_id) if paper.id in replaced else None,
         )
         for screening, paper in rows
     ]

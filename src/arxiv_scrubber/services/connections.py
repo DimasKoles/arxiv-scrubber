@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import delete as sql_delete
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from arxiv_scrubber.adapters.llm.cli import CliChat, CliModelUnavailable
@@ -22,7 +25,15 @@ from arxiv_scrubber.adapters.llm.client import (
 )
 from arxiv_scrubber.adapters.llm.presets import PRESETS, offered_presets
 from arxiv_scrubber.adapters.store.db import utcnow_iso
-from arxiv_scrubber.adapters.store.models import AIConnection, Job, RoleBinding, SpendEntry
+from arxiv_scrubber.adapters.store.models import (
+    AIConnection,
+    Job,
+    RoleBackup,
+    RoleBinding,
+    RoleSwitch,
+    Setting,
+    SpendEntry,
+)
 from arxiv_scrubber.cli_runner.client import CliRunnerClient
 from arxiv_scrubber.domain.errors import ConnectionInvalid
 from arxiv_scrubber.domain.messages import Message
@@ -184,6 +195,7 @@ def test(session: Session, connection_id: int, *, client: httpx.Client | None = 
         connection.cost_class = cost_class
         connection.status = "working"
         connection.last_error = None
+        connection.unavailable_until = None
         connection.tested_at = utcnow_iso()
         _resume_paused_jobs(session, connection.id)
         session.commit()
@@ -234,6 +246,7 @@ def test_cli(session: Session, connection_id: int, *, runner: CliRunnerClient) -
         connection.cost_class = "subscription"
         connection.status = "working"
         connection.last_error = None
+        connection.unavailable_until = None
         connection.tested_at = utcnow_iso()
         _resume_paused_jobs(session, connection.id)
         session.commit()
@@ -252,6 +265,7 @@ def _resume_paused_jobs(session: Session, connection_id: int) -> None:
     at once; limit errors are never billed, so that costs nothing.
     """
     roles = set(session.scalars(select(RoleBinding.role).where(RoleBinding.connection_id == connection_id)))
+    roles.update(session.scalars(select(RoleBackup.role).where(RoleBackup.connection_id == connection_id)))
     types: set[str] = set()
     if "judging" in roles:
         types.add("screen")
@@ -341,9 +355,95 @@ def delete(session: Session, connection_id: int) -> None:
     if connection is None:
         raise ConnectionInvalid(Message("connection.missing"))
     bound = session.scalar(select(RoleBinding.role).where(RoleBinding.connection_id == connection_id).limit(1))
+    bound = bound or session.scalar(select(RoleBackup.role).where(RoleBackup.connection_id == connection_id).limit(1))
     if bound is not None:
         raise ConnectionInvalid(Message("connection.in_use"))
+    session.execute(
+        sql_delete(RoleSwitch).where(
+            (RoleSwitch.from_connection_id == connection_id) | (RoleSwitch.to_connection_id == connection_id)
+        )
+    )
     session.delete(connection)
+    session.commit()
+
+
+def role_chain(session: Session, role: str) -> list[tuple[AIConnection, str, bool, int | None]]:
+    """Return the primary followed by the ordered backups for a known role."""
+    if role not in ROLES and role != ANALYSIS_ROLE:
+        raise ConnectionInvalid(Message("connection.role_invalid"))
+    result: list[tuple[AIConnection, str, bool, int | None]] = []
+    binding = session.get(RoleBinding, role)
+    if binding is not None:
+        connection = session.get(AIConnection, binding.connection_id)
+        if connection is not None:
+            result.append((connection, binding.model, True, None))
+    for backup in session.scalars(select(RoleBackup).where(RoleBackup.role == role).order_by(RoleBackup.position)):
+        connection = session.get(AIConnection, backup.connection_id)
+        if connection is not None:
+            result.append((connection, backup.model, bool(backup.allow_paid), backup.position))
+    return result
+
+
+def switches_today(session: Session, today: str) -> list[RoleSwitch]:
+    """Return switch history for the supplied researcher's local date, newest first."""
+    settings = session.get(Setting, 1)
+    try:
+        zone = ZoneInfo(settings.time_zone if settings is not None else "UTC")
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = ZoneInfo("UTC")
+    local_start = datetime.combine(date.fromisoformat(today), time.min, tzinfo=zone)
+    start = local_start.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    end = (local_start + timedelta(days=1)).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return list(
+        session.scalars(
+            select(RoleSwitch).where(RoleSwitch.at >= start, RoleSwitch.at < end).order_by(RoleSwitch.at.desc())
+        )
+    )
+
+
+def add_backup(session: Session, role: str, connection_id: int, model: str, *, allow_paid: bool = False) -> RoleBackup:
+    """Append a validated backup to a role chain."""
+    if role not in ROLES and role != ANALYSIS_ROLE:
+        raise ConnectionInvalid(Message("connection.role_invalid"))
+    connection = session.get(AIConnection, connection_id)
+    if connection is None:
+        raise ConnectionInvalid(Message("connection.missing"))
+    model = model.strip()
+    if not 1 <= len(model) <= _MODEL_MAX:
+        raise ConnectionInvalid(Message("connection.model_required"))
+    position = (
+        int(session.scalar(select(func.coalesce(func.max(RoleBackup.position), 0)).where(RoleBackup.role == role)) or 0)
+        + 1
+    )
+    backup = RoleBackup(
+        role=role, position=position, connection_id=connection_id, model=model, allow_paid=int(allow_paid)
+    )
+    session.add(backup)
+    session.commit()
+    return backup
+
+
+def remove_backup(session: Session, role: str, position: int) -> None:
+    backup = session.get(RoleBackup, (role, position))
+    if backup is None:
+        raise ConnectionInvalid(Message("connection.missing"))
+    session.delete(backup)
+    for later in session.scalars(select(RoleBackup).where(RoleBackup.role == role, RoleBackup.position > position)):
+        later.position -= 1
+    session.commit()
+
+
+def move_backup(session: Session, role: str, position: int, direction: int) -> None:
+    """Move a backup one place; invalid edges leave the chain unchanged."""
+    target = position + direction
+    backup, other = session.get(RoleBackup, (role, position)), session.get(RoleBackup, (role, target))
+    if backup is None or other is None:
+        return
+    backup.position = 0
+    session.flush()
+    other.position = position
+    session.flush()
+    backup.position = target
     session.commit()
 
 
@@ -374,6 +474,7 @@ def _probe(
         max_tokens=_TEST_MAX_TOKENS,
         connection_id=connection.id,
         cost_class=cost_class,
+        switch_on_refusal=False,
     )
     if isinstance(result, BudgetReached):
         raise _Failed(BUDGET_REACHED)

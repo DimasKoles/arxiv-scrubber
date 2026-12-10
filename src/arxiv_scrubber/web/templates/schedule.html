@@ -1,4 +1,6 @@
 {% extends "base.html" %}
+{% from "components/terminal_progress.html" import terminal_progress %}
+{% from "components/field_help.html" import field_help %}
 {% block title %}{{ _("Run schedule — arxiv_scrubber") }}{% endblock %}
 {% block content %}
 <section class="page page-schedule">
@@ -14,13 +16,14 @@
     <p id="run_times-error" class="field-error">{{ errors.get("run_times", "") }}</p>
     {% for index in range(4) %}
     <div class="field">
-      <label for="run-time-{{ index }}">{% if index == 0 %}{{ _("Run time %(number)s (required)", number=index + 1) }}{% else %}{{ _("Run time %(number)s", number=index + 1) }}{% endif %}</label>
+      {% set run_time_label %}{% if index == 0 %}{{ _("Run time %(number)s (required)", number=index + 1) }}{% else %}{{ _("Run time %(number)s", number=index + 1) }}{% endif %}{% endset %}
+      <div class="field-heading"><label for="run-time-{{ index }}">{{ run_time_label }}</label>{{ field_help("schedule_times", run_time_label) }}</div>
       <input id="run-time-{{ index }}" name="run_times[]" type="time" value="{{ values["run_times"][index] if index < values["run_times"]|length else "" }}"{% if index == 0 %} required{% endif %}>
     </div>
     {% endfor %}
   </fieldset>
   <div class="field">
-    <label for="time_zone">{{ _("Time zone") }}</label>
+    <div class="field-heading"><label for="time_zone">{{ _("Time zone") }}</label>{{ field_help("schedule_time_zone", _("Time zone")) }}</div>
     <input id="time_zone" name="time_zone" type="text" value="{{ values["time_zone"] }}" required>
     {% if errors.get("time_zone") %}<p id="time_zone-error" class="field-error">{{ errors["time_zone"] }}</p>{% endif %}
   </div>
@@ -31,9 +34,10 @@
 <section>
   <h2>{{ _("Next planned run") }}</h2>
   <p>{{ next_run }}</p>
-  <form method="post" action="/schedule/run-now">
+  <form method="post" action="/schedule/run-now" onsubmit="this.querySelector('[data-submit-progress]').hidden = false; this.querySelector('button[type=submit]').disabled = true;">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <button type="submit">{{ _("Run now") }}</button>
+    <div data-submit-progress hidden>{{ terminal_progress(_("Run now")) }}</div>
   </form>
 </section>
 

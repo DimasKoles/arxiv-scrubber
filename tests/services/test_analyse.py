@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -13,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from arxiv_scrubber.adapters.arxiv.source import ArxivUnavailable, FullText
-from arxiv_scrubber.adapters.llm.client import LimitReached, ModelOutputInvalid, SignInExpired, Usage
+from arxiv_scrubber.adapters.llm.client import LimitReached, ModelOutputInvalid, SignInExpired, Usage, parse_reply
 from arxiv_scrubber.adapters.llm.fake import FakeChatModel
 from arxiv_scrubber.adapters.store.db import make_engine, session_factory
 from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME, run_migrations
@@ -31,7 +32,7 @@ from arxiv_scrubber.adapters.store.models import (
     Verdict,
 )
 from arxiv_scrubber.config import AppConfig
-from arxiv_scrubber.services.analyse import AnalysisUnavailable, analyse_paper
+from arxiv_scrubber.services.analyse import AnalysisReply, AnalysisUnavailable, ReviewAnalysisReply, analyse_paper
 from arxiv_scrubber.services.prompts import ANALYSE_SYSTEM
 from arxiv_scrubber.worker.registry import HANDLERS, Deps, JobPaused
 
@@ -265,17 +266,74 @@ def test_full_text_unavailable_raises_for_retry_and_keeps_status(tmp_path: Path)
     assert llm.calls == []
 
 
-def test_invalid_model_reply_marks_analysis_failed(tmp_path: Path) -> None:
+def test_invalid_model_reply_marks_analysis_failed_with_its_reason_and_logs_the_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(logging.getLogger("arxiv_scrubber"), "propagate", True)
     sessions = _sessions(tmp_path)
-    invalid = ModelOutputInvalid(USAGE, "not json")
+    invalid = ModelOutputInvalid(USAGE, "not json", "not_json")
     llm = FakeChatModel([invalid, invalid], prices={"analyse-model": PRICE})
-    with _tx(sessions) as session:
+    with caplog.at_level(logging.WARNING, logger="arxiv_scrubber"), _tx(sessions) as session:
         _run(session, llm)
 
     with _tx(sessions) as session:
         screening = session.get(Screening, 1)
         assert screening is not None and screening.status == "analysis_failed"
+        assert screening.failure_reason == "reply_not_json"
         assert list(session.scalars(select(Verdict))) == []
+    rejected = [record for record in caplog.records if record.getMessage() == "analysis reply rejected"]
+    # another test may have attached a second handler to the shared logger, so only the codes are compared
+    assert {getattr(record, "reason", None) for record in rejected} == {"not_json"}
+    assert "not json" not in caplog.text
+
+
+def test_failure_reason_is_cleared_when_a_retry_succeeds(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with _tx(sessions) as session:
+        screening = session.get(Screening, 1)
+        assert screening is not None
+        screening.status, screening.failure_reason = "analysis_failed", "reply_truncated"
+    with _tx(sessions) as session:
+        _run(session, _model([[_entry(1, "supports", SUPPORT_QUOTE)]]))
+
+    with _tx(sessions) as session:
+        screening = session.get(Screening, 1)
+        assert screening is not None and screening.status == "analysed" and screening.failure_reason is None
+
+
+# Raw replies shaped like the rejections seen on gemini-2.5-flash: the model wraps its JSON in a code fence, writes
+# an explanation over the 400 character limit, answers with a capitalised verdict, or quotes text the paper lacks.
+_FENCED = "```json\n" + json.dumps({"verdicts": [{**_entry(1, "supports", SUPPORT_QUOTE)}]}) + "\n```"
+_LONG_EXPLANATION = json.dumps({"verdicts": [{**_entry(1, "supports", SUPPORT_QUOTE), "explanation": "x" * 900}]})
+_CAPITALISED = json.dumps({"verdicts": [{**_entry(1, "Supports", SUPPORT_QUOTE), "explanation": None}]})
+_MISSING_QUOTE = json.dumps({"verdicts": [_entry(1, "supports", "text the paper never contained")]})
+
+
+@pytest.mark.parametrize("raw", [_FENCED, _LONG_EXPLANATION, _CAPITALISED])
+def test_harmless_reply_flaws_do_not_reject_the_analysis(raw: str) -> None:
+    reply = parse_reply(AnalysisReply, raw, USAGE)
+
+    assert reply.verdicts[0].verdict.value == "supports"
+    assert len(reply.verdicts[0].explanation) <= 400
+
+
+def test_review_reply_keeps_the_longer_explanation_limit() -> None:
+    reply = parse_reply(ReviewAnalysisReply, _LONG_EXPLANATION, USAGE)
+
+    assert len(reply.verdicts[0].explanation) == 800
+
+
+def test_a_quote_missing_from_the_text_gives_unclear_not_a_failed_analysis(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    llm = FakeChatModel([(json.loads(_MISSING_QUOTE), USAGE)], prices={"analyse-model": PRICE})
+    with _tx(sessions) as session:
+        _run(session, llm)
+
+    with _tx(sessions) as session:
+        screening = session.get(Screening, 1)
+        assert screening is not None and screening.status == "analysed" and screening.failure_reason is None
+        row = session.scalars(select(Verdict).where(Verdict.claim_id == 1)).one()
+        assert row.verdict == "unclear" and row.quote is None
 
 
 def test_all_claims_deleted_makes_no_call(tmp_path: Path) -> None:
@@ -348,6 +406,7 @@ def test_handler_retries_then_marks_failed_on_the_last_attempt(tmp_path: Path) -
         assert screening is not None and screening.status == "analysis_queued"
         HANDLERS["analyse_paper"](session, _job(session, attempts=5), deps)
         assert screening.status == "analysis_failed"
+        assert screening.failure_reason == "text_unavailable"
 
 
 @pytest.mark.parametrize(

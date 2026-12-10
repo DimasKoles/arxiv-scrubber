@@ -11,11 +11,13 @@ from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.staticfiles import StaticFiles
 
+from arxiv_scrubber.adapters.arxiv.taxonomy import fetch_taxonomy_page
 from arxiv_scrubber.adapters.store.db import make_engine, session_factory
 from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME, run_migrations
 from arxiv_scrubber.config import AppConfig, load_config
 from arxiv_scrubber.web import (
     auth,
+    categories,
     claims,
     connections,
     digest,
@@ -23,6 +25,7 @@ from arxiv_scrubber.web import (
     feedback,
     i18n_routes,
     imports,
+    overview,
     papers,
     profile,
     review,
@@ -76,6 +79,7 @@ def create_app(config: AppConfig, *, session_factory: sessionmaker[Session] | No
     )
     app.state.config = config
     app.state.session_factory = session_factory
+    app.state.taxonomy_fetcher = fetch_taxonomy_page
 
     @app.middleware("http")
     async def require_session(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
@@ -107,6 +111,7 @@ def create_app(config: AppConfig, *, session_factory: sessionmaker[Session] | No
     app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
     app.include_router(auth.router)
     app.include_router(profile.router)
+    app.include_router(categories.router)
     app.include_router(review.router)
     app.include_router(connections.router)
     app.include_router(schedule.router)
@@ -119,6 +124,7 @@ def create_app(config: AppConfig, *, session_factory: sessionmaker[Session] | No
     app.include_router(settings.router)
     app.include_router(status.router)
     app.include_router(digest.router)
+    app.include_router(overview.router)
     app.include_router(papers.router)
     app.include_router(feedback.router)
 

@@ -1,0 +1,17 @@
+{#- HTMX answer of the category-list update on the profile page: a notice, or the preview panel when arXiv has changes. -#}
+{% from "components/notice.html" import notice %}
+{% from "components/category_sync_diff.html" import sync_diff %}
+{% from "components/category_sync_status.html" import sync_status %}
+{% if diff and not diff.empty %}
+<section class="sync-preview" data-dismissible aria-labelledby="sync-preview-title">
+  <h2 id="sync-preview-title">{{ _("Update category list from arXiv") }}</h2>
+  <p>{{ _("This is what will change. Nothing is saved until you confirm.") }}</p>
+  {{ sync_diff(diff, used, payload, csrf_token) }}
+  <button type="button" data-dismiss>{{ _("Close") }}</button>
+</section>
+{% elif error %}
+{{ notice("error", error) }}
+{% else %}
+{{ notice("info", up_to_date_message, autohide=true) }}
+{{ sync_status(synced_at, oob=true) }}
+{% endif %}

@@ -6,7 +6,7 @@ arxiv_scrubber is a self-hosted assistant for one researcher. It reads new arXiv
 
 ## For researchers
 
-Detailed guides: [Русский](docs/user-guide/ru.md) · [Українська](docs/user-guide/uk.md)
+Detailed guides: [English](docs/user-guide/en.md) · [Русский](docs/user-guide/ru.md) · [Українська](docs/user-guide/uk.md)
 
 Quick start:
 
@@ -15,6 +15,8 @@ Quick start:
 3. Open a terminal in that folder and run `docker compose up -d --build`.
 4. Open http://127.0.0.1:8000 in a browser.
 5. Follow the on-screen setup, connect a model, and create your interest profile.
+
+After setup, **Overview** is the home page: it brings together your profile, connections, schedule, latest digest, today's spending, counters and the lists behind them. **Analytics** provides local charts and tables by announce day and category, method groups with the model's reasons, and claim trends; it never loads chart data from the internet. The **?** buttons beside fields and blocks explain what each item is, why it is requested, how it is used, and give an example. The full guides explain the counting rules for paper versions and verdicts.
 
 ## For developers
 
@@ -91,4 +93,4 @@ ARXIV_SCRUBBER_CODEX_CANARY=1 uv run pytest -q -m owner_signin tests/test_deploy
 
 ## License
 
-Project source is released under the [MIT License](LICENSE). The bundled [htmx 2.0.4](https://github.com/bigskysoftware/htmx/tree/v2.0.4) uses the [Zero-Clause BSD license](licenses/htmx-2.0.4.txt).
+Project source is released under the [MIT License](LICENSE). The bundled [htmx 2.0.4](https://github.com/bigskysoftware/htmx/tree/v2.0.4) uses the [Zero-Clause BSD license](licenses/htmx-2.0.4.txt). The bundled [Apache ECharts 6.1.0](https://echarts.apache.org/) (`src/arxiv_scrubber/web/static/echarts.min.js`) uses the [Apache License 2.0](licenses/echarts-LICENSE); see also its [NOTICE](licenses/echarts-NOTICE) and the [d3 license](licenses/echarts-LICENSE-d3) for code it includes.

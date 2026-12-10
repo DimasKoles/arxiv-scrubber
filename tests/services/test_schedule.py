@@ -161,6 +161,23 @@ def test_ran_late_means_more_than_five_minutes_after_the_scheduled_time() -> Non
     assert ran_late("2026-01-05T05:30:00Z", started + timedelta(seconds=1))
 
 
+def test_backfilled_announcements_are_not_reported_as_late_runs(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions.begin() as session:
+        announcement_id = _announcement(session)
+        announcement = session.get(Announcement, announcement_id)
+        assert announcement is not None
+        announcement.source = "backfill"
+        job = enqueue(session, "screen", {"announcement_id": announcement_id}, run_at=RUN)
+        assert job is not None
+        job.status = "done"
+        job.scheduled_for = "2026-01-05T05:30:00Z"
+        job.locked_at = "2026-01-05T09:00:00Z"
+
+    with sessions() as session:
+        assert late_runs(session) == []
+
+
 def test_a_run_time_poll_feeds_that_run(tmp_path: Path) -> None:
     """A poll at the run time ingests a just-published announcement and its screen job is due in the same run."""
     sessions = _sessions(tmp_path)

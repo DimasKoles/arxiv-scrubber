@@ -17,9 +17,9 @@ from arxiv_scrubber.services.schedule import next_digest_run
 from arxiv_scrubber.services.screen import embed_profile, screen_announcement, screen_search, screen_search_limit
 from arxiv_scrubber.worker.registry import Deps, JobPaused, handler
 
-_PAUSE_NOTES = {
-    "limit_reached": "The model limit was reached; the unprocessed papers are waiting for the next run.",
-    "signed_out": "The model sign-in expired; the unprocessed papers are waiting until you sign in again.",
+_PAUSE_CODES = {
+    "limit_reached": "digest.paused.limit_reached",
+    "signed_out": "digest.paused.signed_out",
 }
 
 
@@ -93,6 +93,6 @@ def screen(session: Session, job: Job, deps: Deps) -> None:
         reason = "limit_reached" if isinstance(error, LimitReached) else "signed_out"
         announcement = session.get(Announcement, announcement_id)
         if announcement is not None:
-            announcement.last_error = _PAUSE_NOTES[reason]
+            announcement.last_error = _PAUSE_CODES[reason]
         pause(session, job, next_digest_run(session, deps.clock()), reason)
         raise JobPaused from None

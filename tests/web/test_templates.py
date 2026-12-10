@@ -17,6 +17,7 @@ def test_every_component_macro_exists_and_escapes_untrusted_text() -> None:
     entry = SimpleNamespace(
         paper_id=3, arxiv_id="2611.01234", title=PAYLOAD, reason=PAYLOAD, score=None, shown_score=42, status=PAYLOAD,
         screening_id=9, mark="relevant", topic_score=None, method_score=None,
+        revised_version=None, first_submitted=None,
     )  # fmt: skip
     verdict = SimpleNamespace(
         id=4, claim_text=PAYLOAD, label=PAYLOAD, quote=PAYLOAD, paper_version=2, stale_reason=PAYLOAD, mark=None
@@ -48,6 +49,7 @@ def test_every_component_macro_exists_and_escapes_untrusted_text() -> None:
 
     assert PAYLOAD not in html
     assert "&lt;script&gt;" in html
+    assert "42/100" in html
     assert "ranked only" in html
     assert 'hx-trigger="every 3s"' in html
     assert 'name="proposal_ids[]"' in html

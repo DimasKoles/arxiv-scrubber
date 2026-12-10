@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 from pathlib import Path
 
 from pytest import MonkeyPatch
 
 from arxiv_scrubber.config import AppConfig
+from arxiv_scrubber.logging import _JsonFormatter
 from arxiv_scrubber.worker import command
 
 
@@ -24,3 +26,14 @@ def test_worker_logs_before_waiting_for_web_migrations(monkeypatch: MonkeyPatch,
 
     assert command.run_worker(argparse.Namespace()) == 0
     assert messages == ["waiting for database migrations", "waited", "ran"]
+
+
+def test_paused_job_log_includes_only_the_reason_code_and_resume_time() -> None:
+    record = logging.makeLogRecord(
+        {"msg": "job paused", "args": (), "job": 9, "reason": "limit_reached", "resume_at": "2026-01-03T05:30:00Z"}
+    )
+
+    entry = json.loads(_JsonFormatter("worker").format(record))
+
+    assert entry["reason"] == "limit_reached"
+    assert entry["resume_at"] == "2026-01-03T05:30:00Z"
