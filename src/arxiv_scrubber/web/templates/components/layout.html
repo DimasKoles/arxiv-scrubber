@@ -11,7 +11,7 @@
 </form>
 {% endmacro %}
 
-{% macro top_nav(csrf_token, lang="en", languages=("en", "uk", "ru"), next_path="/") %}
+{% macro top_nav(csrf_token, lang="en", languages=("en", "uk", "ru"), next_path="/", show_signout=True) %}
 <div class="top-nav">
   <input class="nav-toggle" id="primary-nav-toggle" type="checkbox" aria-controls="primary-navigation">
   <label class="nav-summary" for="primary-nav-toggle">{{ _("Menu") }}</label>
@@ -32,10 +32,12 @@
       <a href="/schedule"{% if next_path == "/schedule" %} aria-current="page"{% endif %}>{{ _("Schedule") }}</a>
       <a href="/status"{% if next_path == "/status" %} aria-current="page"{% endif %}>{{ _("Status") }}</a>
     </div>
+    {% if show_signout %}
     <form method="post" action="/signout" class="inline signout-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit">{{ _("Sign out") }}</button>
     </form>
+    {% endif %}
     {{ language_switcher(csrf_token, lang, languages, next_path) }}
   </nav>
 </div>

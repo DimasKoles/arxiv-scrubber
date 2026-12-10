@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from ipaddress import ip_address
 from typing import Annotated, Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import Depends, Request, Response
 from fastapi.responses import RedirectResponse
@@ -18,6 +18,7 @@ from arxiv_scrubber.web.csrf import csrf_protect
 
 __all__ = [
     "AUTH_LOCAL_DEVELOPMENT",
+    "AUTH_NO_PASSWORD",
     "AUTH_PASSWORD",
     "SESSION_AUTH_KEY",
     "SESSION_USER_KEY",
@@ -27,8 +28,10 @@ __all__ = [
     "get_session",
     "is_signed_in",
     "is_local_development_request",
+    "is_local_host",
     "method_edits",
     "require_researcher",
+    "sign_in_without_password",
     "signin_redirect",
 ]
 
@@ -36,6 +39,8 @@ SESSION_USER_KEY = "researcher_id"
 SESSION_AUTH_KEY = "authentication"
 AUTH_PASSWORD = "password"  # noqa: S105 - session authentication type, not a credential
 AUTH_LOCAL_DEVELOPMENT = "local-development"
+AUTH_NO_PASSWORD = "no-password"  # noqa: S105 - session authentication type, not a credential
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _METHOD_TEXT_PREFIX = "method_text_"
 
 
@@ -90,7 +95,18 @@ def is_signed_in(request: Request) -> bool:
     authentication = request.session.get(SESSION_AUTH_KEY)
     if authentication == AUTH_PASSWORD:
         return True
+    if authentication == AUTH_NO_PASSWORD:
+        return is_local_host(request)
     return authentication == AUTH_LOCAL_DEVELOPMENT and is_local_development_request(request)
+
+
+def is_local_host(request: Request) -> bool:
+    """Accept only literal local Host names and addresses, with an optional port."""
+    try:
+        host = urlsplit("//" + request.headers.get("host", "")).hostname
+    except ValueError:
+        return False
+    return host in _LOCAL_HOSTS
 
 
 def is_local_development_request(request: Request) -> bool:
@@ -116,6 +132,25 @@ def sign_in_local_development_request(request: Request) -> bool:
     request.session.clear()
     request.session[SESSION_USER_KEY] = researcher.id
     request.session[SESSION_AUTH_KEY] = AUTH_LOCAL_DEVELOPMENT
+    request.session["time_zone"] = settings.time_zone if settings is not None else "UTC"
+    return True
+
+
+def sign_in_without_password(request: Request) -> bool:
+    """Open a session for a researcher who chose no password, only when the app is addressed as localhost.
+
+    The Host check keeps a DNS-rebinding page on another origin from getting a session.
+    """
+    if not is_local_host(request):
+        return False
+    with request.app.state.session_factory() as session:
+        researcher = session.get(Researcher, 1)
+        settings = session.get(Setting, 1)
+    if researcher is None or researcher.password_hash:
+        return False
+    request.session.clear()
+    request.session[SESSION_USER_KEY] = researcher.id
+    request.session[SESSION_AUTH_KEY] = AUTH_NO_PASSWORD
     request.session["time_zone"] = settings.time_zone if settings is not None else "UTC"
     return True
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.responses import PlainTextResponse
@@ -38,8 +37,10 @@ from arxiv_scrubber.web import (
 from arxiv_scrubber.web.deps import (
     SigninRequired,
     csrf_protect,
+    is_local_host,
     is_signed_in,
     sign_in_local_development_request,
+    sign_in_without_password,
     signin_redirect,
 )
 from arxiv_scrubber.web.middleware import locale_middleware
@@ -47,20 +48,10 @@ from arxiv_scrubber.web.templating import WEB_DIR
 
 SESSION_MAX_AGE = 14 * 24 * 3600
 _PUBLIC_PATHS = frozenset({"/signin", "/setup", "/language", "/healthz"})
-_LOCAL_DEVELOPMENT_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def _is_public(path: str) -> bool:
     return path in _PUBLIC_PATHS or path.startswith("/static/")
-
-
-def _is_local_development_host(request: Request) -> bool:
-    """Accept only literal local Host names and addresses, with an optional port."""
-    try:
-        host = urlsplit("//" + request.headers.get("host", "")).hostname
-    except ValueError:
-        return False
-    return host in _LOCAL_DEVELOPMENT_HOSTS
 
 
 def create_app(config: AppConfig, *, session_factory: sessionmaker[Session] | None = None) -> FastAPI:  # noqa: A002
@@ -84,7 +75,12 @@ def create_app(config: AppConfig, *, session_factory: sessionmaker[Session] | No
     @app.middleware("http")
     async def require_session(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
         """Default-deny: only the public paths answer a visitor, whatever the path or method."""
-        if _is_public(request.url.path) or is_signed_in(request) or sign_in_local_development_request(request):
+        if (
+            _is_public(request.url.path)
+            or is_signed_in(request)
+            or sign_in_local_development_request(request)
+            or sign_in_without_password(request)
+        ):
             return await call_next(request)
         return signin_redirect(request)
 
@@ -94,7 +90,7 @@ def create_app(config: AppConfig, *, session_factory: sessionmaker[Session] | No
 
         @app.middleware("http")
         async def require_local_host(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
-            if not _is_local_development_host(request):
+            if not is_local_host(request):
                 return PlainTextResponse("Invalid host header", status_code=400)
             return await call_next(request)
 

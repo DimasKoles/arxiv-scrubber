@@ -321,6 +321,7 @@ blockquote { margin: var(--space-3) 0; border-inline-start: 0.25rem solid var(--
 .field-label { font-weight: 650; }
 .category-picker { margin-block: var(--space-2); }
 .category-picker:focus { outline: 2px solid var(--color-info); outline-offset: 2px; }
+.category-list > summary { padding-block: var(--space-2); cursor: pointer; font-weight: 650; }
 .category-group { margin-block: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); }
 .category-group > summary { min-height: 1.5rem; padding: var(--space-2) var(--space-3); cursor: pointer; font-weight: 650; }
 .category-group fieldset { margin: 0; border: 0; border-top: 1px solid var(--color-border); border-radius: 0; }

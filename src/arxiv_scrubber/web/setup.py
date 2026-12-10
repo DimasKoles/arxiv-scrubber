@@ -18,7 +18,7 @@ from arxiv_scrubber.domain.errors import ProfileInvalid
 from arxiv_scrubber.domain.profile import validate_profile
 from arxiv_scrubber.i18n import is_supported
 from arxiv_scrubber.web.auth import password_hasher, start_session
-from arxiv_scrubber.web.deps import get_session, is_local_development_request
+from arxiv_scrubber.web.deps import get_session, is_local_development_request, is_local_host
 from arxiv_scrubber.web.messages import render_message
 from arxiv_scrubber.web.templating import render, translator
 
@@ -40,24 +40,32 @@ def _validate(
     password_confirm: str,
     categories: list[str],
     *,
-    require_password: bool,
+    password_optional: bool,
 ) -> dict[str, str]:
     translations = translator(request)
     _ = translations.gettext
     errors: dict[str, str] = {}
     if not username.strip():
         errors["username"] = _("Enter a username.")
-    if require_password and len(password) < MIN_PASSWORD_LENGTH:
+    skip_password = password_optional and not password and not password_confirm
+    if not skip_password and len(password) < MIN_PASSWORD_LENGTH:
         errors["password"] = translations.ngettext(
             "Use at least %(count)s character.", "Use at least %(count)s characters.", MIN_PASSWORD_LENGTH
         ) % {"count": MIN_PASSWORD_LENGTH}
-    elif require_password and password != password_confirm:
+    elif not skip_password and password != password_confirm:
         errors["password_confirm"] = _("The passwords do not match.")  # noqa: S105
     try:
         validate_profile(categories, [], [])
     except ProfileInvalid as error:
         errors["categories"] = render_message(error.message, translations)
     return errors
+
+
+def _password_hash(password: str, *, local_development: bool) -> str:
+    """Hash the chosen password; an empty one is stored as "" (no password, localhost-only sign-in)."""
+    if local_development:
+        return password_hasher.hash(secrets.token_urlsafe(32))
+    return password_hasher.hash(password) if password else ""
 
 
 def _no_researcher(session: Session) -> None:
@@ -69,7 +77,7 @@ def _no_researcher(session: Session) -> None:
 def setup_page(request: Request, session: Annotated[Session, Depends(get_session)]) -> Response:
     """Show the wizard while no account exists."""
     _no_researcher(session)
-    return render(request, "setup.html", values={}, errors={})
+    return render(request, "setup.html", values={}, errors={}, password_optional=is_local_host(request))
 
 
 @router.post("/setup")
@@ -85,23 +93,32 @@ def setup(
     _no_researcher(session)
     codes = _parse_categories(categories or [])
     local_development = is_local_development_request(request)
+    # Without a password the app opens only when addressed as localhost, so the field is optional only there.
+    password_optional = local_development or is_local_host(request)
     errors = _validate(
         request,
         username,
         password,
         password_confirm,
         codes,
-        require_password=not local_development,
+        password_optional=password_optional,
     )
     if errors:
         values = {"username": username, "categories": " ".join(codes)}
-        return render(request, "setup.html", status_code=422, values=values, errors=errors)
+        return render(
+            request,
+            "setup.html",
+            status_code=422,
+            values=values,
+            errors=errors,
+            password_optional=is_local_host(request),
+        )
     now = utcnow_iso()
     cookie_language = request.cookies.get("lang")
     researcher = Researcher(
         id=1,
         username=username.strip(),
-        password_hash=password_hasher.hash(password if not local_development else secrets.token_urlsafe(32)),
+        password_hash=_password_hash(password, local_development=local_development),
         ui_language=cookie_language if is_supported(cookie_language) else None,
         created_at=now,
     )
@@ -120,5 +137,7 @@ def setup(
         session.rollback()
         _no_researcher(session)  # a concurrent setup won the race: 404; any other violation is a bug
         raise
-    start_session(request, researcher, "UTC", local_development=local_development)
+    start_session(
+        request, researcher, "UTC", local_development=local_development, no_password=not researcher.password_hash
+    )
     return RedirectResponse("/connections", status_code=303)

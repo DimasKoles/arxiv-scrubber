@@ -82,7 +82,7 @@ class ArxivHttpSource:
         client: httpx.Client | None = None,
         rate_limiter: RateLimiter = process_rate_limiter,
         contact_email: str | None = None,
-        version: str = "0.1.3",
+        version: str = "0.1.4",
         pdf_to_text: Callable[[bytes], str] | None = None,
     ) -> None:
         user_agent = f"arxiv_scrubber/{version}"

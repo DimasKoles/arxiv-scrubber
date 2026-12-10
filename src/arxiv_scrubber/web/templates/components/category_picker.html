@@ -6,6 +6,8 @@
     <input id="{{ picker_id }}-search" type="search" autocomplete="off" data-picker-search>
     <p class="field-help" role="status" aria-live="polite" data-picker-status data-suffix="{{ _("categories shown") }}"></p>
   </div>
+  <details class="category-list" data-picker-list>
+  <summary>{% trans count=groups|sum(attribute="selected") %}All arXiv categories ({{ count }} selected){% endtrans %}</summary>
   {% for group in groups %}
   <details class="category-group"{% if group.open %} open{% endif %} data-picker-group>
     <summary>{{ group.label }} <span class="category-count">({{ group.selected }}/{{ group.rows|length }})</span></summary>
@@ -27,5 +29,6 @@
     </fieldset>
   </details>
   {% endfor %}
+  </details>
 </div>
 {% endmacro %}

@@ -17,11 +17,13 @@ from sqlalchemy.orm import Session
 from arxiv_scrubber.adapters.store.models import Researcher, Setting, SigninAttempt
 from arxiv_scrubber.web.deps import (
     AUTH_LOCAL_DEVELOPMENT,
+    AUTH_NO_PASSWORD,
     AUTH_PASSWORD,
     SESSION_AUTH_KEY,
     SESSION_USER_KEY,
     get_session,
     is_local_development_request,
+    sign_in_without_password,
 )
 from arxiv_scrubber.web.templating import render, translator
 
@@ -36,12 +38,22 @@ _TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def start_session(
-    request: Request, researcher: Researcher, time_zone: str = "UTC", *, local_development: bool = False
+    request: Request,
+    researcher: Researcher,
+    time_zone: str = "UTC",
+    *,
+    local_development: bool = False,
+    no_password: bool = False,
 ) -> None:
     """Mark the session as signed in, dropping earlier session data (including its CSRF token)."""
     request.session.clear()
     request.session[SESSION_USER_KEY] = 1
-    request.session[SESSION_AUTH_KEY] = AUTH_LOCAL_DEVELOPMENT if local_development else AUTH_PASSWORD
+    if local_development:
+        request.session[SESSION_AUTH_KEY] = AUTH_LOCAL_DEVELOPMENT
+    elif no_password:
+        request.session[SESSION_AUTH_KEY] = AUTH_NO_PASSWORD
+    else:
+        request.session[SESSION_AUTH_KEY] = AUTH_PASSWORD
     request.session["time_zone"] = time_zone
 
 
@@ -98,6 +110,12 @@ def signin_page(request: Request, session: Annotated[Session, Depends(get_sessio
             request, researcher, settings.time_zone if settings is not None else "UTC", local_development=True
         )
         return RedirectResponse(next_target, status_code=303)
+    if sign_in_without_password(request):
+        return RedirectResponse(next_target, status_code=303)
+    if not researcher.password_hash:
+        _ = translator(request).gettext
+        notice = _("This account has no password: open the app at http://127.0.0.1 or http://localhost.")
+        return _signin_page(request, 200, next_target, ("info", notice))
     return _signin_page(request, 200, next_target, None)
 
 

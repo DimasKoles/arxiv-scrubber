@@ -15,7 +15,7 @@
 </head>
 <body hx-headers='{{ {"X-CSRF-Token": csrf_token}|tojson }}'>
 <a class="skip-link" href="#main-content">{{ _("Skip to content") }}</a>
-{% if show_nav %}<header class="site-header">{{ top_nav(csrf_token, lang, languages, request.url.path) }}</header>{% else %}
+{% if show_nav %}<header class="site-header">{{ top_nav(csrf_token, lang, languages, request.url.path, not no_password_session) }}</header>{% else %}
   <header class="site-header"><div class="top-nav">{{ language_switcher(csrf_token, lang, languages, request.url.path) }}</div></header>
 {% endif %}
 <main id="main-content" tabindex="-1">

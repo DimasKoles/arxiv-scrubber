@@ -412,3 +412,77 @@ def test_language_switcher_uses_language_names(signed_in: TestClient) -> None:
     assert ">English<" in page
     assert ">Українська<" in page
     assert ">Русский<" in page
+
+
+def _setup_without_password(client: TestClient) -> TestClient:
+    token = csrf_from(client, "/setup")
+    data = {"csrf_token": token, "username": "researcher", "categories[]": "astro-ph.CO"}
+    response = client.post("/setup", data=data)
+    assert response.status_code == 303
+    return client
+
+
+def test_localhost_setup_without_password_opens_the_app_without_sign_in(
+    config: object, sessions: sessionmaker[Session]
+) -> None:
+    from arxiv_scrubber.config import AppConfig
+    from arxiv_scrubber.web.app import create_app
+
+    assert isinstance(config, AppConfig)
+    app = create_app(config, session_factory=sessions)
+    local = TestClient(app, base_url="http://127.0.0.1:8000", follow_redirects=False)
+    assert "optional" in local.get("/setup").text
+    _setup_without_password(local)
+    with sessions() as session:
+        researcher = session.get(Researcher, 1)
+        assert researcher is not None
+        assert researcher.password_hash == ""
+
+    page = local.get("/profile")
+    assert page.status_code == 200
+    assert 'action="/signout"' not in page.text
+
+    fresh = TestClient(app, base_url="http://localhost:8000", follow_redirects=False)
+    assert fresh.get("/profile").status_code == 200
+    response = fresh.get("/signin?next=/profile")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/profile"
+
+
+def test_passwordless_account_is_closed_to_other_host_names(config: object, sessions: sessionmaker[Session]) -> None:
+    """A DNS-rebinding page reaches the app under a foreign Host name and must not get a session."""
+    from arxiv_scrubber.config import AppConfig
+    from arxiv_scrubber.web.app import create_app
+
+    assert isinstance(config, AppConfig)
+    app = create_app(config, session_factory=sessions)
+    local = _setup_without_password(TestClient(app, base_url="http://127.0.0.1:8000", follow_redirects=False))
+    stolen = local.cookies.get("session")
+    assert stolen is not None
+
+    foreign = TestClient(app, base_url="http://attacker.example", follow_redirects=False)
+    response = foreign.get("/profile")
+    assert response.status_code == 303
+    assert response.headers["location"].startswith("/signin")
+    foreign.cookies.set("session", stolen)
+    assert foreign.get("/profile").status_code == 303
+    foreign.cookies.clear()
+    signin = foreign.get("/signin")
+    assert signin.status_code == 200
+    assert "no password" in signin.text
+    token = csrf_from(foreign, "/signin")
+    attempt = foreign.post("/signin", data={"csrf_token": token, "username": "researcher", "password": ""})
+    assert attempt.status_code == 401
+
+
+def test_setup_requires_a_password_on_a_non_local_host_name(
+    client: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    token = csrf_from(client, "/setup")
+    response = client.post(
+        "/setup", data={"csrf_token": token, "username": "researcher", "categories[]": "astro-ph.CO"}
+    )
+    assert response.status_code == 422
+    assert 'id="password-error"' in response.text
+    with sessions() as session:
+        assert session.get(Researcher, 1) is None

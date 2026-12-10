@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 15:00+0000\n"
+"POT-Creation-Date: 2026-12-10 22:52+0200\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -17,12 +17,18 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.19.0\n"
 
-#: src/arxiv_scrubber/web/auth.py:121
+#: src/arxiv_scrubber/web/auth.py:117
+msgid ""
+"This account has no password: open the app at http://127.0.0.1 or "
+"http://localhost."
+msgstr ""
+
+#: src/arxiv_scrubber/web/auth.py:139
 #, python-format
 msgid "Too many attempts, try again in %(seconds)s s."
 msgstr ""
 
-#: src/arxiv_scrubber/web/auth.py:129
+#: src/arxiv_scrubber/web/auth.py:147
 msgid "Sign-in failed."
 msgstr ""
 
@@ -628,14 +634,14 @@ msgstr ""
 msgid "Enter a username."
 msgstr ""
 
-#: src/arxiv_scrubber/web/setup.py:52
+#: src/arxiv_scrubber/web/setup.py:53
 #, python-format
 msgid "Use at least %(count)s character."
 msgid_plural "Use at least %(count)s characters."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/arxiv_scrubber/web/setup.py:55
+#: src/arxiv_scrubber/web/setup.py:56
 msgid "The passwords do not match."
 msgstr ""
 
@@ -671,7 +677,7 @@ msgid "one paper"
 msgstr ""
 
 #: src/arxiv_scrubber/web/status.py:229 src/arxiv_scrubber/web/status.py:251
-#: src/arxiv_scrubber/web/status.py:381
+#: src/arxiv_scrubber/web/status.py:382
 msgid "unknown"
 msgstr ""
 
@@ -694,12 +700,12 @@ msgstr ""
 msgid "run due %(due)s started %(started)s"
 msgstr ""
 
-#: src/arxiv_scrubber/web/status.py:365
+#: src/arxiv_scrubber/web/status.py:366
 #, python-format
 msgid "arXiv is %(state)s"
 msgstr ""
 
-#: src/arxiv_scrubber/web/status.py:366
+#: src/arxiv_scrubber/web/status.py:367
 #, python-format
 msgid "The model provider is %(state)s"
 msgstr ""
@@ -1457,7 +1463,7 @@ msgstr ""
 
 #: src/arxiv_scrubber/web/templates/overview.html:13
 #: src/arxiv_scrubber/web/templates/setup.html:10
-#: src/arxiv_scrubber/web/templates/setup.html:22
+#: src/arxiv_scrubber/web/templates/setup.html:27
 msgid "Categories"
 msgstr ""
 
@@ -1958,26 +1964,37 @@ msgstr ""
 msgid "Username"
 msgstr ""
 
-#: src/arxiv_scrubber/web/templates/setup.html:18
+#: src/arxiv_scrubber/web/templates/setup.html:19
+msgid ""
+"The password is optional: the app runs on this computer only. Without a "
+"password it opens without sign-in at http://127.0.0.1 or "
+"http://localhost."
+msgstr ""
+
+#: src/arxiv_scrubber/web/templates/setup.html:20
+msgid "Password (optional, at least 12 characters)"
+msgstr ""
+
+#: src/arxiv_scrubber/web/templates/setup.html:22
 msgid "Password (at least 12 characters)"
 msgstr ""
 
-#: src/arxiv_scrubber/web/templates/setup.html:19
+#: src/arxiv_scrubber/web/templates/setup.html:24
 msgid "Repeat password"
 msgstr ""
 
-#: src/arxiv_scrubber/web/templates/setup.html:24
+#: src/arxiv_scrubber/web/templates/setup.html:29
 msgid "arXiv categories, separated by spaces or commas (for example astro-ph.CO)"
 msgstr ""
 
-#: src/arxiv_scrubber/web/templates/setup.html:29
+#: src/arxiv_scrubber/web/templates/setup.html:34
 msgid ""
 "Creating an account and saving these settings does not start a paid "
 "review. Model calls begin only after you estimate a review, set its one-"
 "off limit, and confirm it."
 msgstr ""
 
-#: src/arxiv_scrubber/web/templates/setup.html:30
+#: src/arxiv_scrubber/web/templates/setup.html:35
 msgid "Create account and start"
 msgstr ""
 
@@ -2359,11 +2376,16 @@ msgstr ""
 msgid "categories shown"
 msgstr ""
 
-#: src/arxiv_scrubber/web/templates/components/category_picker.html:20
+#: src/arxiv_scrubber/web/templates/components/category_picker.html:10
+#, python-format
+msgid "All arXiv categories (%(count)s selected)"
+msgstr ""
+
+#: src/arxiv_scrubber/web/templates/components/category_picker.html:22
 msgid "not listed by arXiv any more"
 msgstr ""
 
-#: src/arxiv_scrubber/web/templates/components/category_picker.html:23
+#: src/arxiv_scrubber/web/templates/components/category_picker.html:25
 msgid "Remove from the list"
 msgstr ""
 
@@ -3800,7 +3822,7 @@ msgstr ""
 msgid "Schedule"
 msgstr ""
 
-#: src/arxiv_scrubber/web/templates/components/layout.html:37
+#: src/arxiv_scrubber/web/templates/components/layout.html:38
 msgid "Sign out"
 msgstr ""
 

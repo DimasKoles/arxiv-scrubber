@@ -1,4 +1,5 @@
-// Keeps aria-expanded of the field-help buttons in step with the native <details> and lets Escape close an open panel.
+// Keeps aria-expanded of the field-help buttons in step with the native <details>, and closes an open panel on Escape
+// or on a press anywhere outside it (a press inside the panel keeps it open, so its text can be selected and copied).
 document.addEventListener(
   "toggle",
   (event) => {
@@ -16,4 +17,10 @@ document.addEventListener("keydown", (event) => {
   details.open = false;
   const summary = details.querySelector("summary");
   if (summary) summary.focus();
+});
+document.addEventListener("pointerdown", (event) => {
+  const inside = event.target instanceof Element ? event.target.closest("details[data-field-help]") : null;
+  document.querySelectorAll("details[data-field-help][open]").forEach((details) => {
+    if (details !== inside) details.open = false;
+  });
 });

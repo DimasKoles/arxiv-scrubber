@@ -82,7 +82,7 @@ def fetch_taxonomy_page(*, client: httpx.Client | None = None) -> str:
     """Download the taxonomy page once; any failure is reported as ``ArxivUnavailable``."""
     process_rate_limiter.wait()
     owned = client is None
-    http = client or httpx.Client(headers={"User-Agent": "arxiv_scrubber/0.1.3"}, timeout=15.0, follow_redirects=True)
+    http = client or httpx.Client(headers={"User-Agent": "arxiv_scrubber/0.1.4"}, timeout=15.0, follow_redirects=True)
     try:
         response = http.get(TAXONOMY_URL)
     except httpx.RequestError as error:

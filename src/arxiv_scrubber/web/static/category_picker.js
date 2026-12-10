@@ -17,6 +17,7 @@
       if (query !== "" && matches > 0) group.open = true;
       shown += matches;
     });
+    if (query !== "") picker.querySelector("[data-picker-list]").open = true;
     var status = picker.querySelector("[data-picker-status]");
     status.textContent = query === "" ? "" : shown + " " + status.getAttribute("data-suffix");
   }

@@ -15,8 +15,13 @@
   <fieldset><legend>{{ _("Account") }}</legend>
     {{ form_field("username", _("Username"), values.get("username", ""), errors.get("username"), autocomplete="username") }}
     {% if not local_development %}
+      {% if password_optional %}
+      <p class="field-help">{{ _("The password is optional: the app runs on this computer only. Without a password it opens without sign-in at http://127.0.0.1 or http://localhost.") }}</p>
+      {{ form_field("password", _("Password (optional, at least 12 characters)"), "", errors.get("password"), type="password", required=False, autocomplete="new-password") }}
+      {% else %}
       {{ form_field("password", _("Password (at least 12 characters)"), "", errors.get("password"), type="password", autocomplete="new-password") }}
-      {{ form_field("password_confirm", _("Repeat password"), "", errors.get("password_confirm"), type="password", autocomplete="new-password") }}
+      {% endif %}
+      {{ form_field("password_confirm", _("Repeat password"), "", errors.get("password_confirm"), type="password", required=not password_optional, autocomplete="new-password") }}
     {% endif %}
   </fieldset>
   <fieldset><legend>{{ _("Categories") }}</legend>

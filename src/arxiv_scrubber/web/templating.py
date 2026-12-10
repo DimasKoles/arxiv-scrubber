@@ -20,7 +20,7 @@ from arxiv_scrubber.i18n import (
     get_translations,
 )
 from arxiv_scrubber.web.csrf import csrf_token_for
-from arxiv_scrubber.web.deps import is_local_development_request
+from arxiv_scrubber.web.deps import AUTH_NO_PASSWORD, SESSION_AUTH_KEY, is_local_development_request
 from arxiv_scrubber.web.i18n_routes import languages
 from arxiv_scrubber.web.math_text import format_math_text
 
@@ -79,6 +79,7 @@ def render(request: Request, name: str, status_code: int = 200, **context: Any) 
             "time_zone": getattr(request.state, "time_zone", "UTC"),
             "languages": languages(),
             "local_development": is_local_development_request(request),
+            "no_password_session": request.session.get(SESSION_AUTH_KEY) == AUTH_NO_PASSWORD,
             **context,
         },
         status_code=status_code,
