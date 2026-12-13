@@ -1,4 +1,4 @@
-"""Settings page: daily budget and ranking thresholds (SCR-11); models live on the connections pages."""
+"""Settings page: daily budget controls; models live on the connections pages."""
 
 from __future__ import annotations
 
@@ -19,8 +19,6 @@ from arxiv_scrubber.web.templating import render, translator
 
 router = APIRouter(dependencies=[Depends(require_researcher)])
 
-TOP_N_RANGE = (0, 500)
-THRESHOLD_RANGE = (0, 100)
 _MAX_BUDGET_USD = Decimal("1000000")
 
 
@@ -51,15 +49,7 @@ def _parse_budget(raw: str) -> Decimal | None:
     return amount
 
 
-def _parse_int(raw: str, low: int, high: int) -> int | None:
-    try:
-        number = int(raw.strip())
-    except ValueError:
-        return None
-    return number if low <= number <= high else None
-
-
-def _validate(request: Request, values: dict[str, str]) -> tuple[dict[str, str], dict[str, object]]:
+def _validate(request: Request, settings: Setting, values: dict[str, str]) -> tuple[dict[str, str], dict[str, object]]:
     """Return field errors and the parsed column values."""
     _ = translator(request).gettext
     errors: dict[str, str] = {}
@@ -69,15 +59,19 @@ def _validate(request: Request, values: dict[str, str]) -> tuple[dict[str, str],
         errors["daily_budget_usd"] = _("Enter a budget in USD of zero or more, for example 2.00.")
     else:
         parsed["daily_budget_micros"] = usd_to_micros(budget)
-    for field, message, (low, high) in (
-        ("top_n", _("Top candidates must be a whole number from %(low)s to %(high)s."), TOP_N_RANGE),
-        ("analysis_threshold", _("Threshold must be a whole number from %(low)s to %(high)s."), THRESHOLD_RANGE),
-    ):
-        number = _parse_int(values[field], low, high)
-        if number is None:
-            errors[field] = message % {"low": low, "high": high}
+    question_limit = _parse_budget(values["question_limit_usd"])
+    if question_limit is None:
+        errors["question_limit_usd"] = _("Enter a question limit in USD from zero to the daily budget.")
+    else:
+        question_limit_micros = usd_to_micros(question_limit)
+        if (
+            budget is not None
+            and question_limit_micros > usd_to_micros(budget)
+            and question_limit_micros != settings.question_limit_micros
+        ):
+            errors["question_limit_usd"] = _("Enter a question limit in USD from zero to the daily budget.")
         else:
-            parsed[field] = number
+            parsed["question_limit_micros"] = question_limit_micros
     parsed["explanations_follow_ui"] = 1 if values["explanations_follow_ui"] else 0
     return errors, parsed
 
@@ -85,8 +79,7 @@ def _validate(request: Request, values: dict[str, str]) -> tuple[dict[str, str],
 def _form_values(settings: Setting) -> dict[str, str]:
     return {
         "daily_budget_usd": f"{micros_to_usd(settings.daily_budget_micros):.2f}",
-        "top_n": str(settings.top_n),
-        "analysis_threshold": str(settings.analysis_threshold),
+        "question_limit_usd": f"{micros_to_usd(settings.question_limit_micros):.2f}",
         "explanations_follow_ui": "on" if settings.explanations_follow_ui else "",
     }
 
@@ -112,6 +105,8 @@ def _page(
         errors=errors,
         spent_usd=f"{micros_to_usd(committed_micros(session, today)):.2f}",
         budget_usd=f"{micros_to_usd(settings.daily_budget_micros):.2f}",
+        question_spent_usd=f"{micros_to_usd(committed_micros(session, today, stage='answer')):.2f}",
+        question_limit_usd=f"{micros_to_usd(settings.question_limit_micros):.2f}",
         free_only=uses_only_free_connections(session),
         free_requests=free_call_count(session, today),
     )
@@ -119,7 +114,7 @@ def _page(
 
 @router.get("/settings")
 def settings_page(request: Request, session: Annotated[Session, Depends(get_session)]) -> Response:
-    """Show the budget and ranking form."""
+    """Show the budget form."""
     settings = load_settings(session)
     return _page(request, session, settings, _form_values(settings), {})
 
@@ -129,19 +124,17 @@ def save_settings(
     request: Request,
     session: Annotated[Session, Depends(get_session)],
     daily_budget_usd: Annotated[str, Form()] = "",
-    top_n: Annotated[str, Form()] = "",
-    analysis_threshold: Annotated[str, Form()] = "",
+    question_limit_usd: Annotated[str, Form()] = "",
     explanations_follow_ui: Annotated[str, Form()] = "",
 ) -> Response:
-    """Validate and save the budget and ranking thresholds."""
+    """Validate and save the budget settings."""
     settings = load_settings(session)
     values = {
         "daily_budget_usd": daily_budget_usd,
-        "top_n": top_n,
-        "analysis_threshold": analysis_threshold,
+        "question_limit_usd": question_limit_usd,
         "explanations_follow_ui": "on" if explanations_follow_ui else "",
     }
-    errors, parsed = _validate(request, values)
+    errors, parsed = _validate(request, settings, values)
     if errors:
         return _page(request, session, settings, values, errors, status_code=422)
     for column, value in parsed.items():

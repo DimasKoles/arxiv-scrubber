@@ -28,6 +28,7 @@ from arxiv_scrubber.services.drafts import (
 from arxiv_scrubber.services.profile import METHODS_DISCLOSURE_MESSAGE
 from arxiv_scrubber.web.deps import get_config, get_session, method_edits, require_researcher
 from arxiv_scrubber.web.messages import render_message
+from arxiv_scrubber.web.model_notice import model_notice
 from arxiv_scrubber.web.templating import render, translator
 
 router = APIRouter(dependencies=[Depends(require_researcher)])
@@ -61,7 +62,15 @@ def _list_page(
     request: Request, session: Session, *, status_code: int = 200, errors: dict[str, str] | None = None
 ) -> Response:
     drafts = list(session.scalars(select(Draft).order_by(Draft.id.desc())))
-    return render(request, "drafts.html", status_code=status_code, show_nav=True, drafts=drafts, errors=errors or {})
+    return render(
+        request,
+        "drafts.html",
+        status_code=status_code,
+        show_nav=True,
+        drafts=drafts,
+        errors=errors or {},
+        model_notice=model_notice(request, session, "drafts", "extract"),
+    )
 
 
 def _detail_context(request: Request, session: Session, draft: Draft) -> dict[str, Any]:

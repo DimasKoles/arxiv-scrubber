@@ -1,6 +1,11 @@
 {#- CategoryPicker: arXiv categories grouped in collapsible fieldsets with a search box; plain checkboxes post a list of codes. -#}
 {% macro category_picker(picker_id, field_name, groups, label_id, allow_remove=False, reason="") %}
-<div class="category-picker" id="{{ picker_id }}" tabindex="-1" role="group" aria-labelledby="{{ label_id }}" data-category-picker data-field="{{ field_name }}">
+<div class="category-picker" id="{{ picker_id }}" tabindex="-1" role="group" aria-labelledby="{{ label_id }}" data-category-picker data-field="{{ field_name }}" data-remove-label="{{ _("Remove category") }}">
+  <ul class="category-chips" data-picker-chips aria-label="{{ _("Selected categories") }}"{% if not groups|sum(attribute="selected") %} hidden{% endif %}>
+    {% for group in groups %}{% for row in group.rows if row.checked %}
+    <li class="category-chip" data-chip="{{ row.code }}"><span>{{ row.label }}</span><button type="button" class="chip-remove" data-chip-remove aria-label="{{ _("Remove category") }}: {{ row.label }}" hidden>×</button></li>
+    {% endfor %}{% endfor %}
+  </ul>
   <div class="field">
     <label for="{{ picker_id }}-search">{{ _("Search by code or name") }}</label>
     <input id="{{ picker_id }}-search" type="search" autocomplete="off" data-picker-search>

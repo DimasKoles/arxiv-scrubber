@@ -13,6 +13,14 @@ from arxiv_scrubber.adapters.store.models import Claim, Job, Paper, PaperVersion
 from .web_helpers import csrf_from
 
 
+def test_empty_claims_explain_what_a_claim_is_and_offer_import_paths(signed_in: TestClient) -> None:
+    page = signed_in.get("/claims")
+
+    assert "A research claim is a concise statement" in page.text
+    assert "For example:" in page.text
+    assert 'href="/imports/new"' in page.text and 'href="/drafts"' in page.text
+
+
 def test_first_claim_requires_disclosure_acknowledgement(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
@@ -25,6 +33,17 @@ def test_first_claim_requires_disclosure_acknowledgement(
     with sessions() as session:
         assert session.scalars(select(Claim)).all() == []
         assert session.get(Researcher, 1).claims_disclosure_ack_at is None  # type: ignore[union-attr]
+
+
+def test_claim_disclosure_checkbox_is_labelled_by_the_consent_sentence(signed_in: TestClient) -> None:
+    page = signed_in.get("/claims")
+
+    assert 'id="disclosure_ack"' in page.text
+    assert (
+        'for="disclosure_ack">I understand that claim texts are sent to the external language-model provider'
+        in page.text
+    )
+    assert 'data-field-help="claims_disclosure"' not in page.text
 
 
 def test_acknowledged_first_claim_is_listed_and_removes_the_disclosure(

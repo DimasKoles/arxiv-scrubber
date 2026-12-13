@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Literal
 
 from pydantic import BaseModel
 from sqlalchemy import case, func, select
@@ -22,12 +24,17 @@ from arxiv_scrubber.adapters.store.models import AIConnection, Review, Setting, 
 _REPAIR_INSTRUCTION_CHARS = len("Return only JSON matching the schema.\n\nInvalid reply:\n")
 
 
+@dataclass(frozen=True)
 class BudgetReached:
-    """Returned when a paid request cannot fit in today's remaining budget."""
+    """Returned when a paid request does not fit: which cap refused it, what is spent against it, and its size."""
+
+    which: Literal["budget", "question_limit"]
+    spent: int
+    limit: int
 
 
-def committed_micros(session: Session, day: str, *, review_id: int | None = None) -> int:
-    """Return settled costs plus active reservations in a day or review scope."""
+def committed_micros(session: Session, day: str, *, review_id: int | None = None, stage: str | None = None) -> int:
+    """Return settled costs plus active reservations in a day or review scope, optionally for one stage."""
     committed = case(
         (SpendEntry.status == "settled", SpendEntry.actual_micros),
         (SpendEntry.status == "reserved", SpendEntry.reserved_micros),
@@ -38,6 +45,8 @@ def committed_micros(session: Session, day: str, *, review_id: int | None = None
         statement = statement.where(SpendEntry.day == day, SpendEntry.review_id.is_(None))
     else:
         statement = statement.where(SpendEntry.review_id == review_id)
+    if stage is not None:
+        statement = statement.where(SpendEntry.stage == stage)
     return int(session.scalar(statement) or 0)
 
 
@@ -71,8 +80,13 @@ def reserve(
     cost_class: str = "priced",
     budget_micros: int | None = None,
     review_id: int | None = None,
-) -> SpendEntry | None:
-    """Atomically reserve a call cost, or return ``None`` when it cannot fit."""
+    stage_cap_micros: int | None = None,
+) -> SpendEntry | BudgetReached:
+    """Atomically reserve a call cost, or return ``BudgetReached`` naming the cap that refused it.
+
+    The budget is checked first, then ``stage_cap_micros`` against what this stage has committed in the same
+    scope. Only priced calls reserve money, so free and subscription calls are never refused.
+    """
     if estimate_micros < 0:
         raise ValueError("estimate_micros must not be negative")
     if cost_class not in {"priced", "free", "subscription"}:
@@ -91,8 +105,13 @@ def reserve(
             raise RuntimeError("Review limit has not been set.")
         budget = review.limit_micros
     reserved_micros = estimate_micros if cost_class == "priced" else 0
-    if committed_micros(session, day, review_id=review_id) + reserved_micros > budget:
-        return None
+    committed = committed_micros(session, day, review_id=review_id)
+    if committed + reserved_micros > budget:
+        return BudgetReached("budget", committed, budget)
+    if stage_cap_micros is not None:
+        stage_committed = committed_micros(session, day, review_id=review_id, stage=stage)
+        if stage_committed + reserved_micros > stage_cap_micros:
+            return BudgetReached("question_limit", stage_committed, stage_cap_micros)
     entry = SpendEntry(
         day=day,
         stage=stage,
@@ -162,6 +181,7 @@ def paid_call[T: BaseModel](
     day: str | None = None,
     budget_micros: int | None = None,
     review_id: int | None = None,
+    stage_cap_micros: int | None = None,
     connection_id: int | None = None,
     cost_class: str = "priced",
     draft_id: int | None = None,
@@ -169,9 +189,11 @@ def paid_call[T: BaseModel](
 ) -> T | BudgetReached | ModelOutputInvalid:
     """Reserve, execute, and settle up to one original request and one repair.
 
-    Returns the parsed ``schema`` value, ``BudgetReached`` when a request does not fit today's budget, or
-    ``ModelOutputInvalid`` when the reply (and its repair, if one fit) did not match the schema; it never
-    raises ``ModelOutputInvalid``. A provider failure raises ``ProviderUnavailable``.
+    Returns the parsed ``schema`` value, ``BudgetReached`` when a request does not fit today's budget or
+    ``stage_cap_micros``, or ``ModelOutputInvalid`` when the reply (and its repair, if one fit) did not match
+    the schema; it never raises ``ModelOutputInvalid``. A repair that does not fit returns the invalid reply,
+    except when ``stage_cap_micros`` is set, where it returns ``BudgetReached`` like the first request.
+    A provider failure raises ``ProviderUnavailable``.
 
     This function owns its ledger transactions: each reservation is committed before the model is called,
     and each settlement or release is committed at once, so no write transaction stays open across an HTTP
@@ -218,6 +240,7 @@ def paid_call[T: BaseModel](
                 day=day,
                 budget_micros=budget_micros,
                 review_id=review_id,
+                stage_cap_micros=stage_cap_micros,
                 connection_id=current_connection_id,
                 cost_class=current_cost_class,
             )
@@ -255,6 +278,7 @@ def _paid_call_once[T: BaseModel](
     day: str | None = None,
     budget_micros: int | None = None,
     review_id: int | None = None,
+    stage_cap_micros: int | None = None,
     connection_id: int | None = None,
     cost_class: str = "priced",
 ) -> T | BudgetReached | ModelOutputInvalid:
@@ -271,12 +295,13 @@ def _paid_call_once[T: BaseModel](
         max_tokens=max_tokens,
         budget_micros=budget_micros,
         review_id=review_id,
+        stage_cap_micros=stage_cap_micros,
         connection_id=connection_id,
         cost_class=cost_class,
     )
-    if first is None:
+    if isinstance(first, BudgetReached):
         session.commit()
-        return BudgetReached()
+        return first
     session.commit()
     try:
         return _complete_and_settle(
@@ -302,12 +327,13 @@ def _paid_call_once[T: BaseModel](
             max_tokens=max_tokens,
             budget_micros=budget_micros,
             review_id=review_id,
+            stage_cap_micros=stage_cap_micros,
             connection_id=connection_id,
             cost_class=cost_class,
         )
-        if repair is None:
+        if isinstance(repair, BudgetReached):
             session.commit()
-            return invalid
+            return repair
         session.commit()
         return _complete_and_settle(
             session,
@@ -334,9 +360,10 @@ def _reserve_for_call(
     max_tokens: int,
     budget_micros: int | None,
     review_id: int | None,
+    stage_cap_micros: int | None,
     connection_id: int | None,
     cost_class: str,
-) -> SpendEntry | None:
+) -> SpendEntry | BudgetReached:
     estimate = llm.estimate_micros(model=model, prompt_chars=prompt_chars, max_tokens=max_tokens)
     if estimate is None:
         raise PriceUnknown(model)
@@ -351,6 +378,7 @@ def _reserve_for_call(
         cost_class=cost_class,
         budget_micros=budget_micros,
         review_id=review_id,
+        stage_cap_micros=stage_cap_micros,
     )
 
 

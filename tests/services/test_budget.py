@@ -54,12 +54,12 @@ def test_reservations_count_until_settled_or_released(tmp_path: Path) -> None:
     sessions = _sessions(tmp_path, budget=100)
     with sessions.begin() as session:
         entry = reserve(session, day="2026-01-01", stage="analyse", model="model", estimate_micros=60, job_id=None)
-        assert entry is not None
+        assert isinstance(entry, SpendEntry)
         assert committed_micros(session, "2026-01-01") == 60
         settle(session, entry, 50)
         assert committed_micros(session, "2026-01-01") == 50
         second = reserve(session, day="2026-01-01", stage="analyse", model="model", estimate_micros=40, job_id=None)
-        assert second is not None
+        assert isinstance(second, SpendEntry)
         release(session, second)
         assert committed_micros(session, "2026-01-01") == 50
 
@@ -86,23 +86,21 @@ def test_review_reservations_use_the_review_cap_and_leave_daily_budget_unchanged
             job_id=None,
             review_id=1,
         )
-        assert review_entry is not None
+        assert isinstance(review_entry, SpendEntry)
         assert committed_micros(session, "2026-01-01") == 0
         assert committed_micros(session, "2026-01-01", review_id=1) == 100
-        assert (
-            reserve(
-                session,
-                day="2026-01-02",
-                stage="judge",
-                model="model",
-                estimate_micros=1,
-                job_id=None,
-                review_id=1,
-            )
-            is None
+        refused = reserve(
+            session,
+            day="2026-01-02",
+            stage="judge",
+            model="model",
+            estimate_micros=1,
+            job_id=None,
+            review_id=1,
         )
+        assert refused == BudgetReached("budget", 100, 100)
         day_entry = reserve(session, day="2026-01-01", stage="analyse", model="model", estimate_micros=100, job_id=None)
-        assert day_entry is not None
+        assert isinstance(day_entry, SpendEntry)
         assert committed_micros(session, "2026-01-01") == 100
         assert committed_micros(session, "2026-01-01", review_id=1) == 100
 
@@ -123,13 +121,13 @@ def test_settled_and_released_review_entries_update_only_the_review_cap(tmp_path
         first = reserve(
             session, day="2026-01-01", stage="judge", model="model", estimate_micros=60, job_id=None, review_id=1
         )
-        assert first is not None
+        assert isinstance(first, SpendEntry)
         settle(session, first, 40)
         assert committed_micros(session, "2026-01-01", review_id=1) == 40
         second = reserve(
             session, day="2026-01-01", stage="judge", model="model", estimate_micros=60, job_id=None, review_id=1
         )
-        assert second is not None
+        assert isinstance(second, SpendEntry)
         release(session, second)
         assert committed_micros(session, "2026-01-01", review_id=1) == 40
         assert committed_micros(session, "2026-01-01") == 0
@@ -191,7 +189,7 @@ def test_free_and_subscription_entries_are_ledgered_without_using_daily_or_revie
             connection_id=2,
             review_id=1,
         )
-        assert free is not None and subscription is not None
+        assert isinstance(free, SpendEntry) and isinstance(subscription, SpendEntry)
         settle(session, free, actual_micros=0, input_tokens=20, output_tokens=10)
         settle(session, subscription, actual_micros=0, input_tokens=30, output_tokens=15)
 
@@ -225,7 +223,7 @@ def test_free_entry_with_reported_price_is_reclassified_and_reports_it(tmp_path:
             cost_class="free",
             connection_id=1,
         )
-        assert entry is not None
+        assert isinstance(entry, SpendEntry)
 
         assert settle(session, entry, actual_micros=25, input_tokens=20, output_tokens=10) is True
         assert (entry.cost_class, entry.reserved_micros, entry.actual_micros) == ("priced", 0, 25)
@@ -711,7 +709,7 @@ def test_repair_is_skipped_when_budget_fits_only_first_request(tmp_path: Path) -
             max_tokens=10,
         )
 
-    assert result is invalid
+    assert result == BudgetReached("budget", 20, 50)
     assert len(llm.calls) == 1
     with sessions() as session:
         entries = session.scalars(select(SpendEntry)).all()
@@ -754,7 +752,7 @@ def test_mock_transport_skips_repair_request_when_only_first_reservation_fits(tm
             max_tokens=10,
         )
 
-    assert isinstance(result, ModelOutputInvalid)
+    assert isinstance(result, BudgetReached) and result.which == "budget"
     assert paid_requests == 1
     with sessions() as session:
         entries = session.scalars(select(SpendEntry)).all()
@@ -797,7 +795,7 @@ def test_concurrent_reservations_cannot_both_exceed_budget(tmp_path: Path) -> No
             barrier.wait()
             entry = reserve(session, day="2026-01-01", stage="analyse", model="model", estimate_micros=60, job_id=None)
             session.commit()
-            results.append(entry is not None)
+            results.append(isinstance(entry, SpendEntry))
 
     threads = [threading.Thread(target=attempt) for _ in range(2)]
     for thread in threads:
@@ -845,3 +843,92 @@ def test_reply_without_content_settles_the_cost_and_is_repaired_once(tmp_path: P
     with sessions() as session:
         entries = session.scalars(select(SpendEntry)).all()
     assert [(entry.status, entry.actual_micros) for entry in entries] == [("settled", 40), ("settled", 40)]
+
+
+def _answer(session: Session, estimate: int, **overrides: object) -> SpendEntry | BudgetReached:
+    arguments: dict[str, object] = {
+        "day": "2026-01-01",
+        "stage": "answer",
+        "model": "model",
+        "estimate_micros": estimate,
+        "job_id": None,
+        "stage_cap_micros": 50,
+    }
+    arguments.update(overrides)
+    return reserve(session, **arguments)  # type: ignore[arg-type]
+
+
+def test_stage_cap_refuses_and_names_the_question_limit(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path, budget=1000)
+    with sessions.begin() as session:
+        other = reserve(session, day="2026-01-01", stage="analyse", model="model", estimate_micros=400, job_id=None)
+        first = _answer(session, 30)
+        refused = _answer(session, 30)
+
+        assert isinstance(other, SpendEntry) and isinstance(first, SpendEntry)
+        assert refused == BudgetReached("question_limit", 30, 50)
+        assert committed_micros(session, "2026-01-01", stage="answer") == 30
+        assert committed_micros(session, "2026-01-01") == 430
+        assert isinstance(_answer(session, 20), SpendEntry)
+
+
+def test_budget_refusal_wins_over_the_stage_cap(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path, budget=100)
+    with sessions.begin() as session:
+        reserve(session, day="2026-01-01", stage="analyse", model="model", estimate_micros=90, job_id=None)
+        refused = _answer(session, 20, stage_cap_micros=1000)
+        assert refused == BudgetReached("budget", 90, 100)
+        # Budget below the stored limit: the budget binds first even when the stage cap would also refuse.
+        assert _answer(session, 20, stage_cap_micros=10) == BudgetReached("budget", 90, 100)
+
+
+def test_free_and_subscription_calls_are_not_capped(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path, budget=100)
+    with sessions.begin() as session:
+        for cost_class in ("free", "subscription"):
+            entry = _answer(session, 999, cost_class=cost_class, stage_cap_micros=0)
+            assert isinstance(entry, SpendEntry) and entry.reserved_micros == 0
+
+
+def test_paid_call_reports_the_question_limit_for_the_first_reservation(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path, budget=1000)
+    llm = FakeChatModel([({"value": "unused"}, Usage(1, 1, 60))], prices={"model": 60})
+    with sessions() as session:
+        result = _paid(session, llm, stage="answer", stage_cap_micros=50)
+
+    assert result == BudgetReached("question_limit", 0, 50)
+    assert llm.calls == []
+
+
+def test_paid_call_reports_the_question_limit_when_the_repair_does_not_fit(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path, budget=1000)
+    invalid = ModelOutputInvalid(Usage(1, 1, 20), "bad response")
+    llm = FakeChatModel([invalid, ({"value": "fixed"}, Usage(1, 1, 20))], prices={"model": 50})
+    with sessions() as session:
+        result = _paid(session, llm, stage="answer", stage_cap_micros=60)
+
+    assert result == BudgetReached("question_limit", 20, 60)
+    assert len(llm.calls) == 1
+
+
+def test_concurrent_capped_reservations_never_overshoot_the_stage_cap(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path, budget=1000)
+    barrier = threading.Barrier(4)
+    results: list[SpendEntry | BudgetReached] = []
+
+    def attempt() -> None:
+        with sessions() as session:
+            barrier.wait()
+            outcome = _answer(session, 30)
+            session.commit()
+            results.append(outcome)
+
+    threads = [threading.Thread(target=attempt) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert sum(isinstance(outcome, SpendEntry) for outcome in results) == 1
+    with sessions() as session:
+        assert committed_micros(session, "2026-01-01", stage="answer") == 30

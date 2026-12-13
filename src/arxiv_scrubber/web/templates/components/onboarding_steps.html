@@ -1,11 +1,48 @@
-{#- OnboardingSteps: the onboarding parts that remain. onboarding is the OnboardingState, gap_text the readable
-    review prerequisite that does not hold (or None). -#}
-{% macro onboarding_steps(onboarding, gap_text) %}
+{#- OnboardingChecklist: the four onboarding steps in order, each done, next, blocked or to do. onboarding is the
+    OnboardingState; the step that is next carries the one primary button. -#}
+{% from "status_labels.html" import role_label %}
+{% macro step_name(key) -%}
+{%- if key == "profile" %}{{ _("Research profile") }}
+{%- elif key == "connection" %}{{ _("Model connection") }}
+{%- elif key == "claims" %}{{ _("Research claims") }}
+{%- else %}{{ _("Initial review") }}{% endif -%}
+{%- endmacro %}
+{% macro step_line(key, number) -%}
+{{ _("Step %(number)s of 4: %(name)s", number=number, name=step_name(key)) }}
+{%- endmacro %}
+{% macro onboarding_steps(onboarding, csrf_token) %}
 <section class="onboarding-steps">
-  <h2>{{ _("Still to do before your first digest") }}</h2>
-  <ul>
-    {% if gap_text %}<li>{{ gap_text }} <a href="/profile">{{ _("Profile") }}</a> · <a href="/connections">{{ _("Connections") }}</a></li>{% endif %}
-    {% if not onboarding.review_or_digest %}<li>{{ _("Run the initial review on the Review page. It also counts as done once your first digest arrives.") }} <a href="/review/start">{{ _("Review") }}</a></li>{% endif %}
-  </ul>
+  <h2>{{ _("Get ready for your first digest") }}</h2>
+  <ol>
+    {% for step in onboarding.steps %}
+    <li class="onboarding-step onboarding-step-{{ step.status }}">
+      <h3>{{ step.number }}. {{ step_name(step.key) }}{% if step.optional %} <small>({{ _("optional") }})</small>{% endif %}</h3>
+      {% if step.status == "done" %}<p><span aria-hidden="true">✓</span> {{ _("Done") }}</p>{% endif %}
+      {% if step.key == "profile" %}
+        <p>{{ _("Choose the arXiv categories to follow and describe your topics and methods.") }}</p>
+        {% if step.status != "done" %}<p><a class="button{% if step.status != 'next' %} button-secondary{% endif %}" href="/profile">{{ _("Build your research profile") }}</a></p>{% endif %}
+      {% elif step.key == "connection" %}
+        {% if step.status == "done" %}
+          <p>{{ _("Model connection is ready.") }}</p>
+        {% elif onboarding.has_connections and onboarding.connection_role %}
+          {% if onboarding.connection_pause %}<p>{{ _("%(role)s is waiting for the daily limit of %(connection)s to reset.", role=role_label(onboarding.connection_role), connection=onboarding.connection_pause.label) }}</p>
+          {% else %}<p>{{ _("%(role)s has no working connection.", role=role_label(onboarding.connection_role)) }}</p>{% endif %}
+          {% if step.status != "done" %}<p><a class="button{% if step.status != 'next' %} button-secondary{% endif %}" href="/connections/roles">{{ _("Configure roles") }}</a>{% if onboarding.connection_pause and onboarding.connection_pause.suggestion_id %} <form method="post" action="/connections/{{ onboarding.connection_pause.suggestion_id }}/roles/{{ onboarding.connection_pause.role }}/add-suggested-backup" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">{{ _("Use %(connection)s as backup", connection=onboarding.connection_pause.suggestion_label) }}</button></form>{% endif %}</p>{% endif %}
+        {% else %}
+          <p>{{ _("Connect a language model. Start with the recommended free Gemini key.") }}</p>
+          {% if step.status != "done" %}<p><a class="button{% if step.status != 'next' %} button-secondary{% endif %}" href="/connections">{{ _("Connect a model") }}</a></p>{% endif %}
+        {% endif %}
+      {% elif step.key == "claims" %}
+        <p>{{ _("Add the claims you want checked against new papers. You can skip this and add them later.") }}</p>
+        {% if step.status != "done" %}<p><a href="/claims">{{ _("Add research claims") }}</a></p>{% endif %}
+      {% else %}
+        <p>{{ _("Rank the recent papers once. It also counts as done once your first digest arrives.") }}</p>
+        {% if step.status == "blocked" %}
+        <p class="onboarding-blocked">{{ _("Blocked until you finish:") }} {% for key in step.blocked_by %}{{ step_name(key) }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+        {% elif step.status == "next" %}<p><a class="button" href="/review/start">{{ _("Start your initial review") }}</a></p>{% endif %}
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
 </section>
 {% endmacro %}

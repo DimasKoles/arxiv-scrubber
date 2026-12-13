@@ -2,9 +2,20 @@
 
 from __future__ import annotations
 
+import io
+import re
+import sys
 from types import SimpleNamespace
+from typing import Any, cast
 
-from arxiv_scrubber.web.templating import build_environment
+import pytest
+from babel.messages.mofile import write_mo
+from babel.messages.pofile import read_po
+from babel.support import Translations
+
+from arxiv_scrubber.i18n import get_translations
+from arxiv_scrubber.web.templating import WEB_DIR, build_environment
+from scripts.i18n import LOCALES
 
 PAYLOAD = "<script>alert(1)</script>"
 
@@ -20,7 +31,14 @@ def test_every_component_macro_exists_and_escapes_untrusted_text() -> None:
         revised_version=None, first_submitted=None,
     )  # fmt: skip
     verdict = SimpleNamespace(
-        id=4, claim_text=PAYLOAD, label=PAYLOAD, quote=PAYLOAD, paper_version=2, stale_reason=PAYLOAD, mark=None
+        id=4,
+        claim_text=PAYLOAD,
+        label=PAYLOAD,
+        quote=PAYLOAD,
+        explanation=PAYLOAD,
+        paper_version=2,
+        stale_reason=PAYLOAD,
+        mark=None,
     )
     html = _render(
         """
@@ -56,12 +74,110 @@ def test_every_component_macro_exists_and_escapes_untrusted_text() -> None:
     assert 'href="/papers/3"' in html
 
 
-def test_top_nav_is_visible_without_opening_a_disclosure_on_desktop() -> None:
-    html = _render('{% from "components/layout.html" import top_nav %}{{ top_nav("tok", next_path="/search") }}')
+def _nav(language: str = "en", next_path: str = "/search") -> str:
+    environment = build_environment()
+    translations = get_translations(language)
+    cast(Any, environment).install_gettext_callables(
+        translations.gettext, translations.ngettext, newstyle=True, pgettext=translations.pgettext
+    )
+    template = environment.from_string(
+        '{% from "components/layout.html" import top_nav %}{{ top_nav("tok", lang, next_path=next_path) }}'
+    )
+    return template.render(lang=language, next_path=next_path)
 
-    assert "<details" not in html
-    assert 'type="checkbox"' in html
+
+def test_top_nav_has_a_home_link_and_marks_the_current_page_without_colour_alone() -> None:
+    html = _nav(next_path="/search")
+
+    assert '<a class="nav-brand" href="/">arxiv_scrubber</a>' in html
     assert 'href="/search" aria-current="page"' in html
+    assert html.count("aria-current") == 1
+    assert 'type="checkbox"' in html
+    assert '[aria-current="page"]' in (WEB_DIR / "static" / "app.css").read_text(encoding="utf-8")
+
+
+def test_top_nav_has_an_accessible_menu_button_for_the_scripted_mobile_menu() -> None:
+    html = _nav()
+
+    assert (
+        '<button class="nav-menu-button" type="button" aria-expanded="false" aria-controls="primary-navigation">'
+        in html
+    )
+
+
+@pytest.mark.parametrize("language", ["en", "uk", "ru"])
+def test_top_nav_groups_links_and_no_two_links_share_a_label(language: str) -> None:
+    html = _nav(language)
+
+    labels = re.findall(r"<a href=\"/[^\"]*\"[^>]*>([^<]+)</a>", html)
+    assert len(labels) == 15
+    assert len(set(labels)) == 15
+    assert html.count("<summary>") == 2
+    assert 'class="nav-heading"' in html
+    assert html.index('href="/digest"') < html.index("<summary>") < html.index('href="/profile"')
+    assert html.index('href="/profile"') < html.rindex("<summary>") < html.index('href="/connections"')
+
+
+def _compiled(language: str) -> Translations:
+    """Compile a checked-in catalog, so the test does not depend on a built .mo file (CI builds none)."""
+    with (LOCALES / language / "LC_MESSAGES" / "messages.po").open(encoding="utf-8") as source:
+        catalog = read_po(source, locale=language)
+    buffer = io.BytesIO()
+    write_mo(buffer, catalog)
+    buffer.seek(0)
+    return Translations(buffer)
+
+
+@pytest.mark.parametrize(
+    ("language", "counts", "expected"),
+    [
+        (
+            "ru",
+            (1, 3, 25),
+            (
+                "Рассмотрена 1 сохранённая статья.",
+                "Рассмотрены 3 сохранённые статьи.",
+                "Рассмотрено 25 сохранённых статей.",
+            ),
+        ),
+        (
+            "uk",
+            (1, 3, 25),
+            ("Розглянуто 1 збережену статтю.", "Розглянуто 3 збережені статті.", "Розглянуто 25 збережених статей."),
+        ),
+    ],
+)
+def test_considered_papers_uses_each_russian_and_ukrainian_plural_form(
+    language: str, counts: tuple[int, int, int], expected: tuple[str, str, str]
+) -> None:
+    translations = _compiled(language)
+
+    rendered = tuple(
+        translations.ngettext(
+            "%(count)s stored paper was considered.", "%(count)s stored papers were considered.", count
+        )
+        % {"count": count}
+        for count in counts
+    )
+
+    assert rendered == expected
+
+
+def test_top_nav_initial_review_label_is_not_the_overview_label(monkeypatch: pytest.MonkeyPatch) -> None:
+    compiled = {language: _compiled(language) for language in ("ru", "uk")}
+    module = sys.modules[__name__]
+    monkeypatch.setattr(module, "get_translations", lambda language: compiled.get(language, Translations()))
+
+    assert ">Initial review</a>" in _nav("en")
+    assert ">Початковий огляд</a>" in _nav("uk")
+    assert ">Первичный обзор</a>" in _nav("ru")
+
+
+def test_language_switcher_keeps_its_submit_button_only_as_the_no_script_fallback() -> None:
+    html = _nav()
+
+    assert "<noscript><button" in html
+    assert 'onchange="this.form.submit()"' in html
 
 
 def test_polling_fragment_stops_polling_when_the_job_is_finished() -> None:

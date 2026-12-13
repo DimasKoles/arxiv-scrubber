@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy.orm import Session, sessionmaker
 
-from tests.web.conftest import client, config, sessions, signed_in  # noqa: F401
+from tests.web.conftest import client, config, migrated_database, sessions, signed_in  # noqa: F401
 from tests.web.web_helpers import add_working_connection
 
 from .dataset import Dataset, generate

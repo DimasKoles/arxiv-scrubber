@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "components/empty_state.html" import empty_state %}
+{% from "components/model_notice.html" import model_notice as model_notice_block %}
 {% from "components/form_field.html" import form_field %}
 {% from "components/field_help.html" import field_help %}
 {% from "status_labels.html" import status_label %}
@@ -16,6 +17,7 @@
 {% else %}
   {{ empty_state(_("Upload an unpublished draft to extract claims")) }}
 {% endif %}
+{% if model_notice %}{{ model_notice_block(model_notice, csrf_token) }}{% endif %}
 <form method="post" action="/drafts" enctype="multipart/form-data" class="form-card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <div class="field{% if errors.get('file') %} field-error{% endif %}">
@@ -23,7 +25,7 @@
     <input id="file" name="file" type="file" accept="application/pdf,.pdf" required>
     {% if errors.get("file") %}<p class="error-text" id="file-error">{{ errors["file"] }}</p>{% endif %}
   </div>
-  <button type="submit">{{ _("Upload") }}</button>
+  <button type="submit"{% if model_notice %} disabled aria-describedby="model-notice"{% endif %}>{{ _("Upload") }}</button>
 </form>
 </section>
 {% endblock %}

@@ -174,7 +174,7 @@ def analyse_paper(
             decision = model_for(session, "analyse") if llm is None else None
             reader = model_for(session, "extract") if llm is None else None
         except ModelRoleUnavailable as error:
-            raise AnalysisUnavailable(str(error), retryable=False, pause_reason="signed_out") from error
+            raise AnalysisUnavailable(str(error), retryable=False, pause_reason="model_unavailable") from error
         llm = decision.llm if decision is not None else llm
         decision_model = decision.model if decision is not None else settings.model_analyse
         if llm is None or not decision_model:

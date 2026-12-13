@@ -60,7 +60,8 @@ from arxiv_scrubber.adapters.store.models import (
 from arxiv_scrubber.domain.messages import Message
 from arxiv_scrubber.domain.overview import Counter, OverviewFilter
 from arxiv_scrubber.i18n import month_bounds, researcher_today
-from arxiv_scrubber.services.review import onboarding_gap
+from arxiv_scrubber.services.connections import LimitPause, limit_pauses
+from arxiv_scrubber.services.review import connection_gap, onboarding_gap
 from arxiv_scrubber.services.schedule import next_run_time
 
 _CONSEQUENTIAL = ("supports", "contradicts", "extends")
@@ -736,22 +737,78 @@ def _top_categories(points: list[FieldPoint]) -> tuple[CategoryTotal, ...]:
 
 
 @dataclass(frozen=True)
+class OnboardingStep:
+    """One onboarding checklist step. ``status``: done, next, blocked or todo; ``blocked_by`` holds step keys."""
+
+    number: int
+    key: str
+    status: str
+    optional: bool = False
+    blocked_by: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class OnboardingState:
     """The sad §4.5 predicate: review prerequisites hold, and an initial review or a ready digest exists."""
 
     prerequisites_gap: Message | None
     review_or_digest: bool
+    profile_ready: bool = False
+    connection_ready: bool = False
+    has_claims: bool = False
+    has_connections: bool = False
+    connection_role: str | None = None
+    connection_pause: LimitPause | None = None
 
     @property
     def finished(self) -> bool:
         return self.prerequisites_gap is None and self.review_or_digest
 
+    @property
+    def steps(self) -> tuple[OnboardingStep, ...]:
+        """The four steps in order: profile, model connection, research claims (optional), initial review."""
+        required_done = {"profile": self.profile_ready, "connection": self.connection_ready}
+        nxt = next((key for key, done in required_done.items() if not done), None)
+        steps = [
+            OnboardingStep(1, "profile", "done" if self.profile_ready else "next" if nxt == "profile" else "todo"),
+            OnboardingStep(
+                2, "connection", "done" if self.connection_ready else "next" if nxt == "connection" else "todo"
+            ),
+            OnboardingStep(3, "claims", "done" if self.has_claims else "todo", optional=True),
+        ]
+        if self.review_or_digest:
+            steps.append(OnboardingStep(4, "review", "done"))
+        elif nxt is None:
+            steps.append(OnboardingStep(4, "review", "next"))
+        else:
+            blockers = tuple(key for key, done in required_done.items() if not done)
+            steps.append(OnboardingStep(4, "review", "blocked", blocked_by=blockers))
+        return tuple(steps)
+
 
 def onboarding_state(session: Session) -> OnboardingState:
-    """Whether onboarding is finished and which of its two parts remain."""
+    """Whether onboarding is finished and what each of its four steps looks like."""
     review = session.scalar(select(Review.id).limit(1)) is not None
     digest = session.scalar(select(Announcement.id).where(Announcement.status == "ready").limit(1)) is not None
-    return OnboardingState(onboarding_gap(session), review or digest)
+    has_categories = session.scalar(select(ProfileCategory.category).limit(1)) is not None
+    has_interest = (
+        session.scalar(select(ProfileTopic.id).where(ProfileTopic.kind.in_(("topic", "method"))).limit(1)) is not None
+    )
+    has_claims = session.scalar(select(Claim.id).where(Claim.deleted_at.is_(None)).limit(1)) is not None
+    gap = connection_gap(session)
+    role = gap.params.get("role") if gap is not None else None
+    role = role if isinstance(role, str) else None
+    pause = next((pause for pause in limit_pauses(session) if pause.role == role), None)
+    return OnboardingState(
+        onboarding_gap(session),
+        review or digest,
+        profile_ready=has_categories and has_interest,
+        connection_ready=gap is None,
+        has_claims=has_claims,
+        has_connections=session.scalar(select(AIConnection.id).limit(1)) is not None,
+        connection_role=role,
+        connection_pause=pause,
+    )
 
 
 @dataclass(frozen=True)
@@ -774,8 +831,16 @@ class ConnectionSummary:
     kind: str
     status: str
     cost_class: str | None
-    roles: tuple[tuple[str, str], ...]
-    """The roles bound to this connection, as (role, model)."""
+    roles: tuple[RoleSummary, ...]
+
+
+@dataclass(frozen=True)
+class RoleSummary:
+    """A model role bound to a connection and whether that role can run now."""
+
+    role: str
+    model: str
+    status: str
 
 
 @dataclass(frozen=True)
@@ -825,6 +890,8 @@ class OverviewCard:
     spend: SpendToday
     newest_related: tuple[PaperRow, ...]
     attention: Attention
+    model_blockers: tuple[str, ...]
+    stale_pause: bool
 
 
 def overview_card(session: Session, *, now: datetime) -> OverviewCard:
@@ -836,6 +903,12 @@ def overview_card(session: Session, *, now: datetime) -> OverviewCard:
     newest = session.execute(
         _rows(Counter.RELATED_ALL, OverviewFilter(), today, _screened(session, OverviewFilter())).limit(_NEWEST_RELATED)
     )
+    attention = _attention(session)
+    gap = connection_gap(session)
+    blockers = {pause.role for pause in limit_pauses(session)}
+    role = gap.params.get("role") if gap is not None else None
+    if isinstance(role, str):
+        blockers.add(role)
     return OverviewCard(
         onboarding=onboarding_state(session),
         profile=_profile_summary(session),
@@ -847,7 +920,9 @@ def overview_card(session: Session, *, now: datetime) -> OverviewCard:
         ),
         spend=_spend_today(session, settings, now),
         newest_related=tuple(_paper_row(row) for row in newest),
-        attention=_attention(session),
+        attention=attention,
+        model_blockers=tuple(sorted(blockers)),
+        stale_pause=attention.paused_digest is not None and not blockers,
     )
 
 
@@ -888,9 +963,12 @@ def _profile_summary(session: Session) -> ProfileSummary:
 
 
 def _connections(session: Session) -> tuple[ConnectionSummary, ...]:
-    roles: dict[int, list[tuple[str, str]]] = defaultdict(list)
+    paused = {pause.role for pause in limit_pauses(session)}
+    roles: dict[int, list[RoleSummary]] = defaultdict(list)
     for binding in session.scalars(select(RoleBinding).order_by(RoleBinding.role)):
-        roles[binding.connection_id].append((binding.role, binding.model))
+        roles[binding.connection_id].append(
+            RoleSummary(binding.role, binding.model, "waiting for limit" if binding.role in paused else "working")
+        )
     return tuple(
         ConnectionSummary(row.label, row.kind, row.status, row.cost_class, tuple(roles[row.id]))
         for row in session.scalars(select(AIConnection).order_by(AIConnection.id))

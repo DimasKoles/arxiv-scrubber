@@ -8,7 +8,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from arxiv_scrubber.adapters.embed import FakeEmbedder
+from arxiv_scrubber.adapters.embed import LazyEmbedder, lazy
 from arxiv_scrubber.adapters.llm.client import OpenAICompatibleChat
 from arxiv_scrubber.adapters.store.db import make_engine, session_factory
 from arxiv_scrubber.adapters.store.jobs import claim_next, complete, enqueue
@@ -132,34 +132,14 @@ def test_worker_gives_legacy_handlers_the_model_from_saved_settings(tmp_path: Pa
     monkeypatch.setattr(main, "_utcnow", lambda: NOW)  # type: ignore[attr-defined]
     monkeypatch.setitem(HANDLERS, "search", probe)  # type: ignore[attr-defined]
     monkeypatch.setattr(  # type: ignore[attr-defined]
-        main, "SentenceTransformerEmbedder", lambda name, cache_dir: loads.append(name)
+        lazy, "SentenceTransformerEmbedder", lambda name, cache_dir: loads.append(name)
     )
     main.run(config, once=True)
 
     assert len(seen) == 1
     assert isinstance(seen[0].llm, OpenAICompatibleChat)
-    assert isinstance(seen[0].embedder, main.LazyEmbedder)
+    assert isinstance(seen[0].embedder, LazyEmbedder)
     assert loads == []  # the embedding model is not loaded by a job that does not embed
-
-
-def test_lazy_embedder_loads_the_configured_model_once_on_first_use(tmp_path: Path) -> None:
-    calls: list[tuple[str, Path]] = []
-
-    def factory(name: str, cache_dir: Path) -> FakeEmbedder:
-        calls.append((name, cache_dir))
-        return FakeEmbedder()
-
-    embedder = main.LazyEmbedder(tmp_path / "models", factory)
-    embedder.use_model("configured-embed")
-    assert calls == []
-
-    first = embedder.embed(["a paper"])
-    embedder.use_model("other-model")  # ignored once loaded
-    second = embedder.embed(["another paper"])
-
-    assert calls == [("configured-embed", tmp_path / "models")]
-    assert len(first) == len(second) == 1
-    assert embedder.dim == FakeEmbedder().dim
 
 
 def test_worker_lets_handlers_commit_mid_job(tmp_path: Path, monkeypatch: object) -> None:

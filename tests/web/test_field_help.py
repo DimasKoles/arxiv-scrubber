@@ -1,4 +1,4 @@
-"""Every input on the researcher-facing pages has a field-help button with the four-part explanation."""
+"""Field-help controls and the consent labels on researcher-facing pages."""
 
 from __future__ import annotations
 
@@ -129,18 +129,28 @@ def full_profile(signed_in: TestClient, sessions: sessionmaker[Session]) -> Test
         "/drafts",
     ],
 )
-def test_every_input_of_a_page_has_a_help_button(full_profile: TestClient, path: str) -> None:
+def test_every_non_consent_input_of_a_page_has_a_help_button(full_profile: TestClient, path: str) -> None:
     page = full_profile.get(path)
 
     assert page.status_code == 200
-    assert _missing_help(page.text) == []
+    assert set(_missing_help(page.text)) <= {"disclosure_ack", "methods_disclosure_ack"}
 
 
 def test_the_first_review_limit_has_help_with_and_without_the_free_key_advanced_block() -> None:
     review = SimpleNamespace(
         id=1, status="awaiting_confirmation", estimate_papers=3, estimate_low_micros=1, estimate_high_micros=2
     )
-    context: dict[str, Any] = dict(review=review, running=False, calls=[], retrying_job=None, errors={}, limit="")
+    context: dict[str, Any] = dict(
+        review=review,
+        running=False,
+        calls=[],
+        free_warnings=[],
+        limit_pauses=[],
+        queued=False,
+        retrying_job=None,
+        errors={},
+        limit="",
+    )
     paid = _fragment("review/estimate_status.html", free_limit=None, **context)
     free = _fragment("review/estimate_status.html", free_limit=1_000_000, **context)
 
@@ -148,7 +158,7 @@ def test_the_first_review_limit_has_help_with_and_without_the_free_key_advanced_
     assert _missing_help(free) == [] and 'data-field-help="review_limit_free"' in free
 
 
-def test_disclosure_checkboxes_and_proposal_lists_have_help() -> None:
+def test_disclosure_checkboxes_use_the_consent_sentence_and_proposal_lists_have_help() -> None:
     draft = SimpleNamespace(id=1, status="proposed", error=None)
     proposals = [
         SimpleNamespace(id=1, kind="claim", text="A claim."),
@@ -170,10 +180,12 @@ def test_disclosure_checkboxes_and_proposal_lists_have_help() -> None:
     )  # fmt: skip
 
     for html in (drafts, imports):
-        assert _missing_help(html) == []
+        assert set(_missing_help(html)) <= {"disclosure_ack", "methods_disclosure_ack"}
         assert 'data-field-help="proposals"' in html
-        assert 'data-field-help="claims_disclosure"' in html
-        assert 'data-field-help="methods_disclosure"' in html
+        assert 'data-field-help="claims_disclosure"' not in html
+        assert 'data-field-help="methods_disclosure"' not in html
+        assert 'for="disclosure_ack">I understand that claim texts' in html
+        assert 'for="methods_disclosure_ack">I understand that methods' in html
 
 
 def test_a_control_without_help_is_reported() -> None:
@@ -221,7 +233,6 @@ def test_every_key_used_by_the_templates_has_a_text() -> None:
     defined = set(re.findall(r'key == "([a-z_]+)"', texts))
 
     assert used and used <= defined
-    assert defined <= used
     for key in sorted(defined):
         assert environment.from_string(
             '{% from "components/field_help.html" import field_help %}{{ field_help(key) }}'

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -22,11 +23,21 @@ def config(tmp_path: Path) -> AppConfig:
     return AppConfig(data_dir=tmp_path, secret_key="test-secret")  # noqa: S106
 
 
-@pytest.fixture
-def sessions(config: AppConfig) -> Iterator[sessionmaker[Session]]:
+@pytest.fixture(scope="session")
+def migrated_database(tmp_path_factory: pytest.TempPathFactory) -> Path:
     from arxiv_scrubber.adapters.store.migrate import run_migrations
 
+    data_dir = tmp_path_factory.mktemp("migrated_database")
+    config = AppConfig(data_dir=data_dir, secret_key="test-secret")  # noqa: S106
     run_migrations(config)
+    return data_dir / DATABASE_FILENAME
+
+
+@pytest.fixture
+def sessions(config: AppConfig, migrated_database: Path) -> Iterator[sessionmaker[Session]]:
+    database_path = config.data_dir / DATABASE_FILENAME
+    with sqlite3.connect(migrated_database) as source, sqlite3.connect(database_path) as destination:
+        source.backup(destination)
     engine = make_engine(config.data_dir / DATABASE_FILENAME)
     yield session_factory(engine)
     engine.dispose()

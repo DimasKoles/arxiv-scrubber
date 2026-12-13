@@ -6,7 +6,7 @@
 <section class="page page-analytics">
 <h1>{{ _("Analytics") }}</h1>
 {% include "analytics_body.html" %}
-<script src="/static/echarts.min.js" integrity="sha384-C2iskrW/uPW46KzOjrvJIQo4YkV8lkD+QS0CrDN18IIPIpT/g2USu8bTP3nvmIAD" defer></script>
-<script src="/static/analytics.js" defer></script>
+<script src="{{ asset_url('echarts.min.js') }}" integrity="sha384-C2iskrW/uPW46KzOjrvJIQo4YkV8lkD+QS0CrDN18IIPIpT/g2USu8bTP3nvmIAD" defer></script>
+<script src="{{ asset_url('analytics.js') }}" defer></script>
 </section>
 {% endblock %}

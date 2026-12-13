@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
-from arxiv_scrubber.adapters.store.models import Researcher
+from arxiv_scrubber.adapters.store.models import Researcher, Setting
 from arxiv_scrubber.i18n import negotiate
 
 from .web_helpers import complete_setup, csrf_from
@@ -61,6 +61,17 @@ def test_signed_in_switcher_saves_the_researcher_language(
         assert researcher.ui_language == "ru"
 
 
+def test_switching_to_a_non_english_interface_enables_local_explanations_by_default(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    response = signed_in.post("/language", data={"csrf_token": csrf_from(signed_in, "/"), "lang": "ru", "next": "/"})
+
+    assert response.status_code == 303
+    with sessions() as session:
+        settings = session.get(Setting, 1)
+        assert settings is not None and settings.explanations_follow_ui == 1
+
+
 def test_saved_language_overrides_an_existing_signed_in_session(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
@@ -104,6 +115,18 @@ def test_locale_filters_use_babel_conventions_and_researcher_time_zone(signed_in
     assert "15:30" in date
     assert "1" in number and "567" in number
     assert "12" in money and "$" in money
+
+
+def test_date_range_filter_uses_a_single_locale_aware_range() -> None:
+    from arxiv_scrubber.web.templating import build_environment
+
+    rendered = (
+        build_environment()
+        .from_string("{{ start|format_date_range(end) }}")
+        .render(start="2026-12-09", end="2026-12-10", lang="ru")
+    )
+
+    assert rendered == "9–10 декабря 2026"
 
 
 @pytest.mark.parametrize("lang", ["uk", "ru"])

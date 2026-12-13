@@ -1,0 +1,33 @@
+{% if result_kind == "busy" %}
+<section class="banner banner-warning" role="status">{{ _("A question is already being answered.") }}</section>
+{% elif result_kind == "InvalidQuestion" %}
+<p class="field-error" role="alert">{{ _("The question must be 3 to 500 characters long.") }}</p>
+{% elif result_kind == "EmptyCorpus" %}
+<section class="banner banner-warning" role="status">{{ _("Questions are answered from papers already collected.") }}</section>
+{% elif result_kind == "ModelUnavailable" %}
+<section class="banner banner-warning" role="status">{{ _("No model is set up to answer questions.") }}</section>
+{% elif result_kind == "QuestionRefused" %}
+<section class="banner banner-warning" role="status">
+  {% if result.which == "question_limit" %}{{ _("Today's question limit has been reached. Try again tomorrow or raise the limit in Settings.") }}
+  {% else %}{{ _("Today's spending budget has been reached. Try again tomorrow or raise the budget in Settings.") }}{% endif %}
+</section>
+{% elif result_kind == "Failed" %}
+<section class="banner banner-warning" role="status">{{ failure }}</section>
+{% elif result_kind == "Answer" %}
+  {% if result.cards %}
+  <p>{% trans count=result.considered %}{{ count }} stored paper was considered.{% pluralize %}{{ count }} stored papers were considered.{% endtrans %}</p>
+  <div class="paper-list">
+  {% for card in result.cards %}
+    <article class="paper-entry">
+      {% if card.score is not none %}<span class="score">{{ card.score }}/100</span>{% endif %}
+      <h3><a href="/papers/{{ card.paper_id }}">{{ card.title | math_text }}</a></h3>
+      <p><a href="https://arxiv.org/abs/{{ card.arxiv_id }}" rel="noopener noreferrer">{% trans id=card.arxiv_id %}arXiv:{{ id }}{% endtrans %}</a></p>
+      <p class="reason">{{ card.explanation | math_text }}</p>
+      <blockquote>{{ card.quote | math_text }}</blockquote>
+    </article>
+  {% endfor %}
+  </div>
+  {% else %}
+  <section class="banner" role="status">{{ _("No stored paper answers this question. Try rephrasing it or fetch more papers on the Papers by period page.") }}</section>
+  {% endif %}
+{% endif %}

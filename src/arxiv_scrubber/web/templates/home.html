@@ -1,9 +1,7 @@
 {% extends "base.html" %}
-{% from "components/empty_state.html" import empty_state %}
 {% from "components/onboarding_steps.html" import onboarding_steps %}
 {% block content %}
 <section class="page page-home">
-{{ empty_state(_("Build your research profile to tell arxiv_scrubber which papers matter to you."), _("Build your research profile"), "/profile") }}
-{{ onboarding_steps(onboarding, gap_text) }}
+  {{ onboarding_steps(onboarding, csrf_token) }}
 </section>
 {% endblock %}

@@ -197,3 +197,10 @@ def test_visitor_only_reaches_signin_for_schedule(account: TestClient) -> None:
     assert change.headers["location"] == "/signin"
     assert save.status_code == 303
     assert save.headers["location"] == "/signin"
+
+
+def test_schedule_does_not_repeat_form_actions_as_progress_links(signed_in: TestClient) -> None:
+    response = signed_in.get("/schedule")
+
+    assert response.status_code == 200
+    assert 'class="progress-steps"' not in response.text

@@ -11,7 +11,7 @@ from typing import Annotated, Any
 from babel.support import Translations
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from arxiv_scrubber.adapters.store.models import Feedback, Job, Paper, Review, Screening, Setting
@@ -19,17 +19,20 @@ from arxiv_scrubber.domain.errors import ReviewInvalid
 from arxiv_scrubber.domain.messages import Message
 from arxiv_scrubber.domain.relevance import Group, order_key
 from arxiv_scrubber.domain.review import ReviewStatus
+from arxiv_scrubber.services.connections import limit_pauses
 from arxiv_scrubber.services.review import (
     category_count,
     confirm,
     estimate_calls,
     free_limit_usd,
+    free_limit_warnings,
     highlights,
     rerun,
     start_estimate,
 )
 from arxiv_scrubber.web.deps import get_session, require_researcher
-from arxiv_scrubber.web.messages import render_message
+from arxiv_scrubber.web.messages import render_message, role_title
+from arxiv_scrubber.web.model_notice import ModelNotice, model_notice
 from arxiv_scrubber.web.revision import original_month, replaced_paper_ids
 from arxiv_scrubber.web.status import retry_time, safe_job_error
 from arxiv_scrubber.web.templating import render, translator
@@ -88,7 +91,12 @@ def _date_values() -> dict[str, str]:
 
 
 def _start_page(
-    request: Request, values: dict[str, str], errors: dict[str, str], *, status_code: int = 200
+    request: Request,
+    values: dict[str, str],
+    errors: dict[str, str],
+    notice: ModelNotice | None,
+    *,
+    status_code: int = 200,
 ) -> Response:
     return render(
         request,
@@ -97,13 +105,18 @@ def _start_page(
         show_nav=True,
         values=values,
         errors=errors,
+        model_notice=notice,
     )
 
 
+def _model_notice(request: Request, session: Session) -> ModelNotice | None:
+    return model_notice(request, session, "review", "screen", "extract", "analyse")
+
+
 @router.get("/review/start")
-def review_start_form(request: Request) -> Response:
-    """Show the period form, prefilled with the last thirty days."""
-    return _start_page(request, _date_values(), {})
+def review_start_form(request: Request, session: Annotated[Session, Depends(get_session)]) -> Response:
+    """Show the period form, prefilled with the last thirty days, behind a notice when a model is not connected."""
+    return _start_page(request, _date_values(), {}, _model_notice(request, session))
 
 
 @router.post("/review/start")
@@ -123,15 +136,19 @@ def start_review(
             for name, value in values.items()
             if _parse_date(value) is None
         }
-        return _start_page(request, values, errors, status_code=422)
+        return _start_page(request, values, errors, _model_notice(request, session), status_code=422)
     try:
         review = start_estimate(session, start, end, now=datetime.now(UTC))
         session.commit()
     except ReviewInvalid as error:
         session.rollback()
-        return _start_page(
-            request, values, {"period_end": render_message(error.message, translator(request))}, status_code=422
-        )
+        notice = _model_notice(request, session)
+        # The notice already says which model is missing and links to the Connections page.
+        if notice and error.message.code == "model.role_unavailable":
+            failures: dict[str, str] = {}
+        else:
+            failures = {"period_end": render_message(error.message, translator(request))}
+        return _start_page(request, values, failures, notice, status_code=422)
     return RedirectResponse(f"/review/{review.id}", status_code=303)
 
 
@@ -255,6 +272,35 @@ def _retrying_job(session: Session, review_id: int) -> Job | None:
     return None
 
 
+def _waits_in_queue(session: Session, review_id: int) -> bool:
+    """Whether this review's job has not started because an earlier job is running or due before it."""
+    for job in session.scalars(select(Job).where(Job.status == "queued", Job.attempts == 0).order_by(Job.id)):
+        try:
+            if json.loads(job.payload).get("review_id") != review_id:
+                continue
+        except (TypeError, ValueError):
+            continue
+        earlier = session.scalar(
+            select(Job.id)
+            .where(
+                Job.id != job.id,
+                or_(
+                    Job.status == "running",
+                    and_(
+                        Job.status == "queued",
+                        Job.paused_reason.is_(None),
+                        or_(
+                            Job.next_run_at < job.next_run_at, and_(Job.next_run_at == job.next_run_at, Job.id < job.id)
+                        ),
+                    ),
+                ),
+            )
+            .limit(1)
+        )
+        return earlier is not None
+    return False
+
+
 def _retry_context(session: Session, review_id: int, translations: Translations) -> dict[str, Any]:
     """Build the safe retry fields shared by estimate and running review status fragments."""
     job = _retrying_job(session, review_id)
@@ -263,6 +309,8 @@ def _retry_context(session: Session, review_id: int, translations: Translations)
         "retrying_job": job,
         "retry_time": retry_time(job, settings) if job is not None and settings is not None else None,
         "retry_reason": safe_job_error(job.last_error, translations) if job is not None else None,
+        "limit_pauses": limit_pauses(session),
+        "queued": _waits_in_queue(session, review_id),
     }
 
 
@@ -281,13 +329,29 @@ def _estimate_page(
         status_code=status_code,
         show_nav=True,
         review=review,
-        calls=estimate_calls(session, review),
+        calls=_localized_call_estimates(session, review, translator(request)),
+        free_warnings=free_limit_warnings(session, review, day=datetime.now(UTC).date().isoformat()),
         free_limit=free_limit_usd(session, review),
         errors=errors or {},
         limit=limit,
         running=review.status == ReviewStatus.ESTIMATING.value,
         **_retry_context(session, review.id, translator(request)),
     )
+
+
+def _localized_call_estimates(
+    session: Session, review: Review, translations: Translations
+) -> list[dict[str, str | int]]:
+    """Replace internal work identifiers with the human-facing role and stage names."""
+    names = {
+        "judging": role_title("judging", translations),
+        "analysis": translations.gettext("Deep analysis"),
+        "reading papers for analysis": translations.gettext("Reading papers for analysis"),
+    }
+    return [
+        {"work": names.get(call.work, call.work), "connection": call.connection, "calls": call.calls}
+        for call in estimate_calls(session, review)
+    ]
 
 
 @router.get("/review/{review_id}")
@@ -315,7 +379,8 @@ def review_status(request: Request, review_id: int, session: Annotated[Session, 
             request,
             "review/estimate_status.html",
             review=review,
-            calls=estimate_calls(session, review),
+            calls=_localized_call_estimates(session, review, translator(request)),
+            free_warnings=free_limit_warnings(session, review, day=datetime.now(UTC).date().isoformat()),
             free_limit=free_limit_usd(session, review),
             running=review.status == "estimating",
             **_retry_context(session, review.id, translator(request)),

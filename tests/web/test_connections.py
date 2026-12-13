@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -88,6 +89,26 @@ def _connections(sessions: sessionmaker[Session]) -> list[AIConnection]:
         rows = list(session.scalars(select(AIConnection).order_by(AIConnection.id)))
         session.expunge_all()
         return rows
+
+
+def test_connection_options_are_whole_card_select_actions(signed_in: TestClient) -> None:
+    response = signed_in.get("/connections")
+
+    assert response.status_code == 200
+    assert 'class="connection-option"' in response.text
+    assert response.text.count('#connection-dialog"') == 6
+    assert "Show the steps" not in response.text
+    assert ">Select</span>" in response.text
+
+
+def test_connection_dialog_uses_cancel_for_the_secondary_action(signed_in: TestClient) -> None:
+    response = signed_in.get("/connections/new/gemini")
+
+    assert response.status_code == 200
+    assert 'id="connection-dialog"' in response.text
+    assert 'id="popup-title" tabindex="-1"' in response.text
+    assert ">Cancel</button>" in response.text
+    assert ">Close</button>" not in response.text
 
 
 def test_add_connection_waits_for_a_brief_worker_write_lock(signed_in: TestClient, config: AppConfig) -> None:
@@ -179,7 +200,7 @@ def test_cards_are_listed_in_order_with_the_free_gemini_key_recommended(signed_i
     assert 'hx-get="/connections/new/codex_chatgpt"' not in text
     assert text.index("Advanced") < text.index("Other compatible endpoint")
     assert CARD_ORDER[0] == "gemini"
-    assert "Step 3 of 4: connect a model" in text
+    assert "Step 2 of 4: Model connection" in text
     assert "Free Gemini key" in text
 
 
@@ -376,7 +397,8 @@ def test_free_options_show_gemini_first_and_the_router_as_fallback_with_a_notice
 
     router = signed_in.get("/connections/new/openrouter_free", headers={"HX-Request": "true"}).text
     assert "changes from request to request" in router
-    assert "may keep or train on what is sent" in router
+    assert "not suitable for reliable judging" in router
+    assert "may also keep or train on what is sent" in router
     gemini = signed_in.get("/connections/new/gemini", headers={"HX-Request": "true"}).text
     assert "changes from request to request" not in gemini
 
@@ -402,7 +424,7 @@ def test_a_working_test_says_which_model_answered_what_it_costs_and_binds_the_de
     assert response.status_code == 200
     assert "It works." in response.text and f"The model {HAIKU} answered." in response.text
     assert "Calls cost money" in response.text
-    assert "Step 4 of 4: build your research profile." in response.text
+    assert "Step 1 of 4: Research profile" in response.text
     assert KEY not in response.text
     [connection] = _connections(sessions)
     assert (connection.label, connection.status, connection.cost_class) == ("My router", "working", "priced")
@@ -598,6 +620,7 @@ def test_roles_page_shows_the_bound_models_prefilled_with_defaults_and_saves_cha
 
     page = signed_in.get("/connections/roles").text
     assert f'value="{HAIKU}"' in page and f'value="{TERRA}"' in page
+    assert "Free models via OpenRouter change from request to request" in page
     assert "not evaluated" not in page
     assert "Analysis decision" not in page
 
@@ -618,6 +641,212 @@ def test_roles_page_shows_the_bound_models_prefilled_with_defaults_and_saves_cha
         "judging": (connection.id, TERRA, 1),
     }
     assert "not evaluated" in response.text
+
+
+def test_roles_page_shows_paper_questions_as_using_paper_reading_until_bound(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in)
+    [connection] = _connections(sessions)
+
+    page = signed_in.get("/connections/roles").text
+
+    assert "Paper questions" in page and "Uses paper reading" in page
+    assert 'name="answering_use_reading" value="yes" checked' in page and f'value="{HAIKU}"' in page
+    assert "Paper questions — Backups" not in page
+    assert "answering" not in re.sub(r'(name|id|for|action|hx-\w+)="[^"]*"', "", page)
+
+    # Saving the form with the box ticked leaves paper questions unbound, so they keep following paper reading.
+    response = signed_in.post(
+        "/connections/roles",
+        data={
+            "csrf_token": csrf_from(signed_in, "/connections/roles"),
+            "reading_connection": str(connection.id),
+            "reading_model": "my/cheap-model",
+            "judging_connection": str(connection.id),
+            "judging_model": TERRA,
+            "answering_connection": str(connection.id),
+            "answering_model": HAIKU,
+            "answering_use_reading": "yes",
+        },
+    )
+    assert response.status_code == 200
+    assert set(_bindings(sessions)) == {"reading", "judging"}
+
+
+def test_roles_page_binds_and_unbinds_paper_questions(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in)
+    [connection] = _connections(sessions)
+    form = {
+        "reading_connection": str(connection.id),
+        "reading_model": HAIKU,
+        "judging_connection": str(connection.id),
+        "judging_model": TERRA,
+        "answering_connection": str(connection.id),
+        "answering_model": "my/answer-model",
+    }
+
+    bound = signed_in.post(
+        "/connections/roles", data={"csrf_token": csrf_from(signed_in, "/connections/roles"), **form}
+    )
+
+    assert bound.status_code == 200 and _bindings(sessions)["answering"] == (connection.id, "my/answer-model", 0)
+    assert "Uses paper reading" not in bound.text and "Paper questions — Backups" in bound.text
+
+    unbound = signed_in.post(
+        "/connections/roles",
+        data={"csrf_token": csrf_from(signed_in, "/connections/roles"), **form, "answering_use_reading": "yes"},
+    )
+
+    assert unbound.status_code == 200 and "answering" not in _bindings(sessions)
+    assert "Uses paper reading" in unbound.text
+
+
+def test_a_rejected_save_keeps_the_paper_questions_row_when_it_asked_to_use_reading(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in)
+    [connection] = _connections(sessions)
+
+    response = signed_in.post(
+        "/connections/roles",
+        data={
+            "csrf_token": csrf_from(signed_in, "/connections/roles"),
+            "reading_connection": "0",
+            "reading_model": HAIKU,
+            "judging_connection": str(connection.id),
+            "judging_model": TERRA,
+            "answering_connection": str(connection.id),
+            "answering_model": HAIKU,
+            "answering_use_reading": "yes",
+        },
+    )
+
+    assert response.status_code == 422 and "Uses paper reading" in response.text
+
+
+def test_paper_questions_backups_can_be_added_and_removed(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in)
+    [connection] = _connections(sessions)
+    token = csrf_from(signed_in, "/connections/roles")
+
+    added = signed_in.post(
+        "/connections/roles/answering/backups",
+        data={"csrf_token": token, "connection": str(connection.id), "model": "answer-backup"},
+    )
+    assert added.status_code == 200
+    with sessions() as session:
+        assert [(b.role, b.model) for b in session.scalars(select(RoleBackup))] == [("answering", "answer-backup")]
+    removed = signed_in.post("/connections/roles/answering/backups/1/remove", data={"csrf_token": token})
+    assert removed.status_code == 200
+    with sessions() as session:
+        assert list(session.scalars(select(RoleBackup))) == []
+    assert (
+        signed_in.get("/connections/roles/answering/model", params={"answering_connection": connection.id}).status_code
+        == 200
+    )
+
+
+def test_openrouter_role_choices_use_the_public_text_catalog_without_sending_the_key(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    """The chooser uses a recorded public list and persists the selected exact identifier."""
+    public_requests: list[httpx.Request] = []
+    models = [
+        {
+            "id": HAIKU,
+            "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+            "pricing": {"prompt": "0.000001", "completion": "0.000002"},
+        },
+        {
+            "id": TERRA,
+            "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+            "pricing": {"prompt": "0.000001", "completion": "0.000002"},
+        },
+        {
+            "id": "acme/reader",
+            "name": "Acme <reader>",
+            "description": "Text <b>only</b>",
+            "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+            "pricing": {"prompt": "0.000001", "completion": "0.000002"},
+        },
+        {
+            "id": "acme/image",
+            "name": "Image model",
+            "architecture": {"input_modalities": ["image"], "output_modalities": ["image"]},
+            "pricing": {"prompt": "0.000001", "completion": "0.000002"},
+        },
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            public_requests.append(request)
+            return httpx.Response(200, json={"data": models})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": '{"ok": true}'}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            },
+        )
+
+    _use(signed_in, httpx.Client(transport=httpx.MockTransport(handler)))
+    added = _add(signed_in)
+    assert added.status_code == 200 and "It works." in added.text
+    [connection] = _connections(sessions)
+
+    page = signed_in.get("/connections/roles").text
+
+    assert "Acme &lt;reader&gt;" in page and "Text &lt;b&gt;only&lt;/b&gt;" in page
+    assert "Image model" not in page
+    assert "1.0000 USD input / 2.0000 USD output per million tokens" in page
+    assert "≈ 0.0120 USD per paper read" in page
+    assert public_requests[-1].headers.get("authorization") is None
+
+    response = signed_in.post(
+        "/connections/roles",
+        data={
+            "csrf_token": csrf_from(signed_in, "/connections/roles"),
+            "reading_connection": str(connection.id),
+            "reading_suggested_model": "acme/reader",
+            "reading_model": "",
+            "judging_connection": str(connection.id),
+            "judging_suggested_model": "acme/reader",
+            "judging_model": "",
+        },
+    )
+
+    assert response.status_code == 200
+    assert _bindings(sessions)["reading"] == (connection.id, "acme/reader", 0)
+
+
+def test_model_identifier_rejects_markup_and_keeps_bindings_unchanged(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in)
+    [connection] = _connections(sessions)
+    before = _bindings(sessions)
+
+    response = signed_in.post(
+        "/connections/roles",
+        data={
+            "csrf_token": csrf_from(signed_in, "/connections/roles"),
+            "reading_connection": str(connection.id),
+            "reading_model": "<invalid>",
+            "judging_connection": str(connection.id),
+            "judging_model": TERRA,
+        },
+    )
+
+    assert response.status_code == 422
+    assert _bindings(sessions) == before
 
 
 def test_roles_page_adds_reorders_and_removes_backups(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
@@ -708,8 +937,8 @@ def test_defaults_of_a_not_evaluated_preset_carry_the_tag_and_follow_the_chosen_
     [connection] = _connections(sessions)
 
     page = signed_in.get("/connections/roles").text
-    assert page.count('value="gemini-2.5-flash"') == 2
-    assert page.count("not evaluated") == 2
+    assert page.count('value="gemini-2.5-flash"') == 3  # reading, judging and the unbound paper questions row
+    assert page.count("not evaluated") == 3
     assert _bindings(sessions)["judging"] == (connection.id, "gemini-2.5-flash", 0)
 
     fragment = signed_in.get(f"/connections/roles/judging/model?judging_connection={connection.id}")
@@ -764,8 +993,53 @@ def test_the_analysis_row_appears_only_when_kept_and_can_be_removed(
 
 
 def test_mutating_routes_require_the_csrf_token(signed_in: TestClient) -> None:
-    for path in ("/connections", "/connections/roles", "/connections/1/test", "/connections/roles/analysis/remove"):
+    for path in (
+        "/connections",
+        "/connections/roles",
+        "/connections/1/test",
+        "/connections/1/use-for-roles",
+        "/connections/1/add-as-backup",
+        "/connections/roles/analysis/remove",
+    ):
         assert signed_in.post(path, data={"csrf_token": "wrong"}).status_code == 403, path
+
+
+def test_new_safe_connection_can_replace_roles_or_be_added_as_idempotent_backup(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    free = [{"id": "openrouter/free", "pricing": {"prompt": "0", "completion": "0"}}]
+    _use(signed_in, _provider(free))
+    _add(signed_in, "openrouter_free", label="First free key")
+    _add(signed_in, "openrouter_free", label="Second free key")
+    first, second = _connections(sessions)
+    token = csrf_from(signed_in, "/connections")
+
+    roles = signed_in.post(f"/connections/{second.id}/use-for-roles", data={"csrf_token": token})
+    first_backup = signed_in.post(f"/connections/{first.id}/add-as-backup", data={"csrf_token": token})
+    repeat_backup = signed_in.post(f"/connections/{first.id}/add-as-backup", data={"csrf_token": token})
+
+    assert (roles.status_code, first_backup.status_code, repeat_backup.status_code) == (303, 303, 303)
+    assert {role: value[0] for role, value in _bindings(sessions).items()} == {
+        "reading": second.id,
+        "judging": second.id,
+    }
+    with sessions() as session:
+        backups = list(session.scalars(select(RoleBackup).order_by(RoleBackup.role, RoleBackup.position)))
+    assert [(backup.role, backup.connection_id) for backup in backups] == [("judging", first.id), ("reading", first.id)]
+
+
+def test_one_click_role_actions_reject_priced_connections(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in, "openrouter")
+    [connection] = _connections(sessions)
+    with sessions.begin() as session:
+        session.get(AIConnection, connection.id).cost_class = "priced"  # type: ignore[union-attr]
+    token = csrf_from(signed_in, "/connections")
+
+    assert signed_in.post(f"/connections/{connection.id}/use-for-roles", data={"csrf_token": token}).status_code == 422
+    assert signed_in.post(f"/connections/{connection.id}/add-as-backup", data={"csrf_token": token}).status_code == 422
 
 
 def test_a_compatible_endpoint_binds_its_tested_model_to_both_roles_as_not_evaluated(

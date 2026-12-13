@@ -1,7 +1,7 @@
 {#- PaperEntry: one ranked row. entry has paper_id, arxiv_id, title, reason, score (None = ranked only),
     status (label or None), screening_id and mark. topic_score and method_score (None without two-axis judging)
     replace the single score. -#}
-{% from "components/status_badge.html" import status_badge %}
+{% from "components/status_badge.html" import status_badge, status_text %}
 {% from "components/analysis_failure.html" import failure_text, retry_analysis %}
 {% from "components/feedback_buttons.html" import feedback_buttons %}
 {% from "components/revised_badge.html" import revised_badge with context %}
@@ -16,6 +16,7 @@
   {% if entry.score is none %}<p>{{ _("Ranking only means this paper was ordered by relevance; deep analysis happens in the next scheduled run.") }}</p>{% endif %}
   <p><a href="https://arxiv.org/abs/{{ entry.arxiv_id }}" rel="noopener noreferrer">{% trans id=entry.arxiv_id %}arXiv:{{ id }}{% endtrans %}</a>
     {% if entry.status %}{{ status_badge(entry.status) }}{% endif %}</p>
+  {% if entry.verdicts is defined and entry.verdicts %}<p class="verdict-links">{% for verdict in entry.verdicts %}<a href="/papers/{{ entry.paper_id }}#verdict-{{ verdict.id }}" aria-label="{{ _("%(verdict)s claim %(claim)s", verdict=status_text(verdict.label), claim=verdict.claim_number) }}">{{ status_badge(verdict.label) }} {{ _("claim %(claim)s", claim=verdict.claim_number) }}</a>{% if not loop.last %} {% endif %}{% endfor %}</p>{% endif %}
   {{ revised_badge(entry) }}
   {% if entry.status == "analysis failed" %}
   <div id="retry-{{ entry.screening_id }}" class="analysis-failure"><p>{{ failure_text(entry.failure_reason) }}</p>{{ retry_analysis(entry.paper_id, csrf_token, "#retry-" ~ entry.screening_id) }}</div>

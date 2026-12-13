@@ -8,12 +8,14 @@
 {% block content %}
 <section class="page page-profile">
 <h1>{{ _("Interest profile") }}</h1>
-<p>{{ _("Add the topics, methods, and claims that define your work. Then estimate your first review; it starts only after you confirm the estimate and set a one-off limit.") }}</p>
+{% if next_step == "connection" %}<p><a class="button" href="/connections">{{ _("Next: connect a model") }}</a></p>
+{% elif next_step == "review" %}<p><a class="button" href="/review/start">{{ _("Next: start the initial review") }}</a></p>{% endif %}
+<p>{% trans %}Add the topics and methods that define your work; your research claims live on the <a href="/claims">Claims</a> page. Then estimate your initial review; it starts only after you confirm the estimate and set a one-off limit.{% endtrans %}</p>
 {% if not values.get("categories") %}<p class="banner banner-info" role="status">{{ _("Choose at least one category") }}</p>{% endif %}
-<form method="post" action="/profile" class="form-card">
+<form method="post" action="/profile" class="form-card" data-profile-form>
   {% if errors %}<p class="banner banner-error" role="alert">{{ _("Profile not saved: fix the highlighted field") }}</p>{% endif %}
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true">{{ _("Save") }}</button>
+  <button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true" data-profile-save></button>
   <fieldset>
     <legend>{{ _("Research interests") }}</legend>
   <div class="field{% if errors.get('categories') %} field-error{% endif %}">
@@ -22,8 +24,8 @@
     {{ render_picker("categories", "categories[]", category_picker, "categories-label", allow_remove=True) }}
     {% if errors.get("categories") %}<p class="error-text" id="categories-error">{{ errors["categories"] }}</p>{% endif %}
   </div>
-  <fieldset class="custom-category">
-    <legend>{{ _("Add a category that is not in the list") }}</legend>
+  <details class="custom-category"{% if errors.get("custom_code") or custom.code %} open{% endif %}>
+    <summary>{{ _("Add a category that is not in the list") }}</summary>
     <div class="field{% if errors.get('custom_code') %} field-error{% endif %}">
       <div class="field-heading"><label for="custom_code">{{ _("Category code (for example astro-ph.XY)") }}</label>{{ field_help("custom_category_code", _("Category code (for example astro-ph.XY)")) }}</div>
       <input id="custom_code" name="custom_code" type="text" value="{{ custom.code }}" maxlength="40" autocomplete="off"{% if errors.get("custom_code") %} aria-describedby="custom_code-error"{% endif %}>
@@ -34,13 +36,20 @@
       <input id="custom_name" name="custom_name" type="text" value="{{ custom.name }}" maxlength="200" autocomplete="off">
     </div>
     <button type="submit" formaction="/profile/categories/custom" formnovalidate>{{ _("Add to the list") }}</button>
-  </fieldset>
+  </details>
   {{ form_field("topics", _("Topics (one per line)"), values.get("topics", ""), errors.get("topics"), kind="textarea", required=False, help="topics") }}
   {{ form_field("keywords", _("Keywords (one per line)"), values.get("keywords", ""), errors.get("keywords"), kind="textarea", required=False, help="keywords") }}
   </fieldset>
   <fieldset>
     <legend>{{ _("Research methods") }}</legend>
   {{ form_field("methods", _("Methods (one per line)"), values.get("methods", ""), errors.get("methods"), kind="textarea", required=False, help="methods") }}
+  {% if disclosure_needed %}
+  <div class="field field-check consent-check{% if errors.get('methods_disclosure_ack') %} field-error{% endif %}" id="methods-consent" data-methods-consent>
+    <input type="checkbox" id="methods_disclosure_ack" name="methods_disclosure_ack" value="yes"{% if errors.get("methods_disclosure_ack") %} aria-describedby="methods_disclosure_ack-error"{% endif %}>
+    <label for="methods_disclosure_ack">{{ _("I understand that methods are sent to the language-model provider whenever papers are judged.") }}</label>
+    {% if errors.get("methods_disclosure_ack") %}<p class="error-text" id="methods_disclosure_ack-error">{{ errors["methods_disclosure_ack"] }}</p>{% endif %}
+  </div>
+  {% endif %}
   <div class="field{% if errors.get('method_categories') %} field-error{% endif %}">
     <div class="field-heading"><span class="field-label" id="method_categories-label">{{ _("Method categories") }}</span>{{ field_help("method_categories", _("Method categories")) }}</div>
     <p class="field-help" id="method_categories-help">{{ _("Categories whose papers can match your methods, for example stat.ME or astro-ph.IM. Categories you already subscribe to are not offered here.") }}</p>
@@ -50,19 +59,19 @@
   {% if values.get("method_categories") and not values.get("methods") %}
   <p class="banner banner-info" role="status">{{ _("Method categories contribute papers only once at least one method is listed.") }}</p>
   {% endif %}
-  {% if disclosure_needed %}
-  <p class="banner banner-info" role="status">{{ methods_disclosure_message }}</p>
-    <div class="field field-check"><label><input type="checkbox" name="methods_disclosure_ack" value="yes"> {{ _("I understand") }}</label>{{ field_help("methods_disclosure", _("I understand")) }}</div>
-  {% endif %}
   </fieldset>
-  <button type="submit">{{ _("Save") }}</button>
-  <a href="/imports/new">{{ _("Import from my arXiv papers") }}</a>
+  <p><a href="/imports/new">{{ _("Import from my arXiv papers") }}</a></p>
   <p class="field-help">
     {{ sync_status(synced_at) }}
     <button type="submit" formaction="/profile/categories/sync" formnovalidate hx-post="/profile/categories/sync" hx-params="none" hx-target="#notices" hx-swap="beforeend" hx-indicator="#category-sync-progress" hx-disabled-elt="this">{{ _("Update category list from arXiv") }}</button>
   </p>
   <div id="category-sync-progress" class="sync-progress">{{ terminal_progress(_("Reading the category list from arXiv.")) }}</div>
-  <script src="/static/category_picker.js" defer></script>
+  <div class="save-bar">
+    <button type="submit" data-profile-save>{{ _("Save") }}</button>
+    <p class="field-help" data-save-hint hidden>{{ _("Tick the “I understand” box under the methods to save.") }}</p>
+  </div>
+  <script src="{{ asset_url('category_picker.js') }}" defer></script>
+  <script src="{{ asset_url('profile_form.js') }}" defer></script>
   {% if first_invalid_field %}<script>document.getElementById("{{ first_invalid_field }}").focus()</script>{% endif %}
 </form>
 <div id="category-sync-result"></div>

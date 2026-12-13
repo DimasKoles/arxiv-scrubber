@@ -24,3 +24,16 @@ document.addEventListener("pointerdown", (event) => {
     if (details !== inside) details.open = false;
   });
 });
+
+// On narrow screens the checkbox and label remain the no-JavaScript navigation fallback.
+// With JavaScript, expose a stateful button and keep the checkbox as the display mechanism.
+document.documentElement.classList.add("js");
+document.querySelectorAll(".top-nav").forEach((nav) => {
+  const toggle = nav.querySelector(".nav-toggle");
+  const button = nav.querySelector(".nav-menu-button");
+  if (!(toggle instanceof HTMLInputElement) || !(button instanceof HTMLButtonElement)) return;
+  button.addEventListener("click", () => {
+    toggle.checked = !toggle.checked;
+    button.setAttribute("aria-expanded", String(toggle.checked));
+  });
+});

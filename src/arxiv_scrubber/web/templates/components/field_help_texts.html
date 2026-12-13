@@ -128,6 +128,12 @@
   _("It lets the role continue if earlier connections in its chain refuse for the day."),
   _("Paid backups are used only when this box is ticked. Their calls count against the daily budget; drafts still go only to consented connections."),
   _("Leave it unticked to use only free or subscription backups.")) }}
+{%- elif key == "role_use_reading" %}
+{{ parts(
+  _("Whether questions about papers use the same connection and model as paper reading."),
+  _("It lets questions work on the paper reading model with no extra setup, and lets you pick another model for them later."),
+  _("While ticked, the connection and model above are ignored; questions follow paper reading, including its backups. Untick it and save to use the chosen connection and model for questions only."),
+  _("Leave it ticked until you want a different model for questions.")) }}
 {%- elif key == "role_switches" %}
 {{ block_parts(
   _("Connections the program changed today while processing a role."),

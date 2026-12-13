@@ -4,23 +4,27 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Annotated
 from urllib.parse import urlparse
 
 import httpx
+from babel.support import Translations
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
+from fastapi.responses import RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from arxiv_scrubber.adapters.llm.catalog import ModelChoice, choices_for_preset
 from arxiv_scrubber.adapters.llm.presets import PRESETS, codex_subscription_enabled, offered_presets
 from arxiv_scrubber.adapters.store.models import AIConnection, ProfileTopic, RoleBinding, SpendEntry
 from arxiv_scrubber.cli_runner.client import CliRunnerClient, DeviceCode, RunnerError
 from arxiv_scrubber.domain.errors import ConnectionInvalid
 from arxiv_scrubber.services import connections as service
-from arxiv_scrubber.services.connections import ANALYSIS_ROLE, ROLES, ProbeResult
+from arxiv_scrubber.services.connections import ANALYSIS_ROLE, ANSWERING_ROLE, EDITABLE_ROLES, ROLES, ProbeResult
 from arxiv_scrubber.web.deps import get_session, require_researcher
-from arxiv_scrubber.web.messages import render_message
+from arxiv_scrubber.web.messages import render_message, role_title
 from arxiv_scrubber.web.settings import mask_key
 from arxiv_scrubber.web.templating import render, translator
 
@@ -42,8 +46,8 @@ def _titles(gettext: Callable[[str], str]) -> dict[str, str]:
     }
 
 
-def _role_titles(gettext: Callable[[str], str]) -> dict[str, str]:
-    return {"reading": gettext("Reading"), "judging": gettext("Judging"), ANALYSIS_ROLE: gettext("Analysis decision")}
+def _role_titles(translations: Translations) -> dict[str, str]:
+    return {role: role_title(role, translations) for role in EDITABLE_ROLES}
 
 
 # English titles: the default label stored for a new connection.
@@ -125,6 +129,7 @@ def _dialog(
     error: str | None = None,
     device_code: DeviceCode | None = None,
     needs_profile: bool = False,
+    suggest_roles: bool = False,
     refresh_list: bool = False,
     status_code: int = 200,
 ) -> Response:
@@ -145,6 +150,7 @@ def _dialog(
         error=error,
         device_code=device_code,
         needs_profile=needs_profile,
+        suggest_roles=suggest_roles,
     )
     if refresh_list and htmx:
         response.headers["HX-Trigger"] = "connections-changed"
@@ -218,6 +224,7 @@ def add_connection(
         result=result,
         connection_id=connection.id,
         needs_profile=_needs_profile(session),
+        suggest_roles=result.ok and _can_suggest_roles(session, connection.id),
         refresh_list=result.ok,
     )
 
@@ -285,6 +292,7 @@ def codex_sign_in_status(
         connection_id=connection_id,
         result=result,
         needs_profile=_needs_profile(session),
+        suggest_roles=result.ok and _can_suggest_roles(session, connection.id),
         refresh_list=result.ok,
     )
 
@@ -338,6 +346,49 @@ def _require_codex_subscription() -> None:
         raise HTTPException(404)
 
 
+def _can_suggest_roles(session: Session, connection_id: int) -> bool:
+    connection = session.get(AIConnection, connection_id)
+    return bool(
+        connection is not None
+        and connection.status == "working"
+        and connection.cost_class in {"free", "subscription"}
+        and any(
+            (binding := session.get(RoleBinding, role)) is not None and binding.connection_id != connection_id
+            for role in ROLES
+        )
+    )
+
+
+@router.post("/connections/{connection_id}/use-for-roles")
+def use_for_roles(connection_id: int, session: Annotated[Session, Depends(get_session)]) -> Response:
+    """Use a tested non-paid connection with its preset models for the two primary roles."""
+    try:
+        service.use_recommended_roles(session, connection_id)
+    except ConnectionInvalid:
+        raise HTTPException(422) from None
+    return RedirectResponse("/connections/roles", status_code=303)
+
+
+@router.post("/connections/{connection_id}/add-as-backup")
+def add_as_backup(connection_id: int, session: Annotated[Session, Depends(get_session)]) -> Response:
+    """Add a tested non-paid connection as the recommended backup for each primary role."""
+    try:
+        service.add_recommended_backups(session, connection_id)
+    except ConnectionInvalid:
+        raise HTTPException(422) from None
+    return RedirectResponse("/connections/roles", status_code=303)
+
+
+@router.post("/connections/{connection_id}/roles/{role}/add-suggested-backup")
+def add_suggested_backup(connection_id: int, role: str, session: Annotated[Session, Depends(get_session)]) -> Response:
+    """Add the named safe connection only to the role that paused for a limit."""
+    suggestion = service.suggested_backup(session, role) if role in EDITABLE_ROLES else None
+    if suggestion is None or suggestion.id != connection_id:
+        raise HTTPException(422)
+    service.add_recommended_backups(session, connection_id, (role,))
+    return RedirectResponse("/status", status_code=303)
+
+
 @router.post("/connections/{connection_id}/delete")
 def delete_connection(
     request: Request, connection_id: int, session: Annotated[Session, Depends(get_session)]
@@ -361,12 +412,44 @@ def _working_connections(session: Session) -> list[AIConnection]:
     )
 
 
-def _role_rows(request: Request, session: Session, working: list[AIConnection]) -> list[dict[str, object]]:
+def _model_options(connection: AIConnection, role: str, client: httpx.Client | None) -> list[dict[str, object]]:
+    """Display-safe choices for a connection; each option carries its per-million prices."""
+    recommended = service.default_model(connection.preset, role)
+    recommended_id = recommended[0] if recommended else None
+    choices = choices_for_preset(connection.preset, client=client)
+    return [_model_option(choice, choice.id == recommended_id) for choice in choices]
+
+
+def _model_option(choice: ModelChoice, recommended: bool) -> dict[str, object]:
+    prompt, completion = choice.prompt_price, choice.completion_price
+    per_million = (
+        (prompt * 1_000_000, completion * 1_000_000) if prompt is not None and completion is not None else None
+    )
+    # A compact, conservative reading estimate: 10k input tokens and 1k output tokens.
+    paper_cost = prompt * 10_000 + completion * 1_000 if prompt is not None and completion is not None else None
+    return {
+        "id": choice.id,
+        "name": choice.name,
+        "description": choice.description,
+        "recommended": recommended,
+        "input_price": _money(per_million[0]) if per_million else None,
+        "output_price": _money(per_million[1]) if per_million else None,
+        "paper_cost": _money(paper_cost) if paper_cost is not None else None,
+    }
+
+
+def _money(value: Decimal) -> str:
+    return f"{value:.4f}"
+
+
+def _role_rows(
+    request: Request, session: Session, working: list[AIConnection], client: httpx.Client | None = None
+) -> list[dict[str, object]]:
     """One row per role: the saved binding, or the first working connection's recommended default."""
-    role_titles = _role_titles(translator(request).gettext)
+    role_titles = _role_titles(translator(request))
     titles = _titles(translator(request).gettext)
     rows: list[dict[str, object]] = []
-    roles = list(ROLES)
+    roles = [*ROLES, ANSWERING_ROLE]
     if session.get(RoleBinding, ANALYSIS_ROLE) is not None:
         roles.append(ANALYSIS_ROLE)
     for role in roles:
@@ -383,6 +466,10 @@ def _role_rows(request: Request, session: Session, working: list[AIConnection]) 
                 "connection_id": connection_id,
                 "model": model,
                 "evaluated": evaluated,
+                "uses_reading": role == ANSWERING_ROLE and binding is None,
+                "model_options": _model_options(
+                    next(item for item in working if item.id == connection_id), role, client
+                ),
                 "backups": [
                     {
                         "position": position,
@@ -408,10 +495,11 @@ def _roles_page(
     errors: dict[str, str] | None = None,
     status_code: int = 200,
     saved: bool = False,
+    client: httpx.Client | None = None,
 ) -> Response:
     working = _working_connections(session)
     titles = _titles(translator(request).gettext)
-    role_rows = _role_rows(request, session, working) if rows is None and working else rows or []
+    role_rows = _role_rows(request, session, working, client) if rows is None and working else rows or []
     for row in role_rows:
         row.setdefault(
             "backups",
@@ -444,28 +532,45 @@ def _roles_page(
 
 
 @router.get("/connections/roles")
-def roles_page(request: Request, session: Annotated[Session, Depends(get_session)]) -> Response:
+def roles_page(
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    client: Annotated[httpx.Client | None, Depends(provider_client)],
+) -> Response:
     """Show the reading and judging roles, pre-filled with the recommended models of their connections."""
-    return _roles_page(request, session)
+    return _roles_page(request, session, client=client)
 
 
 @router.get("/connections/roles/{role}/model")
-def role_model(request: Request, role: str, session: Annotated[Session, Depends(get_session)]) -> Response:
+def role_model(
+    request: Request,
+    role: str,
+    session: Annotated[Session, Depends(get_session)],
+    client: Annotated[httpx.Client | None, Depends(provider_client)],
+) -> Response:
     """The model field of a role after its connection changed: that connection's recommended default."""
     backup = request.query_params.get("backup") == "1"
     raw = request.query_params.get("connection" if backup else f"{role}_connection", "")
     connection = session.get(AIConnection, int(raw)) if raw.isdigit() else None
-    if role not in (*ROLES, ANALYSIS_ROLE) or connection is None:
+    if role not in EDITABLE_ROLES or connection is None:
         raise HTTPException(404)
-    chosen = service.default_model(connection.preset, "reading" if role == "reading" else "judging")
+    chosen = service.default_model(connection.preset, role)
     model, evaluated = chosen or ("", False)
-    return render(request, "connections/_role_model.html", role=role, model=model, evaluated=evaluated, backup=backup)
+    return render(
+        request,
+        "connections/_role_model.html",
+        role=role,
+        model=model,
+        evaluated=evaluated,
+        backup=backup,
+        model_options=_model_options(connection, role, client),
+    )
 
 
 @router.post("/connections/roles/{role}/backups")
 async def add_role_backup(request: Request, role: str, session: Annotated[Session, Depends(get_session)]) -> Response:
     """Append one tested connection to a role's fallback chain."""
-    if role not in (*ROLES, ANALYSIS_ROLE):
+    if role not in EDITABLE_ROLES:
         raise HTTPException(404)
     form = await request.form()
     raw_connection = str(form.get("connection", ""))
@@ -500,7 +605,7 @@ async def add_role_backup(request: Request, role: str, session: Annotated[Sessio
 def remove_role_backup(
     role: str, position: int, request: Request, session: Annotated[Session, Depends(get_session)]
 ) -> Response:
-    if role not in (*ROLES, ANALYSIS_ROLE):
+    if role not in EDITABLE_ROLES:
         raise HTTPException(404)
     try:
         service.remove_backup(session, role, position)
@@ -513,7 +618,7 @@ def remove_role_backup(
 async def move_role_backup(
     role: str, position: int, request: Request, session: Annotated[Session, Depends(get_session)]
 ) -> Response:
-    if role not in (*ROLES, ANALYSIS_ROLE):
+    if role not in EDITABLE_ROLES:
         raise HTTPException(404)
     form = await request.form()
     direction = -1 if form.get("direction") == "up" else 1
@@ -522,19 +627,30 @@ async def move_role_backup(
 
 
 @router.post("/connections/roles")
-async def save_roles(request: Request, session: Annotated[Session, Depends(get_session)]) -> Response:
+async def save_roles(
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    client: Annotated[httpx.Client | None, Depends(provider_client)],
+) -> Response:
     """Bind each role to its connection and model; nothing is saved when any row is invalid."""
     form = await request.form()
     working = _working_connections(session)
     rows: list[dict[str, object]] = []
     errors: dict[str, str] = {}
     gettext = translator(request).gettext
-    role_titles = _role_titles(gettext)
+    role_titles = _role_titles(translator(request))
     wanted = list(ROLES)
+    # A form without the answering row keeps its binding; with "use paper reading" ticked it drops the binding.
+    drop_answering = form.get(f"{ANSWERING_ROLE}_use_reading") == "yes"
+    if f"{ANSWERING_ROLE}_connection" in form:
+        wanted.append(ANSWERING_ROLE)
     if session.get(RoleBinding, ANALYSIS_ROLE) is not None:
         wanted.append(ANALYSIS_ROLE)
     for role in wanted:
-        raw_connection, raw_model = str(form.get(f"{role}_connection", "")), str(form.get(f"{role}_model", ""))
+        if role == ANSWERING_ROLE and drop_answering:
+            continue
+        raw_connection = str(form.get(f"{role}_connection", ""))
+        raw_model = str(form.get(f"{role}_model", "")).strip() or str(form.get(f"{role}_suggested_model", ""))
         connection_id = int(raw_connection) if raw_connection.isdigit() else 0
         rows.append(
             {"role": role, "title": role_titles[role], "connection_id": connection_id, "model": raw_model.strip()}
@@ -544,8 +660,17 @@ async def save_roles(request: Request, session: Annotated[Session, Depends(get_s
         elif not raw_model.strip():
             errors[role] = gettext("Enter the model name, for example the one suggested for this connection.")
     if errors:
-        return _roles_page(request, session, rows=_with_evaluated(session, rows), errors=errors, status_code=422)
+        return _roles_page(
+            request,
+            session,
+            rows=_with_evaluated(session, _keep_reading_row(request, session, working, rows, drop_answering)),
+            errors=errors,
+            status_code=422,
+            client=client,
+        )
     try:
+        if drop_answering:
+            service.drop_answering_binding(session, commit=False)
         for row in rows:
             service.bind_role(
                 session, str(row["role"]), int(str(row["connection_id"])), str(row["model"]), commit=False
@@ -556,22 +681,28 @@ async def save_roles(request: Request, session: Annotated[Session, Depends(get_s
         return _roles_page(
             request,
             session,
-            rows=_with_evaluated(session, rows),
+            rows=_with_evaluated(session, _keep_reading_row(request, session, working, rows, drop_answering)),
             errors={"form": render_message(invalid.message, translator(request))},
             status_code=422,
         )
-    return _roles_page(request, session, saved=True)
+    return _roles_page(request, session, saved=True, client=client)
+
+
+def _keep_reading_row(
+    request: Request, session: Session, working: list[AIConnection], rows: list[dict[str, object]], drop: bool
+) -> list[dict[str, object]]:
+    """Add the answering row back, marked as using paper reading, when a rejected save asked to drop its binding."""
+    if drop:
+        saved = next(row for row in _role_rows(request, session, working) if row["role"] == ANSWERING_ROLE)
+        rows.append({**saved, "uses_reading": True})
+    return rows
 
 
 def _with_evaluated(session: Session, rows: list[dict[str, object]]) -> list[dict[str, object]]:
     """Mark each submitted row evaluated exactly as saving it would."""
     for row in rows:
         connection = session.get(AIConnection, int(str(row["connection_id"])))
-        chosen = (
-            service.default_model(connection.preset, "reading" if row["role"] == "reading" else "judging")
-            if connection is not None
-            else None
-        )
+        chosen = service.default_model(connection.preset, str(row["role"])) if connection is not None else None
         row["evaluated"] = chosen is not None and chosen[0] == row["model"] and chosen[1]
     return rows
 

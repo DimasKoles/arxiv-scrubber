@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -12,7 +12,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from arxiv_scrubber.adapters.store.jobs import enqueue
-from arxiv_scrubber.adapters.store.models import Claim, Feedback, Job, Paper, PaperVersion, Screening, Verdict
+from arxiv_scrubber.adapters.store.models import (
+    Announcement,
+    Claim,
+    Feedback,
+    Job,
+    Paper,
+    PaperVersion,
+    Screening,
+    Verdict,
+)
 from arxiv_scrubber.web.deps import get_session, require_researcher
 from arxiv_scrubber.web.settings import load_settings
 from arxiv_scrubber.web.templating import render
@@ -27,9 +36,15 @@ class PaperDetail:
     version: int
     title: str
     authors: str
-    categories: str
+    categories: tuple[str, ...]
+    abstract: str
+    announcement_date: date | None
     score: int | None
     reason: str | None
+    relevance: str | None
+    screening_id: int | None
+    mark: str | None
+    full_text_read: bool
     screening_status: str | None
     failure_reason: str | None = None
 
@@ -40,17 +55,32 @@ class PaperVerdict:
     claim_text: str
     label: str
     quote: str | None
+    explanation: str | None
     paper_version: int
     stale_reason: str | None
     mark: str | None = None
 
 
-def _display_list(value: str) -> str:
+def _display_items(value: str) -> tuple[str, ...]:
     try:
         items = json.loads(value)
     except json.JSONDecodeError:
-        return ""
-    return ", ".join(item for item in items if isinstance(item, str)) if isinstance(items, list) else ""
+        return ()
+    return tuple(item for item in items if isinstance(item, str)) if isinstance(items, list) else ()
+
+
+def _display_date(value: str | None) -> date | None:
+    try:
+        return date.fromisoformat(value[:10]) if value else None
+    except ValueError:
+        return None
+
+
+def _relevance(screening: Screening | None) -> str | None:
+    if screening is None:
+        return None
+    labels = {"direct": "Directly related", "other": "Related otherwise", "none": "Not relevant"}
+    return labels.get(screening.grp) if screening.grp is not None else None
 
 
 def _screening(session: Session, paper_id: int) -> Screening | None:
@@ -92,6 +122,7 @@ def _verdicts(session: Session, paper_id: int) -> list[PaperVerdict]:
             claim_text=claim.text,
             label="unclear" if verdict.verdict in consequential and not verdict.quote else verdict.verdict,
             quote=verdict.quote if verdict.quote else None,
+            explanation=verdict.explanation,
             paper_version=version.version,
             stale_reason=_stale_label(verdict.stale_reason),
             mark=mark,
@@ -117,6 +148,9 @@ def _context(session: Session, paper_id: int) -> dict[str, object]:
         raise HTTPException(status_code=404)
     version = _latest_version(session, paper)
     screening = _screening(session, paper.id)
+    announcement = (
+        session.get(Announcement, screening.announcement_id) if screening and screening.announcement_id else None
+    )
     settings = load_settings(session)
     status = screening.status if screening is not None else None
     return {
@@ -125,10 +159,20 @@ def _context(session: Session, paper_id: int) -> dict[str, object]:
             arxiv_id=paper.arxiv_id,
             version=paper.latest_version,
             title=paper.title,
-            authors=_display_list(paper.authors),
-            categories=_display_list(paper.categories),
+            authors=", ".join(_display_items(paper.authors)),
+            categories=_display_items(paper.categories),
+            abstract=paper.abstract,
+            announcement_date=_display_date(announcement.announce_date if announcement else paper.submitted_at),
             score=screening.score if screening is not None else None,
             reason=screening.reason if screening is not None else None,
+            relevance=_relevance(screening),
+            screening_id=screening.id if screening is not None else None,
+            mark=(
+                session.scalar(select(Feedback.mark).where(Feedback.screening_id == screening.id))
+                if screening
+                else None
+            ),
+            full_text_read=bool(screening.full_text_read) if screening is not None else False,
             screening_status=status,
             failure_reason=screening.failure_reason if screening is not None else None,
         ),

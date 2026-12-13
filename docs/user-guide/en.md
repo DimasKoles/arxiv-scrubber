@@ -121,17 +121,25 @@ Use the period, category and claim filters to narrow the page. All charts are dr
 
 After it is switched on, the program can recover missed days: it looks back up to the last five days of announcements. A recovered digest is marked as obtained by arXiv search and may differ slightly from the original feed. Older days are not recovered. Weekdays without an announcement list (holidays) are marked as days without announcements.
 
-## 13. Language, budget and settings
+## 13. Ask about papers
+
+Open **Ask about papers** from the main menu to ask about the papers already collected by the program. The answer can contain up to five papers, each with a short explanation and a quotation from its abstract. The title and quotation stay in the paper's original language; the explanation uses the interface language. A question in Russian or Ukrainian is first translated into English to search the papers; this is one extra short model call, counted against the question limit.
+
+To answer, the program sends your question and the titles and abstracts of up to 30 considered papers to the model provider of the connection that will answer. It does not send your profile, claims, drafts or feedback. The page uses the **Paper questions** model role; until you choose a separate binding for that role on **Connections**, it uses the **Paper reading** connection and model.
+
+For paid connections, the daily **Question limit** on **Settings** reserves part of the daily spending budget for paper questions. Set it between 0 and the daily spending budget; **Settings** also shows today's question spend. If the limit or the overall daily budget is used up, questions wait until you increase the relevant limit or the next day begins. Questions through free or subscription connections are not charged.
+
+## 14. Language, budget and settings
 
 In the top menu choose **Language** and pick Русский, Українська or English. On the **Settings** page set the daily spending budget for paid connections, **Top candidates** and **Threshold**. The spend counter is the program's own bookkeeping, not the provider's bill. Even a free Gemini key is counted against the safety limit in case billing is enabled in the Google project. Keys and models are on the **Connections** page. The run schedule is on the **Schedule** page.
 
-## 14. Updating, backup and restore
+## 15. Updating, backup and restore
 
 Download and extract the new release into a separate folder. Stop the old folder with `docker compose down`, then in the new folder run `docker compose up -d --build`. Your data is kept in a separate Docker volume, and the program makes an automatic copy before updating the database.
 
 If you installed the v0.1.0 archive, first move the old data volume following the separate instructions "Migrate a v0.1.0 archive installation" in [operations.md](../operations.md). For short instructions on manual backup and restore, also open [operations.md](../operations.md). Stop the program before restoring.
 
-## 15. If something does not work
+## 16. If something does not work
 
 * Port 8000 is busy: close the other program that uses it, or stop the previous copy of arxiv_scrubber with `docker compose down` in its folder and start this one again.
 * Docker is not running: open Docker Desktop, wait until it is ready, then repeat the start command.
@@ -139,6 +147,6 @@ If you installed the v0.1.0 archive, first move the old data volume following th
 * Open the **Status** page: it shows the latest announcements, waiting papers, the next run, spend, and retrying and failed jobs. Spend is the program's own bookkeeping, not the provider's bill; a free Gemini key is also counted against the safety limit in case billing is enabled in the Google project.
 * To send a support log, in the program folder run `docker compose logs --tail 200` and attach the result. The logs contain no keys or paper texts.
 
-## 16. Privacy
+## 17. Privacy
 
 The program and its database run on your computer. It contacts only arXiv and the model provider you chose. The provider's own data-handling rules apply; read the warning for the free Gemini key in the program especially carefully.

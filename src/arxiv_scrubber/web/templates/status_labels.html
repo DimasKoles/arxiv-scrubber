@@ -57,3 +57,14 @@
 } -%}
 {{- labels.get(value, value|replace("_", " ")) -}}
 {%- endmacro %}
+
+{#- The Researcher-facing name of a model role; the stored role id never reaches a page. -#}
+{% macro role_label(value) -%}
+{%- set labels = {
+  "reading": _("paper reading"),
+  "judging": _("paper judging"),
+  "judging_analysis": _("analysis decision"),
+  "answering": _("paper questions"),
+} -%}
+{{- labels.get(value, value|replace("_", " ")) -}}
+{%- endmacro %}

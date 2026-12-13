@@ -33,16 +33,21 @@
   <button type="submit">{{ _("Apply") }}</button>
 </form>
 
+{% if not has_analytics %}
+  {{ no_papers() }}
+{% else %}
+{% if day_rows or category_rows or top_rows %}
 <section class="analytics-section" id="field-flow">
   <div class="field-heading"><h2>{{ _("Papers in your field") }}</h2>{{ field_help("analytics_field", _("Papers in your field")) }}</div>
   {{ chart("field-days", _("Screened, directly related and related otherwise papers per announce day"), [_("Day"), _("Screened"), _("Directly related"), _("Related otherwise")], day_rows, (2,), help="chart_field_days") }}
   {{ chart("field-categories", _("The same per announce day and category; a paper in two categories counts in each"), [_("Day and category"), _("Screened"), _("Directly related"), _("Related otherwise")], category_rows, (2,), help="chart_field_categories") }}
   {{ chart("top-categories", _("Categories that bring the most directly related papers"), [_("Category"), _("Screened"), _("Directly related"), _("Related otherwise")], top_rows, (2,), "horizontal", help="chart_top_categories") }}
 </section>
+{% endif %}
 
+{% if methods.groups %}
 <section class="analytics-section" id="methods">
   <div class="field-heading"><h2>{{ _("Papers that develop your methods") }}</h2>{{ field_help("analytics_methods", _("Papers that develop your methods")) }}</div>
-  {% if methods.groups %}
   {% for group in methods.groups %}
   <article class="method-group">
     <h3>{% if group.status == "not_recorded" %}{{ _("Method not recorded") }}{% elif group.status == "former" %}{{ _("%(method)s (no longer in your profile)", method=group.method) }}{% else %}{{ group.method }}{% endif %}</h3>
@@ -53,14 +58,12 @@
     </ul>
   </article>
   {% endfor %}
-  {% else %}
-  {{ no_papers() }}
-  {% endif %}
 </section>
+{% endif %}
 
+{% if claims %}
 <section class="analytics-section" id="claims">
   <div class="field-heading"><h2>{{ _("Your research claims") }}</h2>{{ field_help("analytics_claims", _("Your research claims")) }}</div>
-  {% if claims %}
   {% for trend, day_rows_of_claim, total_cells in claims %}
   <article class="claim-trend">
     <h3>{{ trend.claim }}</h3>
@@ -73,8 +76,7 @@
     </ul>
   </article>
   {% endfor %}
-  {% else %}
-  {{ no_papers() }}
-  {% endif %}
 </section>
+{% endif %}
+{% endif %}
 </div>

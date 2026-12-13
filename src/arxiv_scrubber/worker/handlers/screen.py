@@ -74,7 +74,7 @@ def screen(session: Session, job: Job, deps: Deps) -> None:
         announcement = session.get(Announcement, announcement_id)
         if announcement is not None:
             announcement.last_error = str(error)
-        pause(session, job, next_digest_run(session, deps.clock()), "signed_out")
+        pause(session, job, next_digest_run(session, deps.clock()), "model_unavailable")
         raise JobPaused from None
     try:
         screen_announcement(

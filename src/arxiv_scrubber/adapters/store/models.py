@@ -25,6 +25,7 @@ class Setting(Base):
     __tablename__ = "settings"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     daily_budget_micros: Mapped[int] = mapped_column(Integer)
+    question_limit_micros: Mapped[int] = mapped_column(Integer, server_default="200000")
     provider_base_url: Mapped[str | None] = mapped_column(Text)
     provider_api_key: Mapped[str | None] = mapped_column(Text)
     model_screen: Mapped[str | None] = mapped_column(Text)

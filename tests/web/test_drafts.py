@@ -237,3 +237,19 @@ def test_consent_page_names_the_reading_connection_and_its_policy(
     signed_in.post(f"/drafts/{draft_id}/consent", data={"csrf_token": token, "confirm": "yes"})
     with sessions() as session:
         assert [(c.draft_id, c.connection_id) for c in session.scalars(select(DraftConsent))] == [(draft_id, 1)]
+
+
+def test_drafts_page_blocks_the_upload_before_submit_while_a_model_is_not_connected(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    blocked = signed_in.get("/drafts").text
+
+    assert 'id="model-notice"' in blocked
+    assert "No model is connected for: paper reading" in blocked
+    assert '<a class="button" href="/connections">Connect a model</a>' in blocked
+    assert '<button type="submit" disabled aria-describedby="model-notice">Upload</button>' in blocked
+
+    add_working_connection(sessions)
+    ready = signed_in.get("/drafts").text
+    assert "model-notice" not in ready
+    assert '<button type="submit">Upload</button>' in ready

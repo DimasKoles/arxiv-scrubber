@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import signal
 import time
-from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
-from pathlib import Path
 from types import FrameType
 from typing import Any
 
@@ -15,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from arxiv_scrubber.adapters.arxiv import ArxivHttpSource
-from arxiv_scrubber.adapters.embed import DEFAULT_MODEL_NAME, SentenceTransformerEmbedder
+from arxiv_scrubber.adapters.embed import LazyEmbedder
 from arxiv_scrubber.adapters.llm import from_settings
 from arxiv_scrubber.adapters.store.db import make_engine, session_factory
 from arxiv_scrubber.adapters.store.jobs import claim_next, complete, fail
@@ -25,8 +23,6 @@ from arxiv_scrubber.config import AppConfig
 from arxiv_scrubber.logging import configure
 from arxiv_scrubber.worker.registry import HANDLERS, Deps, JobPaused
 from arxiv_scrubber.worker.scheduler import tick
-
-_EmbedderFactory = Callable[[str, Path], Any]
 
 _shutdown_requested = False
 
@@ -93,33 +89,6 @@ def run(config: AppConfig, *, once: bool = False) -> None:
     finally:
         _restore_signal_handlers(previous_handlers)
         engine.dispose()
-
-
-class LazyEmbedder:
-    """Load the local embedding model on first use, once per process; loading takes seconds."""
-
-    def __init__(self, cache_dir: Path, factory: _EmbedderFactory | None = None) -> None:
-        self._cache_dir = cache_dir
-        self._factory = factory or (lambda name, cache: SentenceTransformerEmbedder(name, cache_dir=cache))
-        self._model_name = DEFAULT_MODEL_NAME
-        self._embedder: Any = None
-
-    def use_model(self, model_name: str | None) -> None:
-        """Remember the configured model name; takes effect at the first load."""
-        if model_name and self._embedder is None:
-            self._model_name = model_name
-
-    def _loaded(self) -> Any:
-        if self._embedder is None:
-            self._embedder = self._factory(self._model_name, self._cache_dir)
-        return self._embedder
-
-    @property
-    def dim(self) -> int:
-        return int(self._loaded().dim)
-
-    def embed(self, texts: list[str]) -> list[list[float]]:
-        return list(self._loaded().embed(texts))
 
 
 def _job_deps(deps: Deps, session: Session) -> Deps:

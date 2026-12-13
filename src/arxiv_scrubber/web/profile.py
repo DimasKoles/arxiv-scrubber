@@ -20,6 +20,7 @@ from arxiv_scrubber.adapters.store.models import (
 )
 from arxiv_scrubber.domain.errors import ProfileInvalid
 from arxiv_scrubber.services.categories import add_custom_category, last_sync, remove_custom_category
+from arxiv_scrubber.services.overview import onboarding_state
 from arxiv_scrubber.services.profile import METHODS_DISCLOSURE_MESSAGE, save_profile
 from arxiv_scrubber.web.categories import build_picker
 from arxiv_scrubber.web.deps import get_session, require_researcher
@@ -109,7 +110,12 @@ def save_profile_page(
             errors={field: render_message(error.message, translator(request))},
             first_invalid_field=field,
         )
-    return _page(request, session, flash=[("info", translator(request).gettext("Profile saved"))])
+    return _page(
+        request,
+        session,
+        flash=[("info", translator(request).gettext("Profile saved"))],
+        next_step=_next_step(session),
+    )
 
 
 @router.post("/profile/categories/custom", dependencies=[Depends(require_researcher)])
@@ -174,6 +180,7 @@ def _page(
     flash: list[tuple[str, str]] | None = None,
     first_invalid_field: str | None = None,
     custom: dict[str, str] | None = None,
+    next_step: str | None = None,
 ) -> Response:
     if values is None:
         category_values = session.scalars(select(ProfileCategory.category).order_by(ProfileCategory.category)).all()
@@ -211,6 +218,7 @@ def _page(
         values=values,
         errors=errors or {},
         flash=flash or [],
+        next_step=next_step,
         first_invalid_field=first_invalid_field,
         disclosure_needed=disclosure_needed,
         methods_disclosure_message=render_message(METHODS_DISCLOSURE_MESSAGE, translator(request)),
@@ -220,6 +228,18 @@ def _page(
         custom=custom or {"code": "", "name": ""},
         synced_at=datetime.fromisoformat(synced_at.replace("Z", "+00:00")) if synced_at else None,
     )
+
+
+def _next_step(session: Session) -> str | None:
+    """The onboarding step after a saved profile (``connection`` or ``review``), or ``None`` when none is left."""
+    state = onboarding_state(session)
+    if not state.profile_ready:
+        return None
+    if not state.connection_ready:
+        return "connection"
+    if not state.review_or_digest:
+        return "review"
+    return None
 
 
 def _codes(values: list[str]) -> list[str]:
@@ -242,6 +262,8 @@ def _method_lines(value: str) -> list[str]:
 
 def _error_field(error: ProfileInvalid) -> str:
     code = error.message.code
+    if code == "profile.methods_disclosure_confirm":
+        return "methods_disclosure_ack"
     if code.startswith("profile.method_category"):
         return "method_categories"
     if code.startswith("profile.method"):

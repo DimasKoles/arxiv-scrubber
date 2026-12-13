@@ -1,13 +1,20 @@
 {% from "components/banner.html" import banner %}
+{% from "components/limit_pause.html" import limit_pause with context %}
 {% from "components/polling_fragment.html" import polling_fragment %}
 {% call polling_fragment("digest-status", "/digest/" ~ announce_date, state == "processing", "page-digest") %}
   {% if state == "processing" %}
-    {{ banner("info", _("Today's announcement is being processed")) }}
+    {{ banner("info", _("Today's announcement is being processed. Screened papers and their relevance will appear here when it is ready.")) }}
   {% elif state == "paused" %}
+    {% if paused.reason == "model_unavailable" %}
+      {% set message %}{{ _("The model for evaluating papers is not connected.") }} <a href="/connections">{{ _("Connect it on the Connections page.") }}</a>{% endset %}
+      {{ banner("warning", message) }}
+    {% else %}
     {% set reason = _("the model limit was reached") if paused.reason == "limit_reached" else _("no model connection is available") %}
     {% set when = paused.resumes_at|format_datetime("EEEE, d MMMM, HH:mm z") %}
-    {% set message %}{% trans start_link='<a href="/status">'|safe, end_link='</a>'|safe, reason=reason, when=when %}Paused: {{ reason }}; continues at {{ when }}. {{ start_link }}View status{{ end_link }}.{% endtrans %}{% endset %}
-    {{ banner("warning", message) }}
+    {% set message %}{% trans start_link='<a href="/status">'|safe, end_link='</a>'|safe, reason=reason, when=when %}Paused: {{ reason }}; continues: {{ when }}. {{ start_link }}View status{{ end_link }}.{% endtrans %}{% endset %}
+    {{ banner("warning", message ~ " " ~ _("The digest will show screened papers and their relevance once processing resumes.")) }}
+    {% for pause in limit_pauses %}{{ limit_pause(pause) }}{% endfor %}
+    {% endif %}
   {% elif state == "unavailable" %}
     {{ banner("warning", _("arXiv unavailable, will retry")) }}
   {% elif state == "no_announcement" %}

@@ -1,0 +1,13 @@
+{#- Limit pause: names the refusing connection and the cause, and offers a spare as a one-click backup. -#}
+{% macro limit_pause(pause) %}
+<div class="banner banner-warning" role="status">
+  <p>{% if pause.resumes_at %}{{ _("The daily limit of %(connection)s is reached; work continues at %(when)s.", connection=pause.label, when=pause.resumes_at|format_datetime("HH:mm z")) }}{% else %}{{ _("Sign-in to %(connection)s expired; work is paused until you sign in again.", connection=pause.label) }}{% endif %}</p>
+  {% if pause.suggestion_id %}
+  <form method="post" action="/connections/{{ pause.suggestion_id }}/roles/{{ pause.role }}/add-suggested-backup" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">{{ _("Use %(connection)s as backup", connection=pause.suggestion_label) }}</button></form>
+  {% elif pause.idle_label %}
+  <p>{{ _("%(connection)s is connected but not used as a backup.", connection=pause.idle_label) }} <a href="/connections/roles">{{ _("Configure backup") }}</a></p>
+  {% else %}
+  <p><a href="/connections">{{ _("Add another connection") }}</a></p>
+  {% endif %}
+</div>
+{% endmacro %}

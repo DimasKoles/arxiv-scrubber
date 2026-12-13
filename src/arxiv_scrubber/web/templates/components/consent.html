@@ -1,0 +1,7 @@
+{#- ConsentCheckbox: the consent sentence is the checkbox label, rather than a generic acknowledgement. -#}
+{% macro consent_checkbox(name, message) %}
+<div class="field field-check">
+  <input id="{{ name }}" name="{{ name }}" type="checkbox" value="yes">
+  <label for="{{ name }}">{{ message }}</label>
+</div>
+{% endmacro %}

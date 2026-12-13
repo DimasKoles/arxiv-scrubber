@@ -27,6 +27,8 @@ One translation per term, used the same way on every page, message and instructi
 | Overview card | Огляд | Обзор |
 | Own paper | Власна стаття | Собственная статья |
 | Paper | Стаття | Статья |
+| Paper question | Питання до статей | Вопрос по статьям |
+| Question limit | Ліміт на питання | Лимит на вопросы |
 | Reading | Читання | Чтение |
 | Related otherwise | Пов’язані іншим чином | Связанные иначе |
 | Relevance score | Оцінка релевантності | Оценка релевантности |

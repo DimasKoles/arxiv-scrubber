@@ -269,7 +269,9 @@ def test_card_summarises_profile_connections_spend_and_what_needs_attention(sess
     assert [c.code for c in card.profile.categories] == ["cs.AI"]
     assert (card.profile.topics, card.profile.methods) == (("graphs",), ("MCMC",))
     assert [c.code for c in card.profile.method_categories] == ["stat.ML"]
-    assert [(c.label, c.roles) for c in card.connections] == [("Main", (("judging", "big"),))]
+    assert [(c.label, [(role.role, role.model, role.status) for role in c.roles]) for c in card.connections] == [
+        ("Main", [("judging", "big", "working")])
+    ]
     assert (card.spend.priced, card.spend.spent_micros, card.spend.budget_micros) == (True, 3, 1)
     assert card.latest_digest == "2026-03-09"
     assert len(card.newest_related) == 5

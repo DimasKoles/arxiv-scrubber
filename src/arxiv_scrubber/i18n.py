@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import calendar
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from babel import Locale
+from babel.dates import format_date as babel_format_date
 from babel.dates import format_datetime as babel_format_datetime
-from babel.dates import format_skeleton, format_timedelta
+from babel.dates import format_interval, format_skeleton, format_timedelta
 from babel.numbers import format_currency, format_decimal
 from babel.support import Translations
 from jinja2 import pass_context
@@ -78,6 +79,42 @@ def format_datetime(context: Any, value: Any, format: str = "medium") -> str:  #
 
 
 @pass_context
+def format_next_run(context: Any, value: Any) -> str:
+    """Format a scheduled run without seconds, retaining its configured zone."""
+    time_zone = context.get("time_zone", "UTC")
+    try:
+        zone = ZoneInfo(time_zone)
+    except ZoneInfoNotFoundError:
+        zone = ZoneInfo("UTC")
+    rendered = babel_format_datetime(value, format="d MMM y, HH:mm", tzinfo=zone, locale=_locale(context))
+    return f"{rendered} {zone.key}"
+
+
+@pass_context
+def format_date(context: Any, value: date | str) -> str:
+    """Format a calendar date in the selected locale."""
+    if isinstance(value, str):
+        try:
+            value = date.fromisoformat(value)
+        except ValueError:
+            return str(value)
+    return str(babel_format_date(value, format="long", locale=_locale(context)))
+
+
+@pass_context
+def format_date_range(context: Any, start: str, end: str) -> str:
+    """Format an ISO date range as one locale-aware, unbreakable heading value."""
+    try:
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+    except ValueError:
+        return f"{start}–{end}"
+    locale = _locale(context)
+    if (first.year, first.month) == (last.year, last.month):
+        return f"{first.day}–{last.day} {babel_format_date(last, format='MMMM y', locale=locale)}"
+    return format_interval(first, last, skeleton="yMMMMd", locale=locale)
+
+
+@pass_context
 def format_month(context: Any, value: date) -> str:
     """Format a date as month and year using the interface locale."""
     return format_skeleton("yMMMM", value, locale=_locale(context))
@@ -109,3 +146,22 @@ def format_relative(
 ) -> str:
     """Format a timedelta relative to now using the interface locale."""
     return format_timedelta(value, granularity=granularity, add_direction=True, locale=_locale(context))
+
+
+@pass_context
+def format_duration(context: Any, value: timedelta) -> str:
+    """Format a positive duration with its locale's short hour and minute units."""
+    total_minutes = max(0, int(value.total_seconds() // 60))
+    hours, minutes = divmod(total_minutes, 60)
+    locale = _locale(context)
+    if not hours:
+        return format_timedelta(
+            timedelta(minutes=minutes), granularity="minute", format="short", add_direction=True, locale=locale
+        )
+    hour_value = timedelta(hours=hours)
+    hour_text = format_timedelta(hour_value, granularity="hour", format="short", locale=locale)
+    directed_hours = format_timedelta(hour_value, granularity="hour", format="short", add_direction=True, locale=locale)
+    if not minutes:
+        return directed_hours
+    minute_text = format_timedelta(timedelta(minutes=minutes), granularity="minute", format="short", locale=locale)
+    return directed_hours.replace(hour_text, f"{hour_text} {minute_text}")

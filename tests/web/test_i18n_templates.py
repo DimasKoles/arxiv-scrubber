@@ -38,6 +38,7 @@ DATA = (
     "boom: upstream said no",
     "2026-11-27T22:00:00Z",
     "Fri, 27 November",
+    "in 1 hr 12 min",  # locale-formatted duration (Babel), not a catalog message
 )
 
 
@@ -161,9 +162,9 @@ def test_form_results_are_translated_like_the_page_around_them(signed_in: TestCl
     assert f"{MARK}Research claim saved»" in claims.text
     assert _unprefixed(claims.text) == []
 
-    settings = _post(signed_in, "/settings", "/settings", daily_budget_usd="x", top_n="9999", analysis_threshold="101")
+    settings = _post(signed_in, "/settings", "/settings", daily_budget_usd="x")
     assert settings.status_code == 422
-    assert f"{MARK}Top candidates must be a whole number from 0 to 500.»" in settings.text
+    assert f"{MARK}Enter a budget in USD of zero or more, for example 2.00.»" in settings.text
     assert _unprefixed(settings.text) == []
 
     saved = _post(signed_in, "/schedule", "/schedule", **{"run_times[]": "06:00", "time_zone": "UTC"})
@@ -270,7 +271,7 @@ def test_status_page_branches_are_translated(signed_in: TestClient, sessions: se
     assert f"{MARK}extract draft»" in page
     assert f"{MARK}1 job paused: {MARK}the subscription sign-in expired»; resumes Fri, 27 November, 22:00.»" in page
     assert f"{MARK}the subscription sign-in expired»" in page
-    assert f"{MARK}ready in 1h12m»" in page
+    assert "in 1 hr 12 min" in page
     assert "extract_draft" not in page
     assert _unprefixed(page) == []
 

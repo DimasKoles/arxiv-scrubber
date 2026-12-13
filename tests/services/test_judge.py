@@ -185,6 +185,38 @@ def test_one_batch_judges_every_paper_and_stores_the_judgements(tmp_path: Path) 
         assert [(e.stage, e.status, e.review_id) for e in entries] == [("judge", "settled", None)]
 
 
+def test_an_out_of_order_batch_reply_is_matched_to_papers_by_id(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    llm = _model(
+        _reply(
+            _entry(3, "unrelated", topic=3, method=2, reason="no shared topics"),
+            _entry(1, "same_problem", topic=91, method=10, reason="the same problem"),
+            _entry(2, "studies_method", topic=20, method=82, reason="studies the method"),
+        )
+    )
+
+    with _tx(sessions) as session:
+        results = _judge(session, llm)
+
+    assert [(result.paper_version_id, result.topic_score, result.method_score) for result in results] == [
+        (1, 91, 10),
+        (2, 20, 82),
+        (3, 3, 2),
+    ]
+
+
+def test_a_no_shared_topics_reason_with_a_high_score_is_logged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    sessions = _sessions(tmp_path, papers=1)
+    llm = _model(_reply(_entry(1, topic=92, method=4, reason="No shared topics or methods.")))
+
+    with _tx(sessions) as session:
+        _judge(session, llm)
+
+    assert "judgement explanation contradicts high score" in caplog.messages
+
+
 def test_directly_related_and_other_groups_follow_the_relation_not_the_method(tmp_path: Path) -> None:
     sessions = _sessions(tmp_path)
     llm = _model(

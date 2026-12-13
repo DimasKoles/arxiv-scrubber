@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Form, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 
-from arxiv_scrubber.adapters.store.models import Researcher
+from arxiv_scrubber.adapters.store.models import Researcher, Setting
 from arxiv_scrubber.i18n import SUPPORTED, is_supported
 from arxiv_scrubber.web.deps import is_signed_in
 
@@ -36,7 +36,12 @@ def switch_language(
         with request.app.state.session_factory.begin() as session:
             researcher = session.get(Researcher, 1)
             if researcher is not None:
+                previous_language = researcher.ui_language
                 researcher.ui_language = lang
+                if lang != "en" and previous_language in {None, "en"}:
+                    settings = session.get(Setting, 1)
+                    if settings is not None:
+                        settings.explanations_follow_ui = 1
     response = RedirectResponse(_safe_next(next), status_code=303)
     response.set_cookie("lang", lang, max_age=COOKIE_MAX_AGE, samesite="lax")
     return response

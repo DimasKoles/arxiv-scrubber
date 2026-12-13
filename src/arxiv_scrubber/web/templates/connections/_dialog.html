@@ -1,10 +1,12 @@
+{% from "components/onboarding_steps.html" import step_line %}
 {% from "connections/texts.html" import steps, cost, limits, policy, error as error_text %}
 {% from "components/terminal_progress.html" import terminal_progress %}
 {% from "components/field_help.html" import field_help %}
 <div id="popup-box" class="popup" role="dialog" aria-modal="true" aria-labelledby="popup-title">
-  <h2 id="popup-title">{{ title }}</h2>
+  <div id="connection-dialog">
+  <h2 id="popup-title" tabindex="-1">{{ title }}</h2>
   {% if preset.key == "openrouter_free" %}
-  <p class="banner banner-warning" role="note">{{ _("The model that answers changes from request to request, and free models may keep or train on what is sent.") }}</p>
+  <p class="banner banner-warning" role="note">{{ _("The model that answers changes from request to request, so this connection is not suitable for reliable judging. Free models may also keep or train on what is sent.") }}</p>
   {% endif %}
   {% if preset.key_page_url %}
   {% set key_page_link %}<a href="{{ preset.key_page_url }}" target="_blank" rel="noopener noreferrer">{{ preset.key_page_url }}</a>{% endset %}
@@ -26,8 +28,8 @@
     {% elif result is none %}
     <form method="post" action="/connections/codex/start" hx-post="/connections/codex/start" hx-target="#popup-box" hx-swap="outerHTML">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit">{{ _("Start ChatGPT sign-in") }}</button>
-      <button type="button" class="button-secondary" onclick="document.getElementById('popup-box').remove()">{{ _("Close") }}</button>
+      <button type="submit" class="button-primary">{{ _("Start ChatGPT sign-in") }}</button>
+      <button type="button" class="button-secondary" onclick="document.getElementById('popup-box').remove()">{{ _("Cancel") }}</button>
     </form>
     {% endif %}
   {% else %}
@@ -48,9 +50,9 @@
       <div class="field-heading"><label for="api_key">{{ _("Key") }}</label>{{ field_help("connection_key", _("Key")) }}</div>
       <input id="api_key" name="api_key" type="password" value="" autocomplete="off" required>
     </div>
-    <button type="submit">{{ _("Test") }}</button>
+    <button type="submit" class="button-primary">{{ _("Test") }}</button>
     <div data-submit-progress hidden>{{ terminal_progress(_("Test")) }}</div>
-    <button type="button" class="button-secondary" onclick="document.getElementById('popup-box').remove()">{{ _("Close") }}</button>
+    <button type="button" class="button-secondary" onclick="document.getElementById('popup-box').remove()">{{ _("Cancel") }}</button>
   </form>
   {% endif %}
   <div id="test-result" aria-live="polite">
@@ -63,8 +65,11 @@
       {% elif result.cost_class == "subscription" %}{{ _("Calls use the subscription's own limits and do not count against your money budget.") }}
       {% else %}{{ _("Calls cost money and count against your daily budget.") }}
       {% endif %}</p>
-    <p><a href="/connections/roles">{{ _("Choose which models read and judge") }}</a></p>
-    {% if needs_profile %}<p class="banner banner-info" role="status">{{ _("Step 4 of 4: build your research profile.") }} <a href="/profile">{{ _("Build your research profile") }}</a></p>{% endif %}
+    {% if suggest_roles %}
+    <form method="post" action="/connections/{{ connection_id }}/use-for-roles" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">{{ _("Use for roles") }}</button></form>
+    <form method="post" action="/connections/{{ connection_id }}/add-as-backup" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">{{ _("Add as backup") }}</button></form>
+    {% else %}<p><a href="/connections/roles">{{ _("Configure backup") }}</a></p>{% endif %}
+    {% if needs_profile %}<p class="banner banner-info" role="status">{{ step_line("profile", 1) }}. <a href="/profile">{{ _("Build your research profile") }}</a></p>{% endif %}
     {% elif result is not none %}
     <p class="banner banner-error" role="alert">{% if result.error_model %}{{ _("The model %(model)s is not available for this key (provider status %(status)s).", model=result.error_model, status=result.error_status) }}{% else %}{{ result.detail if result.detail else error_text(result.error) }}{% endif %}</p>
     <p>{{ _("This connection is saved as not working; nothing that already works was changed.") }}
@@ -78,5 +83,6 @@
     </form>
     {% endif %}
     {% endif %}
+  </div>
   </div>
 </div>

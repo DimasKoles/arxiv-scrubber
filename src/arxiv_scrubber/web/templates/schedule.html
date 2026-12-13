@@ -6,9 +6,6 @@
 <section class="page page-schedule">
 <h1>{{ _("Run schedule") }}</h1>
 <p>{{ _("Choose when the digest may use a paid, free, or subscription connection.") }}</p>
-<ol class="progress-steps" aria-label="{{ _("Schedule progress") }}">
-  <li>{{ _("Choose times") }}</li><li>{{ _("Save schedule") }}</li><li>{{ _("Review next planned run") }}</li>
-</ol>
 <form method="post" action="/schedule" id="schedule-form" class="form-card"{% if browser_time_zone_prefill %} data-browser-time-zone-prefill="true"{% endif %}>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <fieldset>
@@ -27,7 +24,7 @@
     <input id="time_zone" name="time_zone" type="text" value="{{ values["time_zone"] }}" required>
     {% if errors.get("time_zone") %}<p id="time_zone-error" class="field-error">{{ errors["time_zone"] }}</p>{% endif %}
   </div>
-  <button type="submit">{{ _("Save schedule") }}</button>
+  <button type="submit" class="button-primary">{{ _("Save schedule") }}</button>
 </form>
 <p id="next-run-preview" aria-live="polite" hx-get="/schedule/next-run" hx-include="#schedule-form" hx-trigger="change from:#schedule-form delay:300ms" hx-swap="innerHTML"></p>
 

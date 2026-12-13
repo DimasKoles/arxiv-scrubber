@@ -45,7 +45,7 @@ def test_empty_home_has_one_first_step_and_profile_explains_the_path(signed_in) 
 
     assert "Build your research profile" in home.text
     assert 'href="/profile"' in home.text
-    assert "Then estimate your first review" in profile.text
+    assert "Then estimate your initial review" in profile.text
     assert "only after you confirm the estimate and set a one-off limit" in profile.text
 
 

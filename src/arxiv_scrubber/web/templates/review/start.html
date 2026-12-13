@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/model_notice.html" import model_notice as model_notice_block %}
 {% from "components/form_field.html" import form_field %}
 {% from "components/terminal_progress.html" import terminal_progress %}
 {% block title %}{{ _("Initial review") }} · {{ "arxiv_scrubber" }}{% endblock %}
@@ -7,11 +8,12 @@
 <h1>{{ _("Initial review") }}</h1>
 <p>{{ _("Choose a recent period. We will estimate its paper count and cost before anything starts.") }}</p>
 <p>{{ _("No model call is made on this page. After confirmation, the review appears here as papers are processed. Your first daily digest appears after the next arXiv announcement is processed.") }}</p>
+{% if model_notice %}{{ model_notice_block(model_notice, csrf_token) }}{% endif %}
 <form method="post" action="/review/start" class="form-card" onsubmit="this.querySelector('[data-submit-progress]').hidden = false; this.querySelector('button[type=submit]').disabled = true;">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   {{ form_field("period_start", _("From"), values.period_start, errors.get("period_start"), type="date", help="review_period") }}
   {{ form_field("period_end", _("To"), values.period_end, errors.get("period_end"), type="date", help="review_period") }}
-  <button type="submit">{{ _("Estimate review") }}</button>
+  <button type="submit"{% if model_notice %} disabled aria-describedby="model-notice"{% endif %}>{{ _("Estimate review") }}</button>
   <div data-submit-progress hidden>{{ terminal_progress(_("Calculating the paper count and cost estimate.")) }}</div>
 </form>
 </section>

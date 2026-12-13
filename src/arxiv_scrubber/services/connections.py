@@ -14,6 +14,7 @@ from sqlalchemy import delete as sql_delete
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from arxiv_scrubber.adapters.llm.catalog import valid_model_id
 from arxiv_scrubber.adapters.llm.cli import CliChat, CliModelUnavailable
 from arxiv_scrubber.adapters.llm.client import (
     LimitReached,
@@ -282,13 +283,16 @@ def _resume_paused_jobs(session: Session, connection_id: int) -> None:
 
 ROLES = ("reading", "judging")
 ANALYSIS_ROLE = "judging_analysis"
+ANSWERING_ROLE = "answering"
+# Every role whose binding and backups the Researcher can edit; ``ROLES`` alone are bound when a connection is added.
+EDITABLE_ROLES = (*ROLES, ANALYSIS_ROLE, ANSWERING_ROLE)
 _MODEL_MAX = 200
 
 
 def default_model(preset_key: str, role: str) -> tuple[str, bool] | None:
     """Return the preset's recommended model for a role and whether the offline evaluation covered it."""
     preset = PRESETS[preset_key]
-    if role == "reading":
+    if role in {"reading", ANSWERING_ROLE}:
         model, evaluated = preset.reading_model, preset.reading_evaluated
     else:
         model, evaluated = preset.judging_model, preset.judging_evaluated
@@ -320,15 +324,15 @@ def bind_role(session: Session, role: str, connection_id: int, model: str, *, co
 
     With ``commit=False`` the caller commits, so several roles can be saved all together or not at all.
     """
-    if role not in ROLES and role != ANALYSIS_ROLE:
+    if role not in EDITABLE_ROLES:
         raise ConnectionInvalid(Message("connection.role_invalid"))
     connection = session.get(AIConnection, connection_id)
     if connection is None or connection.kind not in {"api", "cli"} or connection.status != "working":
         raise ConnectionInvalid(Message("connection.working_required"))
     model = model.strip()
-    if not 1 <= len(model) <= _MODEL_MAX:
+    if not 1 <= len(model) <= _MODEL_MAX or not valid_model_id(model):
         raise ConnectionInvalid(Message("connection.model_required"))
-    chosen = default_model(connection.preset, "reading" if role == "reading" else "judging")
+    chosen = default_model(connection.preset, role)
     evaluated = int(chosen is not None and chosen[0] == model and chosen[1])
     binding = session.get(RoleBinding, role)
     if binding is None:
@@ -337,6 +341,147 @@ def bind_role(session: Session, role: str, connection_id: int, model: str, *, co
         binding.connection_id, binding.model, binding.evaluated = connection_id, model, evaluated
     session.flush()
     _resume_paused_jobs(session, connection_id)  # the connection is working: resume digest work paused for the role
+    if commit:
+        session.commit()
+
+
+def use_recommended_roles(session: Session, connection_id: int) -> bool:
+    """Make a safe connection primary for both roles, returning whether anything changed."""
+    connection = _safe_suggested_connection(session, connection_id)
+    changed = False
+    for role in ROLES:
+        chosen = default_model(connection.preset, role)
+        if chosen is None:
+            continue
+        binding = session.get(RoleBinding, role)
+        if binding is not None and (binding.connection_id, binding.model) == (connection.id, chosen[0]):
+            continue
+        bind_role(session, role, connection.id, chosen[0], commit=False)
+        changed = True
+    if changed:
+        session.commit()
+    return changed
+
+
+def add_recommended_backups(session: Session, connection_id: int, roles: tuple[str, ...] = ROLES) -> bool:
+    """Append a safe connection once per requested role using its recommended model."""
+    connection = _safe_suggested_connection(session, connection_id)
+    changed = False
+    for role in roles:
+        chosen = default_model(connection.preset, role)
+        if (
+            chosen is None
+            or session.scalar(
+                select(RoleBackup.position)
+                .where(RoleBackup.role == role, RoleBackup.connection_id == connection.id)
+                .limit(1)
+            )
+            is not None
+        ):
+            continue
+        position = (
+            int(
+                session.scalar(select(func.coalesce(func.max(RoleBackup.position), 0)).where(RoleBackup.role == role))
+                or 0
+            )
+            + 1
+        )
+        session.add(
+            RoleBackup(role=role, position=position, connection_id=connection.id, model=chosen[0], allow_paid=0)
+        )
+        changed = True
+    if changed:
+        session.flush()
+        _resume_paused_jobs(session, connection.id)
+        session.commit()
+    return changed
+
+
+def suggested_backup(session: Session, role: str) -> AIConnection | None:
+    """Return the first safe working connection that is absent from this role's chain."""
+    if role not in EDITABLE_ROLES:
+        return None
+    used = {connection.id for connection, _, _, _ in role_chain(session, role)}
+    rows = session.scalars(select(AIConnection).where(AIConnection.status == "working").order_by(AIConnection.id))
+    for connection in rows:
+        if (
+            connection.id not in used
+            and connection.cost_class in {"free", "subscription"}
+            and default_model(connection.preset, role) is not None
+        ):
+            return connection
+    return None
+
+
+@dataclass(frozen=True)
+class LimitPause:
+    """A role that cannot run because its working connections are all refusing until a known time."""
+
+    role: str
+    label: str
+    # The researcher-local time the primary connection is usable again; ``None`` when it needs a new sign-in.
+    resumes_at: datetime | None
+    suggestion_id: int | None
+    suggestion_label: str | None
+    # A working connection outside the role's chain that is not safe to add in one click.
+    idle_label: str | None = None
+
+
+def limit_pauses(session: Session) -> list[LimitPause]:
+    """Return each primary role whose every working connection is refusing, with a safe spare to add."""
+    settings = session.get(Setting, 1)
+    try:
+        zone = ZoneInfo(settings.time_zone if settings is not None else "UTC")
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = ZoneInfo("UTC")
+    now = utcnow_iso()
+    result: list[LimitPause] = []
+    for role in ROLES:
+        working = [connection for connection, _, _, _ in role_chain(session, role) if connection.status == "working"]
+        refusing = [c for c in working if c.unavailable_until is not None and c.unavailable_until > now]
+        if not refusing or len(refusing) < len(working):
+            continue
+        until = refusing[0].unavailable_until or ""
+        resumes_at = (
+            None
+            if until.startswith("9999-")
+            else datetime.strptime(until, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).astimezone(zone)
+        )
+        spare = suggested_backup(session, role)
+        used = {connection.id for connection, _, _, _ in role_chain(session, role)}
+        idle = session.scalar(
+            select(AIConnection)
+            .where(AIConnection.status == "working", AIConnection.id.not_in(used))
+            .order_by(AIConnection.id)
+            .limit(1)
+        )
+        result.append(
+            LimitPause(
+                role,
+                refusing[0].label,
+                resumes_at,
+                spare.id if spare else None,
+                spare.label if spare else None,
+                idle.label if idle is not None and spare is None else None,
+            )
+        )
+    return result
+
+
+def _safe_suggested_connection(session: Session, connection_id: int) -> AIConnection:
+    """Validate the no-surprise-cost constraint for one-click role actions."""
+    connection = session.get(AIConnection, connection_id)
+    if connection is None or connection.status != "working" or connection.cost_class not in {"free", "subscription"}:
+        raise ConnectionInvalid(Message("connection.working_required"))
+    return connection
+
+
+def drop_answering_binding(session: Session, *, commit: bool = True) -> None:
+    """Remove the answering binding so paper questions use the reading role again (ADR-0035)."""
+    binding = session.get(RoleBinding, ANSWERING_ROLE)
+    if binding is not None:
+        session.delete(binding)
+        session.flush()
     if commit:
         session.commit()
 
@@ -369,7 +514,7 @@ def delete(session: Session, connection_id: int) -> None:
 
 def role_chain(session: Session, role: str) -> list[tuple[AIConnection, str, bool, int | None]]:
     """Return the primary followed by the ordered backups for a known role."""
-    if role not in ROLES and role != ANALYSIS_ROLE:
+    if role not in EDITABLE_ROLES:
         raise ConnectionInvalid(Message("connection.role_invalid"))
     result: list[tuple[AIConnection, str, bool, int | None]] = []
     binding = session.get(RoleBinding, role)
@@ -403,7 +548,7 @@ def switches_today(session: Session, today: str) -> list[RoleSwitch]:
 
 def add_backup(session: Session, role: str, connection_id: int, model: str, *, allow_paid: bool = False) -> RoleBackup:
     """Append a validated backup to a role chain."""
-    if role not in ROLES and role != ANALYSIS_ROLE:
+    if role not in EDITABLE_ROLES:
         raise ConnectionInvalid(Message("connection.role_invalid"))
     connection = session.get(AIConnection, connection_id)
     if connection is None:

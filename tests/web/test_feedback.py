@@ -225,7 +225,7 @@ def test_feedback_page_shows_quality_figures_and_an_empty_state(
     page = signed_in.get("/feedback")
 
     assert "Precision top-10: 10/10 (100%)" in page.text
-    assert "Agreement: 1/1 (100%)" in page.text
+    assert "Agreement with verdicts: 1/1 (100%)" in page.text
     assert "Missed papers this month: 1" in page.text
     assert "Paper 1" in page.text
     assert "The effect vanishes below T." in page.text

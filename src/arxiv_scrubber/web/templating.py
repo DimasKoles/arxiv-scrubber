@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any, cast
 
@@ -11,9 +12,13 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from starlette.templating import Jinja2Templates
 
 from arxiv_scrubber.i18n import (
+    format_date,
+    format_date_range,
     format_datetime,
+    format_duration,
     format_money,
     format_month,
+    format_next_run,
     format_number,
     format_relative,
     format_usd_number,
@@ -25,6 +30,25 @@ from arxiv_scrubber.web.i18n_routes import languages
 from arxiv_scrubber.web.math_text import format_math_text
 
 WEB_DIR = Path(__file__).parent
+STATIC_DIR = WEB_DIR / "static"
+
+
+def static_asset_url(asset: str, *, static_dir: Path = STATIC_DIR) -> str:
+    """Return a static URL whose query value identifies the file contents."""
+    digest = hashlib.sha256((static_dir / asset).read_bytes()).hexdigest()
+    return f"/static/{asset}?v={digest}"
+
+
+def _static_asset_urls() -> dict[str, str]:
+    """Build cache-busted URLs once while the application starts."""
+    return {
+        asset.relative_to(STATIC_DIR).as_posix(): static_asset_url(asset.relative_to(STATIC_DIR).as_posix())
+        for pattern in ("*.css", "*.js")
+        for asset in STATIC_DIR.rglob(pattern)
+    }
+
+
+STATIC_ASSET_URLS = _static_asset_urls()
 
 
 def build_environment() -> Environment:
@@ -37,6 +61,10 @@ def build_environment() -> Environment:
     )
     environment.filters.update(
         format_datetime=format_datetime,
+        format_next_run=format_next_run,
+        format_date=format_date,
+        format_date_range=format_date_range,
+        format_duration=format_duration,
         format_month=format_month,
         format_number=format_number,
         format_usd_number=format_usd_number,
@@ -44,6 +72,7 @@ def build_environment() -> Environment:
         format_relative=format_relative,
         math_text=format_math_text,
     )
+    environment.globals["asset_url"] = STATIC_ASSET_URLS.__getitem__
     cast(Any, environment).install_null_translations(newstyle=True)
     return environment
 

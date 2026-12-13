@@ -103,8 +103,8 @@ def fail(session: Session, job: Job, error: str, now: datetime) -> None:
 
 def pause(session: Session, job: Job, until: datetime, reason: str) -> None:
     """Requeue a running digest job for its next schedule without spending an attempt."""
-    if reason not in {"limit_reached", "signed_out"}:
-        raise ValueError("reason must be limit_reached or signed_out")
+    if reason not in {"limit_reached", "signed_out", "model_unavailable"}:
+        raise ValueError("reason must be limit_reached, signed_out or model_unavailable")
     job.status = "queued"
     job.locked_at = None
     job.next_run_at = _iso(until)

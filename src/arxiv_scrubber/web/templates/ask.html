@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Ask about papers") }} · {{ "arxiv_scrubber" }}{% endblock %}
+{% block content %}
+<section class="page page-ask">
+  <h1>{{ _("Ask about papers") }}</h1>
+  {% if page_state.kind == "empty" %}
+  <section class="banner banner-warning" role="status">
+    <p>{{ _("Questions are answered from papers already collected.") }}</p>
+    <p><a href="/review/start">{{ _("Initial review") }}</a> · <a href="/digest">{{ _("Digest") }}</a> · <a href="/search">{{ _("Papers by period") }}</a></p>
+  </section>
+  {% elif page_state.kind == "model" %}
+  <section class="banner banner-warning" role="status">
+    <p>{{ _("No model is set up to answer questions.") }}</p>
+    <p><a class="button" href="/connections">{{ _("Connect a model") }}</a></p>
+  </section>
+  {% else %}
+  <form method="post" action="/ask" class="form-card" hx-post="/ask" hx-target="#ask-result" hx-swap="innerHTML" hx-indicator="#ask-progress" hx-disabled-elt="#ask-submit">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="question">{{ _("Your question") }}</label>
+    <textarea id="question" name="question" minlength="3" maxlength="500" required>{{ question }}</textarea>
+    <p class="notice">{% trans provider=page_state.provider %}Your question and the abstracts of considered papers are sent to {{ provider }}.{% endtrans %}</p>
+    <button id="ask-submit" type="submit">{{ _("Ask") }}</button>
+    <p id="ask-progress" class="htmx-indicator" role="status">{{ _("Preparing the answer…") }}</p>
+  </form>
+  <div id="ask-result">{% if result is not none %}{% include "ask_result.html" %}{% endif %}</div>
+  {% endif %}
+</section>
+{% endblock %}

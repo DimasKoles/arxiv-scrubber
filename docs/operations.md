@@ -24,6 +24,12 @@ It contains the SQLite database, uploaded drafts, generated session secret, and
 automatic backups. The sentence-transformers model cache is kept at
 `/data/models` when embedding jobs are enabled.
 
+After the first question on **Ask about papers**, the `web` container also
+loads the bge-small embedding model from that shared cache. It uses about
+130 MB on disk and increases the web container's resident memory by roughly
+300–400 MB; that first question can take a few extra seconds while the model
+loads.
+
 The web service is intentionally bound to `127.0.0.1:8000`; complete the setup
 wizard there after the first start. Confirm the service is live with:
 

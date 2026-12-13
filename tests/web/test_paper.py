@@ -76,7 +76,7 @@ def _seed_detail(sessions: sessionmaker[Session], *, stale_reason: str | None = 
                     claim_id=claim.id,
                     verdict="supports",
                     quote="we find no detectable signal below T = 2.1 K",
-                    explanation=None,
+                    explanation="The measurement supports $x_1$ <script>unsafe()</script>.",
                     model="test",
                     stale_reason=stale_reason,
                     created_at=STAMP,
@@ -86,7 +86,7 @@ def _seed_detail(sessions: sessionmaker[Session], *, stale_reason: str | None = 
                     claim_id=claim.id,
                     verdict="unclear",
                     quote=None,
-                    explanation=None,
+                    explanation="The evidence is not sufficient.",
                     model="test",
                     stale_reason=None,
                     created_at=STAMP,
@@ -114,6 +114,64 @@ def test_paper_renders_metadata_evidence_and_downgrades_unquoted_verdict(
     assert "paper version v1" in response.text
     assert "unclear" in response.text
     assert "contradicts" not in response.text
+
+
+def test_paper_renders_escaped_math_explanations_for_every_verdict_kind(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    paper_id, latest_version_id = _seed_detail(sessions)
+    with sessions.begin() as session:
+        claim = Claim(
+            text="The method generalises.",
+            source="manual",
+            source_ref=None,
+            created_at=STAMP,
+            updated_at=STAMP,
+            deleted_at=None,
+        )
+        session.add(claim)
+        session.flush()
+        session.add(
+            Verdict(
+                paper_version_id=latest_version_id,
+                claim_id=claim.id,
+                verdict="extends",
+                quote="the method applies beyond the original setting",
+                explanation="It extends the result to $y^2$.",
+                model="test",
+                stale_reason=None,
+                created_at=STAMP,
+            )
+        )
+
+    response = signed_in.get(f"/papers/{paper_id}")
+
+    assert "The measurement supports x₁ &lt;script&gt;unsafe()&lt;/script&gt;." in response.text
+    assert "The evidence is not sufficient." in response.text
+    assert "It extends the result to y²." in response.text
+
+
+def test_paper_uses_a_structured_header_and_reuses_screening_feedback(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    paper_id, _ = _seed_detail(sessions)
+    with sessions.begin() as session:
+        screening = session.scalar(select(Screening))
+        assert screening is not None
+        screening.grp = "direct"
+        screening.full_text_read = 1
+
+    response = signed_in.get(f"/papers/{paper_id}")
+
+    assert 'class="paper-authors"' in response.text
+    assert 'class="paper-category"' in response.text
+    assert 'class="paper-relevance"' in response.text
+    assert "Directly related" in response.text
+    assert "Why this may matter" in response.text
+    assert "Full text read" in response.text
+    assert "Abstract" in response.text
+    assert "2026" in response.text
+    assert 'action="/screenings/1/feedback"' in response.text
 
 
 def test_stale_verdict_offers_reanalysis_and_enqueue_is_idempotent(

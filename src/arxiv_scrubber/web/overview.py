@@ -41,13 +41,9 @@ def _today(session: Session, now: datetime) -> Any:
     return researcher_today(settings.time_zone if settings else "UTC", now)
 
 
-def onboarding_context(request: Request, state: OnboardingState) -> dict[str, Any]:
-    """The remaining onboarding steps as the templates show them."""
-    gap = state.prerequisites_gap
-    return {
-        "onboarding": state,
-        "gap_text": render_message(gap, translator(request)) if gap else None,
-    }
+def onboarding_context(state: OnboardingState) -> dict[str, Any]:
+    """The onboarding checklist as the templates show it."""
+    return {"onboarding": state}
 
 
 def card_context(request: Request, session: Session) -> dict[str, Any]:
@@ -58,10 +54,11 @@ def card_context(request: Request, session: Session) -> dict[str, Any]:
         numbers = counters(session, today=_today(session, now))
     return {
         "card": card,
+        "latest_digest_date": date.fromisoformat(card.latest_digest) if card.latest_digest else None,
         "counters": numbers,
         "spent_usd": micros_to_usd(card.spend.spent_micros),
         "budget_usd": micros_to_usd(card.spend.budget_micros),
-        **onboarding_context(request, card.onboarding),
+        **onboarding_context(card.onboarding),
     }
 
 
@@ -152,43 +149,42 @@ def _body_context(request: Request, session: Session) -> dict[str, Any]:
         claims = claim_series(session, filters, today=today)
         methods = method_groups(session, filters, today=today)
     translations = translator(request)
+    day_rows = [
+        field_row(point.day, point.screened, point.direct, point.other, filters, point.day) for point in field.totals
+    ]
+    category_rows = [
+        field_row(
+            f"{point.day} · {point.category}",
+            point.screened,
+            point.direct,
+            point.other,
+            replace(filters, category=point.category),
+            point.day,
+        )
+        for point in field.by_category
+    ]
+    top_rows = [
+        field_row(total.category, total.screened, total.direct, total.other, replace(filters, category=total.category))
+        for total in field.top_categories
+    ]
+    claim_rows = [
+        (
+            trend,
+            [claim_row(point.day, point, replace(filters, claim_id=trend.claim_id), point.day) for point in trend.days],
+            claim_row("", trend, replace(filters, claim_id=trend.claim_id))[1],
+        )
+        for trend in claims.claims
+    ]
     return {
         "filters": filters,
         "filter_error": render_message(Message(error_code), translations) if error_code else None,
         "options": filter_options(session),
-        "day_rows": [
-            field_row(point.day, point.screened, point.direct, point.other, filters, point.day)
-            for point in field.totals
-        ],
-        "category_rows": [
-            field_row(
-                f"{point.day} · {point.category}",
-                point.screened,
-                point.direct,
-                point.other,
-                replace(filters, category=point.category),
-                point.day,
-            )
-            for point in field.by_category
-        ],
-        "top_rows": [
-            field_row(
-                total.category, total.screened, total.direct, total.other, replace(filters, category=total.category)
-            )
-            for total in field.top_categories
-        ],
+        "day_rows": day_rows,
+        "category_rows": category_rows,
+        "top_rows": top_rows,
         "methods": methods,
-        "claims": [
-            (
-                trend,
-                [
-                    claim_row(point.day, point, replace(filters, claim_id=trend.claim_id), point.day)
-                    for point in trend.days
-                ],
-                claim_row("", trend, replace(filters, claim_id=trend.claim_id))[1],
-            )
-            for trend in claims.claims
-        ],
+        "claims": claim_rows,
+        "has_analytics": bool(day_rows or category_rows or top_rows or methods.groups or claim_rows),
         "today": today.isoformat(),
     }
 

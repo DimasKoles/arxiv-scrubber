@@ -1,88 +1,37 @@
 {% extends "base.html" %}
 {% from "components/counters.html" import counter_row %}
-{% from "components/field_help.html" import field_help %}
-{% from "components/onboarding_steps.html" import onboarding_steps %}
+{% from "components/onboarding_steps.html" import onboarding_steps, step_name %}
 {% from "components/status_badge.html" import status_badge %}
+{% from "status_labels.html" import role_label %}
 {% block title %}{{ _("Overview") }} · {{ "arxiv_scrubber" }}{% endblock %}
 {% block content %}
+{% set open_steps = onboarding.steps | rejectattr("status", "equalto", "done") | list %}
+{% set completed_steps = onboarding.steps | selectattr("status", "equalto", "done") | list %}
+{% set has_activity = counters.screened or counters.own_papers or counters.related_all or counters.deeply_analysed %}
 <section class="page page-overview">
-<h1>{{ _("Overview") }}</h1>
-{% if not onboarding.finished %}{{ onboarding_steps(onboarding, gap_text) }}{% endif %}
-<section>
-  <div class="field-heading"><h2><a href="/profile">{{ _("Interest profile") }}</a></h2>{{ field_help("overview_profile", _("Interest profile")) }}</div>
-  <p>{{ _("Categories") }}: {% for category in card.profile.categories %}{{ category.name }} ({{ category.code }}){% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</p>
-  <p>{{ _("Topics") }}: {% for topic in card.profile.topics %}{{ topic }}{% if not loop.last %}; {% endif %}{% else %}—{% endfor %}</p>
-  <p>{{ _("Methods") }}: {% for method in card.profile.methods %}{{ method }}{% if not loop.last %}; {% endif %}{% else %}—{% endfor %}</p>
-  <p>{{ _("Method categories") }}: {% for category in card.profile.method_categories %}{{ category.name }} ({{ category.code }}){% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</p>
-  <p><a href="/claims">{% trans count=card.claims %}{{ count }} research claim{% pluralize %}{{ count }} research claims{% endtrans %}</a></p>
-</section>
-<section>
-  <div class="field-heading"><h2><a href="/connections">{{ _("AI connections") }}</a></h2>{{ field_help("overview_connections", _("AI connections")) }}</div>
-  {% if card.connections %}
-  <ul>
-    {% for connection in card.connections %}
-    <li>{{ connection.label }} · {{ status_badge(connection.status) }}{% for role, model in connection.roles %} · {{ _("reading") if role == "reading" else _("judging") }}: {{ model }}{% endfor %}</li>
-    {% endfor %}
-  </ul>
-  {% else %}<p>{{ _("No AI connection yet.") }}</p>{% endif %}
-</section>
-<section>
-  <div class="field-heading"><h2><a href="/schedule">{{ _("Run schedule") }}</a></h2>{{ field_help("overview_schedule", _("Run schedule")) }}</div>
-  {% if card.schedule %}
-  <p>{{ card.schedule.run_times | join(", ") }} · {{ card.schedule.time_zone }}</p>
-  <p>{{ _("Next run") }}: {{ card.schedule.next_run | format_datetime }}</p>
-  {% else %}<p>—</p>{% endif %}
-</section>
-<section>
-  <div class="field-heading"><h2>{{ _("Latest digest") }}</h2>{{ field_help("overview_digest", _("Latest digest")) }}</div>
-  {% if card.latest_digest %}<p><a href="/digest/{{ card.latest_digest }}">{{ card.latest_digest }}</a></p>{% else %}<p>{{ _("No digest yet.") }}</p>{% endif %}
-</section>
-<section>
-  <div class="field-heading"><h2><a href="/status">{{ _("Spending today") }}</a></h2>{{ field_help("overview_spend", _("Spending today")) }}</div>
-  {% if card.spend.priced %}
-  <p>{{ _("Spend today %(spent)s / %(budget)s USD", spent=spent_usd|format_usd_number, budget=budget_usd|format_usd_number) }}</p>
-  {% else %}
-  <p>{% trans count=card.spend.calls %}{{ count }} model call today.{% pluralize %}{{ count }} model calls today.{% endtrans %} {{ _("Free and subscription calls are not priced.") }}</p>
+  <h1>{{ _("Overview") }}</h1>
+  {% if not card.attention.empty %}
+  <section class="overview-attention" aria-labelledby="attention-title">
+    <h2 id="attention-title">{{ _("Needs attention") }}</h2>
+    {% if card.attention.failed_analyses %}<div class="banner banner-warning"><p>{% trans count=card.attention.failed_analyses %}{{ count }} analysis failed{% pluralize %}{{ count }} analyses failed{% endtrans %}</p><a class="button-primary" href="/status">{{ _("View status") }}</a></div>{% endif %}
+    {% if card.attention.paused_digest %}<div class="banner banner-warning"><p>{{ _("A digest is paused because a model role is waiting for its limit.") }}</p><a class="button-primary" href="/connections">{{ _("Assign another connection") }}</a></div>{% endif %}
+    {% for claim in card.attention.claims_without_verdict %}<div class="banner banner-info"><p>{{ _("No verdict yet for the claim:") }} {{ claim.text | math_text }}</p><a class="button-primary" href="/claims">{{ _("Open claims") }}</a></div>{% endfor %}
+  </section>
   {% endif %}
-</section>
-<section>
-  <div class="field-heading"><h2>{{ _("Counters") }}</h2>{{ field_help("overview_counters", _("Counters")) }}</div>
-  <table>
-    <tbody>
-      {{ counter_row("own_papers", counters.own_papers) }}
-      {{ counter_row("related_all", counters.related_all, "related_otherwise_all", counters.related_otherwise_all) }}
-      {{ counter_row("related_month", counters.related_month, "related_otherwise_month", counters.related_otherwise_month) }}
-      {{ counter_row("screened", counters.screened) }}
-      {{ counter_row("deeply_analysed", counters.deeply_analysed) }}
-      {{ counter_row("supports", counters.supports) }}
-      {{ counter_row("contradicts", counters.contradicts) }}
-      {{ counter_row("extends", counters.extends) }}
-      {{ counter_row("unclear", counters.unclear) }}
-      {{ counter_row("disputed", counters.disputed) }}
-      {{ counter_row("out_of_date", counters.out_of_date) }}
-      {{ counter_row("earlier_wording", counters.earlier_wording) }}
-    </tbody>
-  </table>
-</section>
-<section>
-  <div class="field-heading"><h2>{{ _("Newest directly related papers") }}</h2>{{ field_help("overview_newest", _("Newest directly related papers")) }}</div>
-  {% if card.newest_related %}
-  <ul>
-    {% for row in card.newest_related %}
-    <li><a href="/papers/{{ row.paper_id }}">{{ row.title | math_text }}</a> <small>{{ row.day }}{% if row.score is not none %} · {{ row.score }}/100{% endif %}</small></li>
-    {% endfor %}
-  </ul>
-  {% else %}<p>{{ _("No directly related papers yet.") }}</p>{% endif %}
-</section>
-<section>
-  <div class="field-heading"><h2>{{ _("Needs attention") }}</h2>{{ field_help("overview_attention", _("Needs attention")) }}</div>
-  {% if card.attention.empty %}<p>{{ _("Nothing needs your attention.") }}</p>{% else %}
-  <ul>
-    {% if card.attention.failed_analyses %}<li>{% trans count=card.attention.failed_analyses %}{{ count }} analysis failed{% pluralize %}{{ count }} analyses failed{% endtrans %} · <a href="/status">{{ _("Status") }}</a></li>{% endif %}
-    {% if card.attention.paused_digest %}<li>{{ _("A digest is paused.") }} <a href="/connections">{{ _("Connections") }}</a></li>{% endif %}
-    {% for claim in card.attention.claims_without_verdict %}<li>{{ _("No verdict yet for the claim:") }} <a href="/claims">{{ claim.text | math_text }}</a></li>{% endfor %}
-  </ul>
-  {% endif %}
-</section>
+  <section class="overview-status-strip" aria-label="{{ _("Current status") }}">
+    <div><span>{{ _("Next run") }}</span>{% if card.schedule %}<strong>{{ card.schedule.next_run | format_next_run }}</strong>{% else %}<strong>{{ _("Not scheduled") }}</strong>{% endif %}</div>
+    <div><span>{{ _("Latest digest") }}</span>{% if card.latest_digest %}<a href="/digest/{{ card.latest_digest }}">{{ latest_digest_date | format_date }}</a>{% else %}<strong>{{ _("No digest yet.") }}</strong>{% endif %}</div>
+    <div><span>{{ _("Spending today") }}</span>{% if card.spend.priced %}<strong>{{ _("%(spent)s of %(budget)s USD", spent=spent_usd|format_usd_number, budget=budget_usd|format_usd_number) }}</strong><meter min="0" max="{{ budget_usd }}" value="{{ spent_usd }}">{{ spent_usd }}/{{ budget_usd }}</meter>{% else %}<strong>{% trans count=card.spend.calls %}{{ count }} model call today.{% pluralize %}{{ count }} model calls today.{% endtrans %}</strong>{% endif %}</div>
+    <div><span>{{ _("Model state") }}</span><strong>{% if card.model_blockers %}{{ _("Model roles need attention:") }} {% for role in card.model_blockers %}{{ role_label(role) }}{% if not loop.last %}, {% endif %}{% endfor %}{% elif card.stale_pause and card.schedule %}{{ _("Digest will resume at the next run: %(when)s", when=card.schedule.next_run | format_next_run) }}{% else %}{{ _("All model roles work") }}{% endif %}</strong></div>
+  </section>
+  {% if not onboarding.finished %}{% if open_steps | length <= 1 %}<p class="onboarding-summary">{{ _("Preparation") }}: {{ completed_steps | length }} {{ _("of 4") }} · {{ _("next step:") }} <a href="{{ '/profile' if open_steps[0].key == 'profile' else '/connections/roles' if open_steps[0].key == 'connection' and onboarding.has_connections else '/connections' if open_steps[0].key == 'connection' else '/claims' if open_steps[0].key == 'claims' else '/review/start' }}">{{ step_name(open_steps[0].key) }} →</a></p>{% else %}{{ onboarding_steps(onboarding, csrf_token) }}{% endif %}{% endif %}
+  {% if has_activity %}<section class="overview-stats" aria-label="{{ _("Key numbers") }}"><article><span>{{ _("Directly related this month") }}</span><strong>{{ counters.related_month | format_number }}</strong>{% if not counters.related_month %}<small>{{ _("Appear after relevant papers are screened.") }}</small>{% endif %}</article><article><span>{{ _("Deeply analysed") }}</span><strong>{{ counters.deeply_analysed | format_number }}</strong>{% if not counters.deeply_analysed %}<small>{{ _("Appear after deep analysis.") }}</small>{% endif %}</article><article><span>{{ _("Confirmations") }}</span><strong>{{ counters.supports | format_number }}</strong>{% if not counters.supports %}<small>{{ _("Appear after deep analysis.") }}</small>{% endif %}</article><article><span>{{ _("Contradictions") }}</span><strong>{{ counters.contradicts | format_number }}</strong>{% if not counters.contradicts %}<small>{{ _("Appear after deep analysis.") }}</small>{% endif %}</article><article><span>{{ _("Extensions") }}</span><strong>{{ counters.extends | format_number }}</strong>{% if not counters.extends %}<small>{{ _("Appear after deep analysis.") }}</small>{% endif %}</article></section>{% else %}<p class="overview-intro">{{ _("Your activity and findings will appear here after your initial review or digest.") }}</p>{% endif %}
+  <section class="overview-card-grid" aria-label="{{ _("Setup summary") }}">
+    <article class="overview-card"><h2><a href="/profile">{{ _("Interest profile") }}</a></h2><p>{% trans count=card.profile.categories|length %}{{ count }} category{% pluralize %}{{ count }} categories{% endtrans %} · {% trans count=card.profile.topics|length %}{{ count }} topic{% pluralize %}{{ count }} topics{% endtrans %} · {% trans count=card.profile.methods|length %}{{ count }} method{% pluralize %}{{ count }} methods{% endtrans %} · {% trans count=card.claims %}{{ count }} claim{% pluralize %}{{ count }} claims{% endtrans %}</p>{% if onboarding.finished %}<a href="/profile">{{ _("Change preparation") }} →</a>{% endif %}</article>
+    <article class="overview-card"><h2><a href="/connections">{{ _("AI connections") }}</a></h2>{% if card.connections %}<ul class="overview-role-list">{% for connection in card.connections %}{% for role in connection.roles %}<li>{{ role_label(role.role) }} <span>{{ connection.label }} · {{ role.model }}</span> {{ status_badge(role.status) }}</li>{% endfor %}{% endfor %}</ul>{% else %}<p>{{ _("No AI connection yet.") }}</p>{% endif %}</article>
+    <article class="overview-card"><h2><a href="/schedule">{{ _("Run schedule") }}</a></h2>{% if card.schedule %}<p>{{ _("Every day at %(time)s %(zone)s", time=card.schedule.run_times|join(", "), zone=card.schedule.time_zone) }}</p>{% else %}<p>{{ _("Not scheduled") }}</p>{% endif %}</article>
+  </section>
+  {% if has_activity %}<details class="overview-counters"><summary>{{ _("All counters") }}</summary><table><tbody>{{ counter_row("own_papers", counters.own_papers) }}{{ counter_row("related_all", counters.related_all, "related_otherwise_all", counters.related_otherwise_all) }}{{ counter_row("related_month", counters.related_month, "related_otherwise_month", counters.related_otherwise_month) }}{{ counter_row("screened", counters.screened) }}{{ counter_row("deeply_analysed", counters.deeply_analysed) }}{{ counter_row("supports", counters.supports) }}{{ counter_row("contradicts", counters.contradicts) }}{{ counter_row("extends", counters.extends) }}{{ counter_row("unclear", counters.unclear) }}{{ counter_row("disputed", counters.disputed) }}{{ counter_row("out_of_date", counters.out_of_date) }}{{ counter_row("earlier_wording", counters.earlier_wording) }}</tbody></table></details>{% endif %}
+  <section class="overview-papers"><div class="section-heading"><h2>{{ _("Newest directly related papers") }}</h2>{% if card.newest_related %}<a href="/digest">{{ _("All in the digest") }} →</a>{% endif %}</div>{% if card.newest_related %}<ol class="overview-paper-list">{% for row in card.newest_related %}<li><a href="/papers/{{ row.paper_id }}">{{ row.title | math_text }}</a> {{ status_badge("Directly related") }}{% if row.score is not none %}<span>{{ row.score }}/100</span>{% endif %}<time datetime="{{ row.day }}">{{ row.day | format_date }}</time></li>{% endfor %}</ol>{% else %}<p>{{ _("No directly related papers yet.") }}</p>{% endif %}</section>
 </section>
 {% endblock %}

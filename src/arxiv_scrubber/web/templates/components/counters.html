@@ -1,5 +1,4 @@
 {#- Counters: the number behind each counter key, its short explanation and the link to the list of papers behind it. -#}
-{% from "components/field_help.html" import field_help %}
 {% macro counter_title(key) %}
 {%- set titles = {
   "own_papers": _("Own papers"),
@@ -43,8 +42,8 @@
 {% endmacro %}
 {% macro counter_row(key, value, secondary_key=None, secondary_value=None) %}
 <tr>
-  <th scope="row"><span class="field-heading">{{ counter_title(key) }}{{ field_help("counter_" ~ key, counter_title(key)) }}</span><small>{{ counter_help(key) }}</small></th>
+  <th scope="row"><span>{{ counter_title(key) }}</span><small>{{ counter_help(key) }}</small></th>
   <td>{{ counter_value(key, value) }}</td>
-  <td>{% if secondary_key %}<small>{{ counter_title(secondary_key) }}: {{ counter_value(secondary_key, secondary_value) }}</small>{{ field_help("counter_" ~ secondary_key, counter_title(secondary_key)) }}{% endif %}</td>
+  <td>{% if secondary_key %}<small>{{ counter_title(secondary_key) }}: {{ counter_value(secondary_key, secondary_value) }}</small>{% endif %}</td>
 </tr>
 {% endmacro %}

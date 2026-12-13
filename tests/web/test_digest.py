@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from arxiv_scrubber.adapters.store.models import Announcement, Job, Paper, PaperVersion, Screening
+from arxiv_scrubber.adapters.store.models import Announcement, Claim, Job, Paper, PaperVersion, Screening, Verdict
 
+from .test_category_picker import compiled_catalogs  # noqa: F401 - fixture
 from .web_helpers import csrf_from
 
 STAMP = "2026-11-27T21:00:00Z"
@@ -115,6 +117,21 @@ def test_digest_shows_processing_and_unavailable_and_no_announcement_states(
     assert "No announcement today" in absent_day.text
 
 
+@pytest.mark.usefixtures("compiled_catalogs")
+def test_digest_uses_localized_date_navigation_and_explains_an_empty_digest(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    with sessions.begin() as session:
+        session.add_all((_announcement("2026-12-10"), _announcement("2026-12-11"), _announcement("2026-12-12")))
+
+    response = signed_in.get("/digest/2026-12-11", headers={"accept-language": "ru"})
+
+    assert "пятница, 11 декабря 2026" in response.text
+    assert "← 10 декабря" in response.text and "12 декабря →" in response.text
+    assert "Сегодня" in response.text
+    assert "Отобранные статьи и их релевантность появятся здесь после обработки объявления." in response.text
+
+
 def test_digest_explains_a_paused_day_and_links_to_status(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
@@ -137,9 +154,36 @@ def test_digest_explains_a_paused_day_and_links_to_status(
 
     response = signed_in.get("/digest/2026-11-25")
 
-    assert "Paused: the model limit was reached; continues at" in response.text
+    assert "Paused: the model limit was reached; continues:" in response.text
     assert "Today's announcement is being processed" not in response.text
     assert 'href="/status"' in response.text
+
+
+def test_digest_with_no_model_connection_links_to_connections_without_a_resume_promise(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    with sessions.begin() as session:
+        announcement = _announcement("2026-11-25", status="processing")
+        session.add(announcement)
+        session.flush()
+        session.add(
+            Job(
+                type="screen",
+                payload=json.dumps({"announcement_id": announcement.id}),
+                status="queued",
+                attempts=0,
+                max_attempts=5,
+                next_run_at="2026-11-26T07:30:00Z",
+                paused_reason="model_unavailable",
+                created_at=STAMP,
+            )
+        )
+
+    response = signed_in.get("/digest/2026-11-25")
+
+    assert 'href="/connections"' in response.text
+    assert "model for evaluating papers is not connected" in response.text
+    assert "continues:" not in response.text
 
 
 def test_digest_marks_days_restored_from_the_export_api(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
@@ -171,6 +215,102 @@ def test_digest_marks_both_budget_limited_states(signed_in: TestClient, sessions
     assert "Budget reached" in response.text
     assert "ranked only — budget reached" in response.text
     assert "screened only — budget reached" in response.text
+
+
+def test_digest_links_non_unrelated_verdict_badges_to_the_paper(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    with sessions.begin() as session:
+        announcement = _announcement("2026-11-27")
+        supported, unrelated = _paper(1), _paper(2)
+        claim = Claim(
+            text="The result holds.",
+            source="manual",
+            source_ref=None,
+            created_at=STAMP,
+            updated_at=STAMP,
+            deleted_at=None,
+        )
+        session.add_all((announcement, supported, unrelated, claim))
+        session.flush()
+        supported_version = PaperVersion(paper_id=supported.id, version=1, created_at=STAMP)
+        unrelated_version = PaperVersion(paper_id=unrelated.id, version=1, created_at=STAMP)
+        session.add_all((supported_version, unrelated_version))
+        session.flush()
+        session.add_all(
+            (
+                _screening(supported.id, announcement.id, score=90, similarity=0.7, status="analysed"),
+                _screening(unrelated.id, announcement.id, score=80, similarity=0.6, status="analysed"),
+                Verdict(
+                    paper_version_id=supported_version.id,
+                    claim_id=claim.id,
+                    verdict="supports",
+                    quote="the result holds in the experiment",
+                    explanation="Evidence confirms the result.",
+                    model="test",
+                    stale_reason=None,
+                    created_at=STAMP,
+                ),
+                Verdict(
+                    paper_version_id=unrelated_version.id,
+                    claim_id=claim.id,
+                    verdict="unrelated",
+                    quote=None,
+                    explanation="The topic differs.",
+                    model="test",
+                    stale_reason=None,
+                    created_at=STAMP,
+                ),
+            )
+        )
+
+    response = signed_in.get("/digest/2026-11-27")
+
+    assert f'href="/papers/{supported.id}#verdict-1"' in response.text
+    assert "supports claim 1" in response.text
+    assert f'href="/papers/{unrelated.id}#verdict-2"' not in response.text
+
+
+def test_digest_deduplicates_verdict_badges_for_cross_listed_papers(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    with sessions.begin() as session:
+        first = _announcement("2026-11-27")
+        second = _announcement("2026-11-27", "cs.AI")
+        paper = _paper(1)
+        claim = Claim(
+            text="The result holds.",
+            source="manual",
+            source_ref=None,
+            created_at=STAMP,
+            updated_at=STAMP,
+            deleted_at=None,
+        )
+        session.add_all((first, second, paper, claim))
+        session.flush()
+        version = PaperVersion(paper_id=paper.id, version=1, created_at=STAMP)
+        session.add(version)
+        session.flush()
+        session.add_all(
+            (
+                _screening(paper.id, first.id, score=90, similarity=0.7, status="analysed"),
+                _screening(paper.id, second.id, score=80, similarity=0.6, status="analysed"),
+                Verdict(
+                    paper_version_id=version.id,
+                    claim_id=claim.id,
+                    verdict="supports",
+                    quote="the result holds in the experiment",
+                    explanation="Evidence confirms the result.",
+                    model="test",
+                    stale_reason=None,
+                    created_at=STAMP,
+                ),
+            )
+        )
+
+    response = signed_in.get("/digest/2026-11-27")
+
+    assert response.text.count(f'href="/papers/{paper.id}#verdict-{claim.id}"') == 1
 
 
 def test_home_shows_onboarding_steps_before_onboarding_and_the_menu_digest_leads_to_the_latest_digest(

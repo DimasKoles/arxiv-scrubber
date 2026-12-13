@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -42,6 +42,21 @@ def russian_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with catalog_path.open("rb") as source:
         translations = Translations(source)
     monkeypatch.setattr(templating, "get_translations", lambda language: translations)
+
+
+@pytest.fixture(params=["ru", "uk"])
+def translated_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> str:
+    """Compile each required catalog for the missing-connection regression test."""
+    language = str(request.param)
+    catalog_path = tmp_path / "messages.mo"
+    with (LOCALES / language / "LC_MESSAGES" / "messages.po").open(encoding="utf-8") as source:
+        catalog = read_po(source, locale=language)
+    with catalog_path.open("wb") as output:
+        write_mo(output, catalog)
+    with catalog_path.open("rb") as source:
+        translations = Translations(source)
+    monkeypatch.setattr(templating, "get_translations", lambda _: translations)
+    return language
 
 
 def _announcement(category: str, day: str, status: str = "ready", **fields: object) -> Announcement:
@@ -92,7 +107,7 @@ def _add(sessions: sessionmaker[Session], *rows: object) -> None:
 
 
 def test_format_delay() -> None:
-    assert format_delay("2026-11-27T21:00:00Z", "2026-11-27T22:12:30Z") == "1h12m"
+    assert format_delay("2026-11-27T21:00:00Z", "2026-11-27T22:12:30Z") == timedelta(hours=1, minutes=12)
     assert format_delay("2026-11-27T21:00:00Z", None) is None
     assert format_delay(None, "2026-11-27T22:12:30Z") is None
 
@@ -179,7 +194,7 @@ def test_shows_latest_announcement_per_category_with_delay(
         _announcement("cs.AI", "2026-11-27", status="pending"),
     )
     text = signed_in.get("/status").text
-    assert "astro-ph.CO 2026-11-27 — ready in 1h12m" in text
+    assert "astro-ph.CO 2026-11-27 — in 1 hr 12 min." in text
     assert "2026-11-26" not in text
     assert "cs.AI 2026-11-27 — pending" in text
 
@@ -195,7 +210,7 @@ def test_ready_announcement_never_shows_a_zero_delay(signed_in: TestClient, sess
     page = signed_in.get("/status").text
 
     assert "astro-ph.IM 2026-11-27 — ready" in page
-    assert "0h00m" not in page
+    assert "0 hr" not in page
 
 
 def test_status_shows_recorded_connection_switch(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
@@ -229,7 +244,7 @@ def test_status_shows_recorded_connection_switch(signed_in: TestClient, sessions
         session.commit()
     page = signed_in.get("/status").text
     assert "Switched connections today" in page
-    assert "Judging switched from Free to Backup at 12:34: daily limit reached" in page
+    assert "Paper judging switched from Free to Backup at 12:34 UTC: daily limit reached" in page
 
 
 def test_status_shows_when_work_resumes_after_the_last_backup(
@@ -258,7 +273,10 @@ def test_status_shows_when_work_resumes_after_the_last_backup(
         )
         session.commit()
 
-    assert "Judging switched from Limited: no backup left; work paused until 16:45" in signed_in.get("/status").text
+    assert (
+        "Paper judging switched from Limited: no backup left; work paused until 16:45 UTC"
+        in signed_in.get("/status").text
+    )
 
 
 def test_status_says_to_sign_in_when_the_last_backup_is_signed_out(
@@ -289,7 +307,7 @@ def test_status_says_to_sign_in_when_the_last_backup_is_signed_out(
         session.commit()
 
     page = signed_in.get("/status").text
-    assert "Judging switched from Signed out: no backup left; work paused until you sign in again" in page
+    assert "Paper judging switched from Signed out: no backup left; work paused until you sign in again" in page
     assert "9999" not in page
 
 
@@ -435,6 +453,43 @@ def test_status_page_says_what_a_paused_digest_waits_for(
     assert 'action="/schedule/run-now"' in page
 
 
+def test_status_offers_a_safe_spare_as_a_backup(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    now = datetime.now(UTC).strftime("%Y-%m-%dT12:34:00Z")
+    _add(
+        sessions,
+        AIConnection(
+            kind="api",
+            preset="openrouter",
+            label="Limited",
+            api_key="x",
+            cost_class="free",
+            status="working",
+            created_at=now,
+        ),
+        AIConnection(
+            kind="api",
+            preset="openrouter_free",
+            label="Spare",
+            api_key="y",
+            cost_class="free",
+            status="working",
+            created_at=now,
+        ),
+    )
+    with sessions() as session:
+        limited, spare = list(session.scalars(select(AIConnection).order_by(AIConnection.id)))
+        session.add(RoleBinding(role="judging", connection_id=limited.id, model="model", evaluated=0))
+        session.add(
+            RoleSwitch(role="judging", from_connection_id=limited.id, to_connection_id=None, reason="quota", at=now)
+        )
+        session.commit()
+
+    page = signed_in.get("/status").text
+
+    assert "Use Spare as backup" in page
+    assert f'action="/connections/{spare.id}/roles/judging/add-suggested-backup"' in page
+
+
 def test_status_page_renders_pause_reason_time_and_money_in_russian(
     signed_in: TestClient, sessions: sessionmaker[Session], russian_catalog: None
 ) -> None:
@@ -447,6 +502,30 @@ def test_status_page_renders_pause_reason_time_and_money_in_russian(
     assert "достигнут лимит модели" in page
     assert "пт, 27 ноября, 22:00" in page
     assert "Расходы сегодня 0,41 / 2,00 USD" in page
+
+
+def test_status_translates_a_missing_model_connection_and_links_to_connections(
+    signed_in: TestClient, sessions: sessionmaker[Session], translated_catalog: str
+) -> None:
+    paused = _job("queued", None, "2026-11-27T22:00:00Z", job_type="screen")
+    paused.paused_reason = "model_unavailable"
+    _add(
+        sessions,
+        _announcement(
+            "astro-ph.CO",
+            "2026-11-27",
+            "processing",
+            last_error="The judging model role has no working connection. Configure it on the Connections page.",
+        ),
+        paused,
+    )
+
+    page = signed_in.get("/status", headers={"Accept-Language": translated_catalog}).text
+
+    assert "The judging model role has no working connection" not in page
+    assert "subscription" not in page.casefold()
+    assert 'href="/connections"' in page
+    assert "resumes" not in page
 
 
 def _screen_run(scheduled_for: str, started_at: str) -> Job:

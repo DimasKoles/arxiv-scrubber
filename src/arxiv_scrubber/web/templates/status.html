@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "components/empty_state.html" import empty_state %}
 {% from "components/field_help.html" import field_help %}
-{% from "status_labels.html" import status_label, job_label %}
+{% from "status_labels.html" import status_label, job_label, role_label %}
 {% block title %}{{ _("Status — arxiv_scrubber") }}{% endblock %}
 {% block content %}
 <section class="page page-status">
@@ -11,7 +11,7 @@
   {% if announcements %}
   <ul>
     {% for line in announcements %}
-    <li>{{ line.category }} {{ line.announce_date }} — {% if line.delay %}{{ _("ready in %(delay)s", delay=line.delay) }}{% else %}{{ status_label(line.status) }}{% endif %}{% if line.restored %} — {{ _("restored from arXiv search") }}{% elif line.note %} — {{ line.note }}{% endif %}</li>
+    <li>{{ line.category }} {{ line.announce_date }} — {% if line.delay %}{{ line.delay|format_duration }}{% else %}{{ status_label(line.status) }}{% endif %}{% if line.restored %} — {{ _("restored from arXiv search") }}{% elif line.note %} — {{ announcement_note(line.note) }}{% endif %}</li>
     {% endfor %}
   </ul>
   {% else %}
@@ -21,12 +21,16 @@
 {% if paused_jobs %}
 {% for group in paused_groups %}
 <section>
+  {% if group.reason == "model_unavailable" %}
+  <p>{{ _("The model for evaluating papers is not connected.") }} <a href="/connections">{{ _("Connect it on the Connections page.") }}</a></p>
+  {% else %}
   {% set reason = _("the model limit was reached") if group.reason == "limit_reached" else _("the subscription sign-in expired") %}
   <p>{% trans count=group.waiting|length, reason=reason, when=group.resumes_at|format_datetime("EEE, d MMMM, HH:mm") %}{{ count }} job paused: {{ reason }}; resumes {{ when }}.{% pluralize %}{{ count }} jobs paused: {{ reason }}; resumes {{ when }}.{% endtrans %}</p>
   {% if group.reason == "limit_reached" %}
   <form method="post" action="/schedule/run-now"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">{{ _("Run now") }}</button></form>
   {% else %}
   <p><a href="/connections">{{ _("Check the connections") }}</a></p>
+  {% endif %}
   {% endif %}
   <ul>
   {% for papers in group.waiting %}
@@ -40,8 +44,8 @@
 <section>
   <div class="field-heading"><h2>{{ _("Switched connections today") }}</h2>{{ field_help("role_switches", _("Switched connections today")) }}</div>
   <ul>{% for switch in switches %}
-    {% set role = _("Reading") if switch.role == "reading" else (_("Judging") if switch.role == "judging" else _("Analysis decision")) %}
-    <li>{% if switch.to_label %}{{ _("%(role)s switched from %(from_label)s to %(to_label)s at %(when)s: %(reason)s", role=role, from_label=switch.from_label, to_label=switch.to_label, when=switch_time(switch), reason=_("daily limit reached") if switch.reason in ("quota", "credit") else _("sign-in expired")) }}{% elif switch.needs_sign_in %}{{ _("%(role)s switched from %(from_label)s: no backup left; work paused until you sign in again", role=role, from_label=switch.from_label) }}{% else %}{{ _("%(role)s switched from %(from_label)s: no backup left; work paused until %(when)s", role=role, from_label=switch.from_label, when=switch_resume_time(switch)) }}{% endif %}</li>
+    {% set role = role_label(switch.role)|capitalize %}
+    <li>{% if switch.to_label %}{{ _("%(role)s switched from %(from_label)s to %(to_label)s at %(when)s: %(reason)s", role=role, from_label=switch.from_label, to_label=switch.to_label, when=switch_time(switch), reason=_("daily limit reached") if switch.reason in ("quota", "credit") else _("sign-in expired")) }}{% elif switch.needs_sign_in %}{{ _("%(role)s switched from %(from_label)s: no backup left; work paused until you sign in again", role=role, from_label=switch.from_label) }}{% else %}{{ _("%(role)s switched from %(from_label)s: no backup left; work paused until %(when)s", role=role, from_label=switch.from_label, when=switch_resume_time(switch)) }}{% endif %}{% if switch.suggestion_id %} <form method="post" action="/connections/{{ switch.suggestion_id }}/roles/{{ switch.role }}/add-suggested-backup" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">{{ _("Use %(connection)s as backup", connection=switch.suggestion_label) }}</button></form>{% elif not switch.to_label %} <a href="/connections/roles">{{ _("Configure backup") }}</a>{% endif %}</li>
   {% endfor %}</ul>
 </section>
 {% endif %}
@@ -49,7 +53,7 @@
 {% for line in late_runs %}
 <p>{{ _("Ran late: %(details)s", details=line) }}</p>
 {% endfor %}
-{% if free_only %}<p>{% trans count=free_requests %}Free: {{ count }} request today.{% pluralize %}Free: {{ count }} requests today.{% endtrans %}</p>{% else %}<p>{{ _("Spend today %(spent)s / %(budget)s USD", spent=spent_usd|format_usd_number, budget=budget_usd|format_usd_number) }}</p>{% endif %}
+{% if free_only %}<p>{% trans count=free_requests %}Free: {{ count }} request today.{% pluralize %}Free: {{ count }} requests today.{% endtrans %} {{ _("Free calls are not charged; no money is spent.") }}</p>{% else %}<p>{{ _("Spend today %(spent)s / %(budget)s USD", spent=spent_usd|format_usd_number, budget=budget_usd|format_usd_number) }}{% if guarded_free %} {{ _("Free-key calls are counted at list price against the daily budget as a safety limit; on a free-tier key no money is charged.") }}{% endif %}</p>{% endif %}
 <p>{{ _("arXiv: %(arxiv)s", arxiv=arxiv) }}{% if needs_connection %} · {{ _("Connect a model on the") }} <a href="/connections">{{ _("Connections") }}</a> {{ _("page.") }}{% else %} · {{ _("Provider: %(provider)s", provider=provider) }}{% endif %}</p>
 <section>
   <h2>{{ _("Retrying jobs") }}</h2>

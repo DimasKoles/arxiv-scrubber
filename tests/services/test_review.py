@@ -894,7 +894,7 @@ def test_analysis_without_a_working_role_stops_the_run_naming_the_role(tmp_path:
     with sessions() as session, pytest.raises(AnalysisUnavailable, match="judging") as raised:
         analyse_paper(session, 1, screening_id=None, arxiv=source, llm=None, now=NOW)
 
-    assert raised.value.pause_reason == "signed_out" and not raised.value.retryable
+    assert raised.value.pause_reason == "model_unavailable" and not raised.value.retryable
 
 
 def _bind(session: Session, role: str, connection_id: int, cost_class: str, *, model: str = "m") -> None:

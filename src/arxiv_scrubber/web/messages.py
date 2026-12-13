@@ -53,9 +53,8 @@ MESSAGE_TEXTS: Mapping[str, str | tuple[str, str]] = {
     "review.interest_required": "Add at least one topic or method to your interest profile before starting a review.",
     "review.active": "Another review is still in progress. Wait for it to finish.",
     "review.transition_invalid": "This review cannot move to that state.",
-    "model.role_unavailable": (
-        "The %(role)s model role has no working connection. Configure it on the Connections page."
-    ),
+    "model.role_unavailable": ("The %(role)s model has no working connection. Configure it on the Connections page."),
+    "model.connection_unavailable": "The model for evaluating papers is not connected.",
     "import.identifiers_required": "Enter at least one arXiv identifier.",
     "import.identifiers_invalid": "Not a valid arXiv identifier: %(identifiers)s",
     "draft.file_too_large": "The file is larger than 50 MB.",
@@ -95,6 +94,15 @@ MESSAGE_TEXTS: Mapping[str, str | tuple[str, str]] = {
 def _(message: str) -> str:
     """Mark an English source message for Babel without translating outside a request."""
     return message
+
+
+# What a model role is called for the Researcher; the internal role names never reach a page.
+ROLE_NAMES: Mapping[str, str] = {
+    "reading": "paper reading",
+    "judging": "paper judging",
+    "judging_analysis": "analysis decision",
+    "answering": "paper questions",
+}
 
 
 def ngettext(singular: str, plural: str, count: int) -> str:
@@ -146,7 +154,9 @@ _EXTRACTED_MESSAGES = (
     _("Add at least one topic or method to your interest profile before starting a review."),
     _("Another review is still in progress. Wait for it to finish."),
     _("This review cannot move to that state."),
-    _("The %(role)s model role has no working connection. Configure it on the Connections page."),
+    _("The %(role)s model has no working connection. Configure it on the Connections page."),
+    _("The model for evaluating papers is not connected."),
+    _("Connect it on the Connections page."),
     _("Enter at least one arXiv identifier."),
     _("Not a valid arXiv identifier: %(identifiers)s"),
     _("The file is larger than 50 MB."),
@@ -177,7 +187,23 @@ _EXTRACTED_MESSAGES = (
     ngettext("Added %(count)s method to your profile.", "Added %(count)s methods to your profile.", 2),
     _("The model limit was reached; unprocessed papers will continue at the next run."),
     _("The model sign-in expired; unprocessed papers will continue after you sign in again."),
+    _("paper reading"),
+    _("paper judging"),
+    _("analysis decision"),
+    _("paper questions"),
 )
+
+
+def role_name(role: str, translations: Translations | None = None) -> str:
+    """The Researcher-facing name of a model role."""
+    source = ROLE_NAMES.get(role, role)
+    return translations.gettext(source) if translations else source
+
+
+def role_title(role: str, translations: Translations | None = None) -> str:
+    """The Researcher-facing name of a model role, capitalised for a heading."""
+    name = role_name(role, translations)
+    return name[:1].upper() + name[1:]
 
 
 def render_message(message: Message, translations: Translations | None = None) -> str:
@@ -191,4 +217,7 @@ def render_message(message: Message, translations: Translations | None = None) -
         text = translations.ngettext(*source, int(count)) if translations else (source[0] if count == 1 else source[1])
     else:
         text = translations.gettext(source) if translations else source
-    return text % message.params
+    params = message.params
+    if message.code == "model.role_unavailable":
+        params = {**params, "role": role_name(str(params["role"]), translations)}
+    return text % params

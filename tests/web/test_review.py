@@ -22,7 +22,7 @@ from arxiv_scrubber.adapters.store.models import (
     Verdict,
 )
 
-from .web_helpers import csrf_from
+from .web_helpers import add_working_connection, csrf_from
 
 STAMP = "2026-01-01T00:00:00Z"
 
@@ -495,8 +495,9 @@ def test_start_explains_missing_onboarding_requirements(signed_in: TestClient, s
         settings.model_screen = settings.model_analyse = None
     no_models = signed_in.post("/review/start", data=_start_form(signed_in))
     assert no_models.status_code == 422
-    assert "model role has no working connection" in no_models.text
-    assert "Connections page" in no_models.text
+    assert 'id="model-notice"' in no_models.text
+    assert "paper judging" in no_models.text and 'href="/connections"' in no_models.text
+    assert "judging model role" not in no_models.text
 
     with sessions.begin() as session:
         settings = session.get(Setting, 1)
@@ -654,7 +655,7 @@ def test_estimate_page_shows_calls_for_a_connection_without_a_per_call_price(
     fragment = signed_in.get(f"/review/{review_id}/status", headers={"HX-Request": "true"})
 
     for text in (page.text, fragment.text):
-        assert "About 10 calls for judging through My subscription" in text
+        assert "About 10 calls for Paper judging through My subscription" in text
         assert "Estimated cost" not in text
 
 
@@ -694,13 +695,13 @@ def test_free_only_estimate_hides_cost_and_confirms_with_the_safety_cap(
         review_id = review.id
 
     page = signed_in.get(f"/review/{review_id}")
-    summary = page.text.split("<details")[0]
+    summary = page.text.split("<main", 1)[1].split("<details")[0]
     confirmed = signed_in.post(
         f"/review/{review_id}/confirm", data={"csrf_token": csrf_from(signed_in, f"/review/{review_id}")}
     )
 
     assert "Free key: no money is charged" in summary
-    assert "About 10 calls for judging through My free key" in summary
+    assert "About 10 calls for Paper judging through My free key" in summary
     assert "$" not in summary
     assert "<details>" in page.text and "Safety limit: $0.19" in page.text
     assert 'name="limit"' in page.text and 'value="0.19"' in page.text and " required" not in page.text
@@ -709,3 +710,19 @@ def test_free_only_estimate_hides_cost_and_confirms_with_the_safety_cap(
     with sessions() as session:
         review = session.get(Review, review_id)
         assert review is not None and review.status == "running" and review.limit_micros == 190_000
+
+
+def test_start_page_blocks_the_form_before_submit_while_a_model_is_not_connected(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    blocked = signed_in.get("/review/start").text
+
+    assert 'id="model-notice"' in blocked
+    assert "No model is connected for: paper judging" in blocked
+    assert '<a class="button" href="/connections">Connect a model</a>' in blocked
+    assert '<button type="submit" disabled aria-describedby="model-notice">Estimate review</button>' in blocked
+
+    add_working_connection(sessions)
+    ready = signed_in.get("/review/start").text
+    assert "model-notice" not in ready
+    assert '<button type="submit">Estimate review</button>' in ready

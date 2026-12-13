@@ -3,7 +3,7 @@
 {% block title %}{{ _("Initial review") }} · {{ "arxiv_scrubber" }}{% endblock %}
 {% block content %}
 <section class="page page-review">
-<h1>{% trans start=review.period_start, end=review.period_end %}Initial review: {{ start }} to {{ end }}{% endtrans %}</h1>
+<h1>{{ _("Initial review") }}: <span class="date-range">{{ review.period_start|format_date_range(review.period_end) }}</span></h1>
 {% include "review/status.html" %}
 {% if review.status in ("done", "limit_reached") %}
 <form method="post" action="/review/{{ review.id }}/rerun">

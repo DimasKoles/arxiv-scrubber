@@ -15,7 +15,7 @@ from arxiv_scrubber.adapters.store.models import (
     Setting,
 )
 
-from .web_helpers import csrf_from
+from .web_helpers import add_working_connection, csrf_from
 
 
 def test_profile_save_replaces_profile_and_enqueues_embedding(
@@ -108,8 +108,9 @@ def test_profile_saves_methods_and_method_categories_after_the_one_time_notice(
 def test_profile_shows_method_consent_before_the_first_save(signed_in: TestClient) -> None:
     page = signed_in.get("/profile")
 
-    assert "Methods are sent to the language-model provider whenever papers are judged." in page.text
-    assert 'name="methods_disclosure_ack"' in page.text
+    assert "I understand that methods are sent to the language-model provider whenever papers are judged." in page.text
+    assert 'id="methods_disclosure_ack" name="methods_disclosure_ack"' in page.text
+    assert 'for="methods_disclosure_ack">I understand that methods are sent to the language-model provider' in page.text
 
 
 def test_profile_invalid_method_keeps_the_saved_profile(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
@@ -225,3 +226,55 @@ def test_profile_explains_that_method_categories_need_methods(signed_in: TestCli
     assert (
         "Method categories contribute papers only once at least one method is listed." in signed_in.get("/profile").text
     )
+
+
+def test_profile_places_the_consent_checkbox_right_after_the_methods_field(signed_in: TestClient) -> None:
+    html = signed_in.get("/profile").text
+
+    methods_end = html.index("</textarea>", html.index('id="methods"'))
+    consent = html.index('id="methods_disclosure_ack"')
+    assert methods_end < consent < html.index('id="method_categories"')
+
+
+def test_profile_missing_consent_error_sits_next_to_the_checkbox(signed_in: TestClient) -> None:
+    token = csrf_from(signed_in, "/profile")
+    response = signed_in.post(
+        "/profile", data={"csrf_token": token, "categories[]": "astro-ph.CO", "methods": "Bayesian inference"}
+    )
+
+    assert response.status_code == 422
+    html = response.text
+    assert html.index('id="methods_disclosure_ack"') < html.index('id="methods_disclosure_ack-error"')
+    assert 'document.getElementById("methods_disclosure_ack").focus()' in html
+
+
+def test_profile_has_one_save_action_and_a_closed_custom_category_section(signed_in: TestClient) -> None:
+    html = signed_in.get("/profile").text
+
+    assert html.count(">Save</button>") == 1
+    assert '<details class="custom-category">' in html
+    assert 'href="/claims"' in html
+
+
+def test_profile_shows_selected_categories_as_chips_above_the_collapsed_list(signed_in: TestClient) -> None:
+    html = signed_in.get("/profile").text
+
+    chips = html.index("data-picker-chips")
+    assert chips < html.index("data-picker-list")
+    assert 'data-chip="astro-ph.CO"' in html[chips:]
+
+
+def test_saved_profile_offers_the_next_onboarding_step_as_a_button(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    data = {"categories[]": "astro-ph.CO", "topics": "CMB lensing"}
+
+    first = signed_in.post("/profile", data=data | {"csrf_token": csrf_from(signed_in, "/profile")})
+    assert 'class="button" href="/connections">Next: connect a model</a>' in first.text
+
+    add_working_connection(sessions)
+    second = signed_in.post("/profile", data=data | {"csrf_token": csrf_from(signed_in, "/profile")})
+    assert 'class="button" href="/review/start">Next: start the initial review</a>' in second.text
+    assert "Next: connect a model" not in second.text
+
+    assert "Next: " not in signed_in.get("/profile").text

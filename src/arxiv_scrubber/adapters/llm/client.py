@@ -180,8 +180,8 @@ class OpenAICompatibleChat:
         self._preset = preset
         self._attempts = attempts
         self._client = client or httpx.Client(timeout=timeout)
-        self._client.timeout = httpx.Timeout(timeout)
-        self._client.headers["Authorization"] = f"Bearer {api_key}"
+        self._timeout = httpx.Timeout(timeout)
+        self._headers = {"Authorization": f"Bearer {api_key}"}
 
     def estimate_micros(self, *, model: str, prompt_chars: int, max_tokens: int) -> int | None:
         """Estimate the maximum cost using a conservative characters-to-tokens ratio."""
@@ -315,10 +315,13 @@ class OpenAICompatibleChat:
         return prices
 
     def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        headers = {**self._headers, **kwargs.pop("headers", {})}
         response: httpx.Response | None = None
         for attempt in range(self._attempts):
             try:
-                response = self._client.request(method, f"{self._base_url}{path}", **kwargs)
+                response = self._client.request(
+                    method, f"{self._base_url}{path}", headers=headers, timeout=self._timeout, **kwargs
+                )
             except httpx.RequestError as error:
                 raise ProviderUnavailable(
                     "Provider request failed.", never_billed=isinstance(error, _NEVER_SENT_ERRORS)

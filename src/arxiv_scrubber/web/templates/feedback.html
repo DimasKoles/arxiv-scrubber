@@ -2,14 +2,17 @@
 {% from "components/empty_state.html" import empty_state %}
 {% from "components/form_field.html" import form_field %}
 {% from "status_labels.html" import mark_label %}
-{% block title %}{{ _("Feedback · arxiv_scrubber") }}{% endblock %}
+{% block title %}{{ _("Ranking quality · arxiv_scrubber") }}{% endblock %}
 {% block content %}
 <section class="page page-feedback">
-<h1>{{ _("Feedback") }}</h1>
+<h1>{{ _("Ranking quality") }}</h1>
 <section class="metric-grid" aria-label="{{ _("Quality figures") }}">
-  <p>{{ _("Precision top-10:") }} {% if figures.relevance_total %}{{ figures.relevant }}/{{ figures.relevance_total }} ({{ (figures.relevant * 100 // figures.relevance_total) }}%){% else %}{{ _("no data yet") }}{% endif %}</p>
-  <p>{{ _("Agreement:") }} {% if figures.agreement_total %}{{ figures.agree }}/{{ figures.agreement_total }} ({{ (figures.agree * 100 // figures.agreement_total) }}%){% else %}{{ _("no data yet") }}{% endif %}</p>
-  <p>{{ _("Missed papers this month: %(count)s", count=figures.missed_this_month) }}</p>
+  <p>{{ _("Precision top-10:") }} {% if figures.relevance_total %}{{ figures.relevant }}/{{ figures.relevance_total }} ({{ (figures.relevant * 100 // figures.relevance_total) }}%){% else %}{{ _("no data yet") }}{% endif %}
+    <small>{{ _("Of the papers you marked among each day's 10 top-ranked ones over the last 28 days, how many you marked relevant. A good value is %(target)s or more.", target="70%") }}</small></p>
+  <p>{{ _("Agreement with verdicts:") }} {% if figures.agreement_total %}{{ figures.agree }}/{{ figures.agreement_total }} ({{ (figures.agree * 100 // figures.agreement_total) }}%){% else %}{{ _("no data yet") }}{% endif %}
+    <small>{{ _("Of your marks on verdicts that a paper supports, contradicts or extends a claim, how many say you agree. A good value is %(target)s or more.", target="80%") }}</small></p>
+  <p>{{ _("Missed papers this month: %(count)s", count=figures.missed_this_month) }}
+    <small>{{ _("Papers you reported as missing from the digest. Fewer is better.") }}</small></p>
 </section>
 <section>
   <h2>{{ _("Report a missed paper") }}</h2>

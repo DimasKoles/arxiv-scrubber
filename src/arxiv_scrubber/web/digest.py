@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from typing import Annotated
 
+from babel.dates import format_date
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
@@ -18,8 +19,12 @@ from arxiv_scrubber.adapters.store.models import (
     Feedback,
     Job,
     Paper,
+    PaperVersion,
     Screening,
+    Verdict,
 )
+from arxiv_scrubber.i18n import researcher_today
+from arxiv_scrubber.services.connections import limit_pauses
 from arxiv_scrubber.services.overview import onboarding_state
 from arxiv_scrubber.services.ranking import shown_relevance
 from arxiv_scrubber.web.deps import get_session, require_researcher
@@ -50,6 +55,14 @@ class DigestEntry:
     revised_version: int | None = None
     first_submitted: date | None = None
     failure_reason: str | None = None
+    verdicts: tuple[DigestVerdict, ...] = ()
+
+
+@dataclass(frozen=True)
+class DigestVerdict:
+    id: int
+    label: str
+    claim_number: int
 
 
 @dataclass(frozen=True)
@@ -83,7 +96,7 @@ def _strength(screening: Screening) -> float:
 def _entries(session: Session, announce_date: str) -> list[DigestEntry]:
     """Load all digest rows in one joined query and choose one row for duplicate papers."""
     rows = session.execute(
-        select(Screening, Paper, Feedback.mark, AnnouncementPaper.kind)
+        select(Screening, Paper, Feedback.mark, AnnouncementPaper.kind, Verdict.id, Verdict.verdict, Verdict.claim_id)
         .join(Paper, Paper.id == Screening.paper_id)
         .join(Announcement, Announcement.id == Screening.announcement_id)
         .outerjoin(Feedback, Feedback.screening_id == Screening.id)
@@ -92,10 +105,20 @@ def _entries(session: Session, announce_date: str) -> list[DigestEntry]:
             (AnnouncementPaper.announcement_id == Screening.announcement_id)
             & (AnnouncementPaper.paper_id == Screening.paper_id),
         )
+        .outerjoin(
+            PaperVersion,
+            (PaperVersion.paper_id == Screening.paper_id) & (PaperVersion.version == Screening.paper_version),
+        )
+        .outerjoin(Verdict, (Verdict.paper_version_id == PaperVersion.id) & (Verdict.verdict != "unrelated"))
         .where(Announcement.announce_date == announce_date)
     ).all()
     by_paper: dict[int, tuple[Screening, Paper, str | None, int, str | None]] = {}
-    for screening, paper, mark, kind in rows:
+    verdicts: dict[tuple[int, int], list[DigestVerdict]] = {}
+    for screening, paper, mark, kind, verdict_id, label, claim_number in rows:
+        if verdict_id is not None:
+            verdicts.setdefault((paper.id, screening.paper_version), []).append(
+                DigestVerdict(verdict_id, label, claim_number)
+            )
         relevance = screening.score if screening.score is not None else shown_relevance(screening.rank_similarity)
         previous = by_paper.get(paper.id)
         # a row placed in a visible group beats one in Not relevant, a model-scored row beats a ranked-only one
@@ -135,7 +158,22 @@ def _entries(session: Session, announce_date: str) -> list[DigestEntry]:
         )
         for screening, paper, mark, relevance, kind in ranked
     ]
-    return arrange(entries)
+    entries = arrange(entries)
+    versions = {paper.id: screening.paper_version for screening, paper, _, _, _ in by_paper.values()}
+    return [
+        replace(
+            entry,
+            verdicts=tuple(
+                sorted(
+                    {
+                        verdict.id: verdict for verdict in verdicts.get((entry.paper_id, versions[entry.paper_id]), ())
+                    }.values(),
+                    key=lambda verdict: (verdict.claim_number, verdict.id),
+                )
+            ),
+        )
+        for entry in entries
+    ]
 
 
 def _paused_digest(session: Session, announcements: list[Announcement]) -> PausedDigest | None:
@@ -185,12 +223,21 @@ def _context(session: Session, announce_date: str, language: str) -> dict[str, o
     state = _state(announcements, paused)
     entries = _entries(session, announce_date) if state == "ready" else []
     index = dates.index(announce_date) if announce_date in dates else -1
+
+    def display_date(value: str, pattern: str) -> str:
+        return format_date(date.fromisoformat(value), pattern, locale=language)
+
     return {
         "announce_date": announce_date,
+        "announce_date_label": display_date(announce_date, "EEEE, d MMMM y"),
         "previous_date": dates[index - 1] if index > 0 else None,
+        "previous_date_label": display_date(dates[index - 1], "d MMMM") if index > 0 else None,
         "next_date": dates[index + 1] if 0 <= index < len(dates) - 1 else None,
+        "next_date_label": display_date(dates[index + 1], "d MMMM") if 0 <= index < len(dates) - 1 else None,
+        "today_date": researcher_today("UTC").isoformat(),
         "state": state,
         "paused": paused,
+        "limit_pauses": limit_pauses(session) if paused is not None else [],
         "entries": entries,
         "budget_reached": state == "ready"
         and any(
@@ -227,4 +274,4 @@ def home(request: Request, session: Annotated[Session, Depends(get_session)]) ->
     state = onboarding_state(session)
     if state.finished:
         return render(request, "overview.html", show_nav=True, **card_context(request, session))
-    return render(request, "home.html", show_nav=True, **onboarding_context(request, state))
+    return render(request, "home.html", show_nav=True, **onboarding_context(state))

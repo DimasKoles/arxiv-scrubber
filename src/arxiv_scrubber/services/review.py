@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from arxiv_scrubber.adapters.arxiv import ArxivSource, PaperMeta
 from arxiv_scrubber.adapters.llm.factory import ModelRoleUnavailable, binding_for, model_for
+from arxiv_scrubber.adapters.llm.presets import PRESETS
 from arxiv_scrubber.adapters.store.jobs import enqueue
 from arxiv_scrubber.adapters.store.models import (
     AIConnection,
@@ -49,6 +50,7 @@ from arxiv_scrubber.services.analyse import (
     split_active,
     verdicts_reusable,
 )
+from arxiv_scrubber.services.budget import free_call_count
 from arxiv_scrubber.services.judge import JUDGE_BATCH_SIZE, JudgeResult, judge, stored_judgement
 from arxiv_scrubber.services.profile import fingerprint
 from arxiv_scrubber.services.ranking import max_cosine
@@ -98,6 +100,16 @@ class CallEstimate:
     work: str
     connection: str
     calls: int
+    connection_id: int | None = None
+
+
+@dataclass(frozen=True)
+class FreeLimitWarning:
+    """A free connection whose known daily request limit is smaller than the calls this review needs."""
+
+    connection: str
+    calls: int
+    remaining: int
 
 
 def start_estimate(session: Session, start: date, end: date, *, now: datetime) -> Review:
@@ -161,12 +173,38 @@ def estimate_calls(session: Session, review: Review) -> list[CallEstimate]:
     judged, analyses = _expected_work(session, review, review.estimate_papers)
     calls = []
     if not _is_priced(session, "judge"):
-        calls.append(CallEstimate("judging", _label(session, "judge"), math.ceil(judged / JUDGE_BATCH_SIZE)))
+        calls.append(
+            CallEstimate(
+                "judging",
+                _label(session, "judge"),
+                math.ceil(judged / JUDGE_BATCH_SIZE),
+                _connection_id(session, "judge"),
+            )
+        )
     stages = [("reading papers for analysis", "extract")] if _split(session) else []
     for work, stage in [("analysis", "analyse"), *stages]:
         if not _is_priced(session, stage):
-            calls.append(CallEstimate(work, _label(session, stage), analyses))
+            calls.append(CallEstimate(work, _label(session, stage), analyses, _connection_id(session, stage)))
     return [call for call in calls if call.calls]
+
+
+def free_limit_warnings(session: Session, review: Review, *, day: str) -> list[FreeLimitWarning]:
+    """Free connections whose known daily limit, less today's calls, is below the calls the review expects."""
+    needed: dict[int, tuple[str, int]] = {}
+    for call in estimate_calls(session, review):
+        if call.connection_id is not None:
+            label, total = needed.get(call.connection_id, (call.connection, 0))
+            needed[call.connection_id] = (label, total + call.calls)
+    warnings = []
+    for connection_id, (label, calls) in needed.items():
+        connection = session.get(AIConnection, connection_id)
+        preset = PRESETS.get(connection.preset) if connection is not None else None
+        if connection is None or connection.cost_class != "free" or preset is None or not preset.free_daily_requests:
+            continue
+        remaining = max(0, preset.free_daily_requests - free_call_count(session, day, connection_id=connection_id))
+        if calls > remaining:
+            warnings.append(FreeLimitWarning(label, calls, remaining))
+    return warnings
 
 
 def uses_only_free_connections(session: Session) -> bool:
@@ -177,6 +215,18 @@ def uses_only_free_connections(session: Session) -> bool:
     connections = [_bound_connection(session, stage) for stage in stages]
     return bool(connections) and all(
         connection is not None and connection.cost_class == "free" for connection in connections
+    )
+
+
+def uses_guarded_free_keys(session: Session) -> bool:
+    """Whether every connection the review can call is free or a free-tier key counted as priced as a safety limit."""
+    stages = ["screen", "analyse"]
+    if _split(session):
+        stages.append("extract")
+    connections = [_bound_connection(session, stage) for stage in stages]
+    return bool(connections) and all(
+        connection is not None and (connection.cost_class == "free" or connection.preset == "gemini")
+        for connection in connections
     )
 
 
@@ -367,7 +417,23 @@ def onboarding_gap(session: Session) -> Message | None:
     return None
 
 
+def connection_gap(session: Session) -> Message | None:
+    """The model-connection prerequisite that does not hold, or ``None`` when the models are usable."""
+    try:
+        _require_connection(session)
+    except ReviewInvalid as error:
+        return error.message
+    return None
+
+
 def _require_onboarding(session: Session) -> None:
+    _require_connection(session)
+    has_interest = session.scalar(select(ProfileTopic.id).where(ProfileTopic.kind.in_(("topic", "method"))).limit(1))
+    if has_interest is None:
+        raise ReviewInvalid(Message("review.interest_required"))
+
+
+def _require_connection(session: Session) -> None:
     settings = session.get(Setting, 1)
     has_roles = session.scalar(select(RoleBinding.role).limit(1)) is not None
     if has_roles or settings is None or (not settings.model_screen and not settings.model_analyse):
@@ -381,9 +447,6 @@ def _require_onboarding(session: Session) -> None:
         raise ReviewInvalid(Message("review.provider_required"))
     elif not settings.model_screen or not settings.model_analyse:
         raise ReviewInvalid(Message("review.models_required"))
-    has_interest = session.scalar(select(ProfileTopic.id).where(ProfileTopic.kind.in_(("topic", "method"))).limit(1))
-    if has_interest is None:
-        raise ReviewInvalid(Message("review.interest_required"))
 
 
 def _refuse_while_active(session: Session, besides: int | None = None) -> None:
@@ -467,6 +530,11 @@ def _is_priced(session: Session, stage: str) -> bool:
     """Whether calls of a stage cost money; a stage without a connection or an unconfirmed one counts as priced."""
     connection = _bound_connection(session, stage)
     return connection is None or connection.cost_class in (None, "priced")
+
+
+def _connection_id(session: Session, stage: str) -> int | None:
+    connection = _bound_connection(session, stage)
+    return connection.id if connection is not None else None
 
 
 def _label(session: Session, stage: str) -> str:

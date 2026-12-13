@@ -5,18 +5,24 @@ from __future__ import annotations
 import html
 import re
 from collections.abc import Iterable
+from pathlib import Path
 
 import pytest
+from babel.messages.mofile import write_mo
+from babel.messages.pofile import read_po
 from babel.support import Translations
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
+from arxiv_scrubber.adapters.store.models import AIConnection, Review, RoleBinding
 from arxiv_scrubber.web import templating
+from scripts.i18n import LOCALES
 
 from .test_connections import _add, _provider, _use
 from .test_digest import _announcement, _paper, _screening
 from .test_paper import _seed_detail
 from .test_review import _review_fixture
+from .test_status import _announcement as _status_announcement
 from .web_helpers import csrf_from
 
 _TAG = re.compile(r"<script.*?</script>|<style.*?</style>|<[^>]+>", re.DOTALL)
@@ -24,6 +30,9 @@ _MARKED = re.compile(r"«.*?»", re.DOTALL)
 _WORD = re.compile(r"[A-Za-z][A-Za-z_]+")
 # Names that are not words of the interface language: the product name, the interface language codes and arXiv.
 _NAMES = frozenset({"arxiv_scrubber", "arXiv", "en", "uk", "ru"})
+# Weekday and month names come from the locale data of the date formatter, not from the catalog.
+_DATE_WORDS = ["Friday", "November"]
+_RAW_MESSAGE_KEY = re.compile(r"\b[a-z_]+\.[a-z_]+\.[a-z_]+\b")
 
 
 def _mark(message: str) -> str:
@@ -48,6 +57,21 @@ def pseudo_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
             return _mark(singular if n == 1 else plural)
 
     monkeypatch.setattr(templating, "get_translations", lambda language: Pseudo())
+
+
+@pytest.fixture(params=["ru", "uk"])
+def translated_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> str:
+    """Compile the checked-in strict catalog so each regression uses its current translations."""
+    language = str(request.param)
+    catalog_path = tmp_path / "messages.mo"
+    with (LOCALES / language / "LC_MESSAGES" / "messages.po").open(encoding="utf-8") as source:
+        catalog = read_po(source, locale=language)
+    with catalog_path.open("wb") as output:
+        write_mo(output, catalog)
+    with catalog_path.open("rb") as source:
+        translations = Translations(source)
+    monkeypatch.setattr(templating, "get_translations", lambda _: translations)
+    return language
 
 
 def _unmarked_words(page: str, data: Iterable[str]) -> set[str]:
@@ -82,7 +106,7 @@ def test_digest_page_shows_every_text_through_the_catalog_and_paper_text_as_writ
     assert "«Digest»" in page
     assert "Paper 1" in page and "«Paper 1»" not in page
     assert "Matches your research." in page and "«Matches your research.»" not in page
-    assert _unmarked_words(page, ["Paper 1", "Paper 2", "Matches your research.", "Abstract"]) == set()
+    assert _unmarked_words(page, ["Paper 1", "Paper 2", "Matches your research.", "Abstract", *_DATE_WORDS]) == set()
 
 
 def test_digest_status_fragment_uses_the_request_language(
@@ -113,6 +137,10 @@ def test_paper_page_translates_labels_and_keeps_paper_text_untranslated(
         "Directly tests your claim.",
         "we find no detectable signal below T = 2.1 K",
         "The effect vanishes below T.",
+        "The measurement supports x₁ <script>unsafe()</script>.",
+        "The evidence is not sufficient.",
+        "Abstract",  # the abstract text of the seeded paper, next to the translated "Abstract" label
+        *_DATE_WORDS,
     ]
     assert "A detailed paper" in page and "we find no detectable signal below T = 2.1 K" in page
     assert _unmarked_words(page, data) == set()
@@ -176,4 +204,77 @@ def test_saved_connections_and_roles_form_are_marked_and_keep_the_researchers_la
     for path in ("/connections", "/connections/roles"):
         page = signed_in.get(path).text
         assert "My own key" in page and "«My own key»" not in page, path
-        assert _unmarked_words(page, ["My own key", "sk-", "claude-haiku", "anthropic"]) == set(), path
+        assert (
+            _unmarked_words(
+                page,
+                ["My own key", "sk-", "claude-haiku", "anthropic", "openai/gpt-6.1-terra"],
+            )
+            == set()
+        ), path
+
+
+def test_representative_pages_have_no_raw_i18n_or_english_leftovers(
+    signed_in: TestClient, sessions: sessionmaker[Session], translated_catalog: str
+) -> None:
+    """Keep the status, roles, paper, and review paths free of known untranslated UI text."""
+    with sessions.begin() as session:
+        session.add(
+            _status_announcement(
+                "astro-ph.CO",
+                "2026-12-11",
+                "processing",
+                published_at="2026-12-11T00:00:00Z",
+                ready_at="2026-12-11T04:16:00Z",
+                last_error="digest.paused.limit_reached",
+            )
+        )
+        session.add(
+            AIConnection(
+                id=1,
+                kind="api",
+                preset="openai",
+                label="Subscription",
+                base_url=None,
+                api_key="key",
+                cost_class="subscription",
+                status="working",
+                last_error=None,
+                tested_at=None,
+                created_at="2026-01-01T00:00:00Z",
+            )
+        )
+        session.add_all(
+            (
+                RoleBinding(role="reading", connection_id=1, model="read", evaluated=1),
+                RoleBinding(role="judging", connection_id=1, model="judge", evaluated=1),
+            )
+        )
+        estimate = Review(
+            period_start="2026-01-01",
+            period_end="2026-01-31",
+            status="awaiting_confirmation",
+            estimate_papers=80,
+            estimate_low_micros=0,
+            estimate_high_micros=0,
+            created_at="2026-01-01T00:00:00Z",
+        )
+        session.add(estimate)
+        session.flush()
+        estimate_id = estimate.id
+
+    paper_id, _ = _seed_detail(sessions)
+    review_id = _review_fixture(sessions)
+    pages = [
+        signed_in.get("/status", cookies={"lang": translated_catalog}).text,
+        signed_in.get("/connections/roles", cookies={"lang": translated_catalog}).text,
+        signed_in.get(f"/papers/{paper_id}", cookies={"lang": translated_catalog}).text,
+        signed_in.get(f"/review/{review_id}", cookies={"lang": translated_catalog}).text,
+        signed_in.get(f"/review/{estimate_id}", cookies={"lang": translated_catalog}).text,
+    ]
+    visible = "\n".join(html.unescape(_TAG.sub("\n", page)) for page in pages)
+
+    assert not _RAW_MESSAGE_KEY.search(visible)
+    assert not re.search(r"\b\d+h\d+m\b", visible)
+    for fragment in ("Backups", "Add backup", "Allow paid calls", "Full text read"):
+        assert fragment not in visible
+    assert "About 10 calls for judging through" not in pages[-1]

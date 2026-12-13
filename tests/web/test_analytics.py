@@ -155,8 +155,8 @@ def test_body_fragment_is_swapped_by_the_filter_form_and_is_not_a_full_page(sign
 def test_every_empty_view_says_how_to_get_papers_instead_of_showing_an_empty_chart(signed_in: TestClient) -> None:
     page = signed_in.get("/analytics")
 
-    assert page.text.count(EMPTY_TEXT) == 5
-    assert "<table" not in page.text.split('id="field-flow"')[1]
+    assert page.text.count(EMPTY_TEXT) == 1
+    assert 'id="field-flow"' not in page.text
     assert "wait for the next announcement" in page.text.lower()
     assert 'href="/review/start"' in page.text
 
@@ -167,5 +167,5 @@ def test_a_filter_matching_nothing_shows_the_empty_text(signed_in: TestClient, s
 
     page = signed_in.get("/analytics?category=cs.CV")
 
-    assert page.text.count(EMPTY_TEXT) >= 3
-    assert "<table" not in page.text.split('id="field-flow"')[1].split('id="methods"')[0]
+    assert page.text.count(EMPTY_TEXT) == 1
+    assert 'id="field-flow"' not in page.text

@@ -1,14 +1,15 @@
 {% extends "base.html" %}
 {% from "connections/texts.html" import blurb %}
+{% from "components/onboarding_steps.html" import step_line %}
 {% block title %}{{ _("AI connection") }} — {{ "arxiv_scrubber" }}{% endblock %}
 {% block content %}
 <section class="page page-connections">
 <h1>{{ _("AI connection") }}</h1>
 <p>{{ _("Pick how the app reaches a language model. Each option opens short step-by-step instructions.") }}</p>
 {% if needs_connection %}
-<p class="banner banner-info" role="status">{{ _("Step 3 of 4: connect a model. Start with the recommended free Gemini key below.") }}</p>
+<p class="banner banner-info" role="status">{{ step_line("connection", 2) }}. {{ _("Start with the recommended free Gemini key below.") }}</p>
 {% elif needs_profile %}
-<p class="banner banner-info" role="status">{{ _("Step 4 of 4: build your research profile.") }} <a href="/profile">{{ _("Build your research profile") }}</a></p>
+<p class="banner banner-info" role="status">{{ step_line("profile", 1) }}. <a href="/profile">{{ _("Build your research profile") }}</a></p>
 {% endif %}
 
 <section>
@@ -16,9 +17,11 @@
   <ul class="cards">
     {% for key in card_order %}
     <li class="paper-entry">
-      <h3>{{ titles[key] }}{% if key == "gemini" %} <span class="badge">{{ _("recommended, free") }}</span>{% endif %}</h3>
-      <p>{{ blurb(key) }}</p>
-      <a href="/connections/new/{{ key }}" hx-get="/connections/new/{{ key }}" hx-target="#popup" hx-swap="innerHTML">{{ _("Show the steps") }}</a>
+      <a class="connection-option" href="/connections/new/{{ key }}#connection-dialog" hx-get="/connections/new/{{ key }}" hx-target="#popup" hx-swap="innerHTML">
+        <h3>{{ titles[key] }}{% if key == "gemini" %} <span class="badge">{{ _("recommended, free") }}</span>{% endif %}</h3>
+        <p>{{ blurb(key) }}</p>
+        <span class="button-primary">{{ _("Select") }}</span>
+      </a>
     </li>
     {% endfor %}
   </ul>
@@ -29,13 +32,15 @@
   <h2>{{ _("Subscriptions") }}</h2>
   <ul class="cards">
     <li class="paper-entry">
-      <h3>{{ titles["codex_chatgpt"] }}</h3>
-      <p>{{ _("Use the official Codex CLI with your ChatGPT plan. No API key or password is entered here.") }}</p>
-      <a href="/connections/new/codex_chatgpt" hx-get="/connections/new/codex_chatgpt" hx-target="#popup" hx-swap="innerHTML">{{ _("Show the steps") }}</a>
+      <a class="connection-option" href="/connections/new/codex_chatgpt#connection-dialog" hx-get="/connections/new/codex_chatgpt" hx-target="#popup" hx-swap="innerHTML">
+        <h3>{{ titles["codex_chatgpt"] }}</h3>
+        <p>{{ _("Use the official Codex CLI with your ChatGPT plan. No API key or password is entered here.") }}</p>
+        <span class="button-primary">{{ _("Select") }}</span>
+      </a>
     </li>
   </ul>
-  {% set gemini_link %}<a href="/connections/new/gemini" hx-get="/connections/new/gemini" hx-target="#popup" hx-swap="innerHTML">{{ _("free Gemini key") }}</a>{% endset %}
-  {% set anthropic_link %}<a href="/connections/new/anthropic" hx-get="/connections/new/anthropic" hx-target="#popup" hx-swap="innerHTML">{{ _("Anthropic key") }}</a>{% endset %}
+  {% set gemini_link %}<a href="/connections/new/gemini#connection-dialog" hx-get="/connections/new/gemini" hx-target="#popup" hx-swap="innerHTML">{{ _("free Gemini key") }}</a>{% endset %}
+  {% set anthropic_link %}<a href="/connections/new/anthropic#connection-dialog" hx-get="/connections/new/anthropic" hx-target="#popup" hx-swap="innerHTML">{{ _("Anthropic key") }}</a>{% endset %}
   <p>{% trans %}Why not my Gemini or Claude subscription? Those providers’ terms do not allow using a subscription from a personal self-hosted app, and trying it could get your account blocked. Use the {{ gemini_link }} or a paid {{ anthropic_link }} instead.{% endtrans %}</p>
 </section>
 {% endif %}
@@ -44,9 +49,11 @@
   <summary>{{ _("Advanced") }}</summary>
   <ul class="cards">
     <li class="paper-entry">
-      <h3>{{ titles["compatible"] }}</h3>
-      <p>{{ blurb("compatible") }}</p>
-      <a href="/connections/new/compatible" hx-get="/connections/new/compatible" hx-target="#popup" hx-swap="innerHTML">{{ _("Show the steps") }}</a>
+      <a class="connection-option" href="/connections/new/compatible#connection-dialog" hx-get="/connections/new/compatible" hx-target="#popup" hx-swap="innerHTML">
+        <h3>{{ titles["compatible"] }}</h3>
+        <p>{{ blurb("compatible") }}</p>
+        <span class="button-primary">{{ _("Select") }}</span>
+      </a>
     </li>
   </ul>
 </details>

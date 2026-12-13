@@ -112,15 +112,16 @@ def analytics_page(signed_in: TestClient, sessions: sessionmaker[Session]) -> st
     return page.text
 
 
-def test_every_block_title_of_the_overview_has_a_help_button(overview_page: str) -> None:
+def test_overview_uses_plain_section_headings_and_links_to_each_section(overview_page: str) -> None:
     blocks = _blocks(overview_page)
 
-    assert [title for title, key in blocks.headings if key is None] == []
-    assert len(blocks.headings) == 8
+    assert blocks.headings and all(key is None for _, key in blocks.headings)
+    assert 'class="section-heading"' in overview_page
 
 
-def test_every_counter_of_the_overview_has_a_help_button(overview_page: str) -> None:
-    assert sorted(_blocks(overview_page).counters) == sorted(f"counter_{key}" for key in COUNTERS)
+def test_overview_counter_explanations_are_visible_helper_text(overview_page: str) -> None:
+    assert _blocks(overview_page).counters == []
+    assert "Papers judged directly related to your interests" in overview_page
 
 
 def test_every_block_chart_and_filter_of_the_analytics_has_a_help_button(analytics_page: str) -> None:
@@ -134,13 +135,13 @@ def test_every_block_chart_and_filter_of_the_analytics_has_a_help_button(analyti
 
 
 def test_help_opens_without_javascript_and_names_itself(overview_page: str, analytics_page: str) -> None:
-    for page in (overview_page, analytics_page):
-        assert 'aria-label="What is this?' in page
-        assert "aria-expanded=" in page
+    assert 'aria-label="What is this?' not in overview_page
+    assert 'aria-label="What is this?' in analytics_page
+    assert "aria-expanded=" in analytics_page
 
 
 def test_every_help_explains_what_where_why_and_what_to_do(overview_page: str, analytics_page: str) -> None:
-    for page in (overview_page, analytics_page):
+    for page in (analytics_page,):
         panels = re.findall(
             r'<details class="help-toggle" data-field-help="([a-z_]+)">(.*?)</details>', page, re.DOTALL
         )

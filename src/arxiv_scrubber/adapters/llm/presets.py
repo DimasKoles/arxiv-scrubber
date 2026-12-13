@@ -32,6 +32,8 @@ class Preset:
     # Per-token (prompt, completion) prices of a ``table`` preset; the page shows ``prices_date``.
     prices: PriceTable = field(default_factory=dict)
     prices_date: str | None = None
+    # The provider's documented free requests per day, when it is a fixed number; ``None`` when it varies.
+    free_daily_requests: int | None = None
 
 
 def _per_million(prompt: str, completion: str) -> tuple[Decimal, Decimal]:
@@ -66,6 +68,7 @@ PRESETS: dict[str, Preset] = {
             judging_evaluated=False,
             data_policy_key="connection.policy.openrouter_free",
             limits_key="connection.limits.openrouter_free",
+            free_daily_requests=50,
         ),
         Preset(
             key="openai",

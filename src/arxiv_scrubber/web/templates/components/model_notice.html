@@ -1,0 +1,19 @@
+{#- ModelNotice: blocks a form whose action needs a model connection that is missing. notice is {role, page} from
+    web/model_notice.py (role is the readable role name, page picks the reason); render it above the form. -#}
+{% macro model_notice(notice, csrf_token) %}
+<section class="banner banner-warning model-notice" id="model-notice" role="status">
+  <svg class="banner-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 9v4m0 4h.01M10.3 3.9 2.8 17a2 2 0 0 0 1.7 3h15a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+  <div>
+    {% if not notice.has_connections %}<p><strong>{{ _("No model is connected for:") }} {{ notice.role }}</strong></p>
+    {% elif notice.pause %}<p><strong>{{ _("%(role)s is waiting for the daily limit of %(connection)s to reset.", role=notice.role, connection=notice.pause.label) }}</strong></p>
+    {% else %}<p><strong>{{ _("%(role)s has no working connection.", role=notice.role) }}</strong></p>{% endif %}
+    <p>
+      {%- if notice.page == "review" %} {{ _("The initial review reads and scores papers with it, so it cannot start until this role is available.") }}
+      {%- elif notice.page == "search" %} {{ _("The search scores past papers with it, so it cannot start until this role is available.") }}
+      {%- else %} {{ _("Claims are extracted from your drafts with it, so extraction cannot start until this role is available.") }}
+      {%- endif %}
+    </p>
+    {% if notice.has_connections %}<p><a class="button" href="/connections/roles">{{ _("Configure roles") }}</a>{% if notice.pause and notice.pause.suggestion_id %} <form method="post" action="/connections/{{ notice.pause.suggestion_id }}/roles/{{ notice.pause.role }}/add-suggested-backup" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">{{ _("Use %(connection)s as backup", connection=notice.pause.suggestion_label) }}</button></form>{% endif %}</p>{% else %}<p><a class="button" href="/connections">{{ _("Connect a model") }}</a></p>{% endif %}
+  </div>
+</section>
+{% endmacro %}

@@ -43,7 +43,7 @@ class ModelSelection(NamedTuple):
     connection: AIConnection
 
 
-_STAGE_ROLES = {"extract": "reading", "screen": "judging", "judge": "judging"}
+_STAGE_ROLES = {"extract": "reading", "screen": "judging", "judge": "judging", "answer": "answering"}
 
 
 def role_for(stage: str) -> str:
@@ -60,13 +60,18 @@ def binding_for(session: Session, stage: str) -> tuple[str, RoleBinding | None]:
     """Return the role a stage resolves to and its saved binding, if any.
 
     Analysis keeps its migrated ``judging_analysis`` override when present; all other analysis work falls back to
-    the judging role.
+    the judging role. Paper questions use their ``answering`` binding when present, otherwise the reading role
+    with its binding and backups (ADR-0035); with neither bound the role stays ``answering``.
     """
     role = role_for(stage)
     binding = session.get(RoleBinding, role)
     if binding is None and role == "judging_analysis":
         role = "judging"
         binding = session.get(RoleBinding, role)
+    if binding is None and role == "answering":
+        reading = session.get(RoleBinding, "reading")
+        if reading is not None:
+            role, binding = "reading", reading
     return role, binding
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from arxiv_scrubber.adapters.store.models import AIConnection, Job, Paper, RoleBinding, Screening, Search
@@ -26,7 +26,7 @@ def test_search_form_has_an_indeterminate_progress_line_and_disables_submission(
 
     assert "data-submit-progress" in page.text
     assert "disabled = true" in page.text
-    assert '<progress aria-label="Search"></progress>' in page.text
+    assert '<progress aria-label="Rank papers"></progress>' in page.text
 
 
 def test_long_period_is_rejected_without_creating_a_search(
@@ -278,7 +278,7 @@ def test_search_start_refuses_a_missing_role_and_names_it(
                 label="Reader",
                 base_url=None,
                 api_key="k",
-                cost_class="priced",
+                cost_class="free",
                 status="working",
                 last_error=None,
                 tested_at=None,
@@ -289,6 +289,60 @@ def test_search_start_refuses_a_missing_role_and_names_it(
     response = signed_in.post("/search", data=_form(signed_in))
 
     assert response.status_code == 422
-    assert "judging" in response.text and "Connections page" in response.text
+    assert 'id="model-notice"' in response.text
+    assert "paper judging" in response.text and 'href="/connections"' in response.text
     with sessions() as session:
         assert session.scalars(select(Search)).all() == []
+
+
+def test_search_form_blocks_submit_before_the_form_while_a_model_is_not_connected(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    blocked = signed_in.get("/search").text
+
+    assert 'id="model-notice"' in blocked
+    assert "No model is connected for: paper judging" in blocked
+    assert '<a class="button" href="/connections">Connect a model</a>' in blocked
+    assert '<button type="submit" disabled aria-describedby="model-notice">Rank papers</button>' in blocked
+
+    add_working_connection(sessions)
+    ready = signed_in.get("/search").text
+    assert "model-notice" not in ready
+    assert '<button type="submit">Rank papers</button>' in ready
+
+
+def test_search_notice_names_an_unbound_role_and_a_paused_limit(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    with sessions.begin() as session:
+        session.add(
+            AIConnection(
+                kind="api",
+                preset="openai",
+                label="Unused",
+                base_url="https://api.example.test/v1",
+                api_key="key",
+                cost_class="free",
+                status="working",
+                last_error=None,
+                tested_at=None,
+                created_at="2026-01-01T00:00:00Z",
+            )
+        )
+
+    unbound = signed_in.get("/search").text
+    assert "paper judging has no working connection" in unbound
+    assert 'href="/connections/roles"' in unbound
+
+    add_working_connection(sessions)
+    with sessions.begin() as session:
+        session.execute(
+            update(AIConnection)
+            .where(AIConnection.label == "api.example.test")
+            .values(unavailable_until="2999-01-01T00:00:00Z")
+        )
+
+    paused = signed_in.get("/search").text
+    assert "paper judging is waiting for the daily limit of api.example.test to reset" in paused
+    assert 'href="/connections/roles"' in paused
+    assert 'action="/connections/1/roles/judging/add-suggested-backup"' in paused

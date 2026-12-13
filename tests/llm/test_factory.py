@@ -10,7 +10,13 @@ import pytest
 from sqlalchemy.orm import Session, sessionmaker
 
 from arxiv_scrubber.adapters.llm.cli import CliChat
-from arxiv_scrubber.adapters.llm.factory import ModelRoleUnavailable, model_for, switch_after_refusal
+from arxiv_scrubber.adapters.llm.factory import (
+    ModelRoleUnavailable,
+    binding_for,
+    model_for,
+    role_for,
+    switch_after_refusal,
+)
 from arxiv_scrubber.adapters.store.db import make_engine, session_factory
 from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME, run_migrations
 from arxiv_scrubber.adapters.store.models import AIConnection, RoleBackup, RoleBinding, RoleSwitch, Setting
@@ -310,3 +316,70 @@ def test_switch_after_refusal_records_an_exhausted_chain(tmp_path: Path) -> None
         None,
         "quota",
     )
+
+
+def test_answer_stage_resolves_to_the_answering_role_and_binding(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions.begin() as session:
+        session.add(RoleBinding(role="answering", connection_id=2, model="answer-model", evaluated=0))
+    with sessions() as session:
+        assert (binding_for(session, "answer")[0], role_for("answer")) == ("answering", "answering")
+        _, selected, connection = model_for(session, "answer")
+
+    assert (selected, connection.id) == ("answer-model", 2)
+
+
+def test_unbound_answering_uses_the_reading_binding_and_backups(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions() as session:
+        role, binding = binding_for(session, "answer")
+        _, selected, connection = model_for(session, "answer")
+    assert (role, binding is not None and binding.model) == ("reading", "reader-model")
+    assert (selected, connection.id) == ("reader-model", 1)
+
+    with sessions.begin() as session:
+        reader = session.get(AIConnection, 1)
+        assert reader is not None
+        reader.unavailable_until = "9999-12-31T00:00:00Z"
+        _backup(session)
+        session.add(RoleBackup(role="reading", position=1, connection_id=3, model="reading-backup", allow_paid=0))
+    with sessions() as session:
+        _, selected, connection = model_for(session, "answer")
+    assert (selected, connection.id) == ("reading-backup", 3)
+
+
+def test_binding_answering_wins_over_reading_from_the_next_question(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions() as session:
+        assert model_for(session, "answer").connection.id == 1
+    with sessions.begin() as session:
+        session.add(RoleBinding(role="answering", connection_id=2, model="answer-model", evaluated=0))
+    with sessions() as session:
+        _, selected, connection = model_for(session, "answer")
+
+    assert (selected, connection.id) == ("answer-model", 2)
+
+
+def test_bound_answering_with_no_working_connection_does_not_fall_back_to_reading(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions.begin() as session:
+        session.add(RoleBinding(role="answering", connection_id=2, model="answer-model", evaluated=0))
+        session.get(AIConnection, 2).status = "failing"  # type: ignore[union-attr]
+    with sessions() as session, pytest.raises(ModelRoleUnavailable) as raised:
+        model_for(session, "answer")
+
+    assert raised.value.role == "answering"
+
+
+def test_unbound_answering_with_unusable_reading_is_unavailable(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions.begin() as session:
+        session.get(AIConnection, 1).status = "failing"  # type: ignore[union-attr]
+    with sessions() as session, pytest.raises(ModelRoleUnavailable):
+        model_for(session, "answer")
+
+    with sessions.begin() as session:
+        session.delete(session.get(RoleBinding, "reading"))  # type: ignore[arg-type]
+    with sessions() as session, pytest.raises(ModelRoleUnavailable) as raised:
+        model_for(session, "answer")
+    assert raised.value.role == "answering"

@@ -1,4 +1,4 @@
-"""Settings page (SCR-11, AC-14): budget and ranking validation; keys and models live on the connections page."""
+"""Settings page (SCR-11, AC-14): budget validation; keys and models live on the connections page."""
 
 from __future__ import annotations
 
@@ -19,8 +19,7 @@ def _form(client: TestClient, **overrides: str) -> dict[str, str]:
     data = {
         "csrf_token": csrf_from(client, "/settings"),
         "daily_budget_usd": "3.50",
-        "top_n": "25",
-        "analysis_threshold": "60",
+        "question_limit_usd": "0.20",
     }
     return {**data, **overrides}
 
@@ -51,7 +50,15 @@ def test_page_has_no_provider_fields_and_links_to_the_connections_page(signed_in
     response = signed_in.get("/settings")
     assert response.status_code == 200
     assert KEY not in response.text
-    for field in ("provider_base_url", "provider_api_key", "model_screen", "model_analyse", "model_extract"):
+    for field in (
+        "provider_base_url",
+        "provider_api_key",
+        "model_screen",
+        "model_analyse",
+        "model_extract",
+        "top_n",
+        "analysis_threshold",
+    ):
         assert f'name="{field}"' not in response.text
     assert 'href="/connections"' in response.text
     assert 'name="daily_budget_usd"' in response.text
@@ -74,6 +81,53 @@ def test_page_shows_todays_spend_against_budget(signed_in: TestClient, sessions:
         )
         session.commit()
     assert "today 0.41 of 2.00 USD" in signed_in.get("/settings").text
+
+
+def test_page_shows_todays_paper_question_spend_against_limit(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    with sessions() as session:
+        session.add_all(
+            [
+                SpendEntry(
+                    day=datetime.now(UTC).date().isoformat(),
+                    stage="answer",
+                    job_id=None,
+                    model="m",
+                    reserved_micros=230000,
+                    actual_micros=230000,
+                    status="settled",
+                    created_at="2026-11-29T00:00:00Z",
+                    settled_at="2026-11-29T00:00:01Z",
+                ),
+                SpendEntry(
+                    day=datetime.now(UTC).date().isoformat(),
+                    stage="screen",
+                    job_id=None,
+                    model="m",
+                    reserved_micros=410000,
+                    actual_micros=410000,
+                    status="settled",
+                    created_at="2026-11-29T00:00:00Z",
+                    settled_at="2026-11-29T00:00:01Z",
+                ),
+            ]
+        )
+        session.commit()
+
+    page = signed_in.get("/settings").text
+
+    assert 'name="question_limit_usd"' in page
+    assert "Paper questions today: 0.23 of 0.20 USD" in page
+
+
+def test_budget_hint_uses_the_shared_locale_number_formatter(signed_in: TestClient) -> None:
+    signed_in.cookies.set("lang", "ru")
+
+    text = signed_in.get("/settings").text
+
+    assert "0,00" in text
+    assert "2,00" in text
 
 
 def test_free_only_connections_show_request_count_in_the_budget_hint(
@@ -117,18 +171,19 @@ def test_free_only_connections_show_request_count_in_the_budget_hint(
     assert "today 0.00 of 2.00 USD" not in text
 
 
-def test_save_stores_budget_and_thresholds_and_leaves_the_connection_alone(
+def test_save_stores_budget_and_leaves_ignored_fields_unchanged(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
     _set_legacy_provider(sessions)
     before = _settings(sessions)
-    response = signed_in.post("/settings", data=_form(signed_in))
+    response = signed_in.post("/settings", data=_form(signed_in, top_n="25", analysis_threshold="60"))
     assert response.status_code == 200
     assert "Settings saved." in response.text
     assert KEY not in response.text
     settings = _settings(sessions)
     assert settings.daily_budget_micros == 3_500_000
-    assert (settings.top_n, settings.analysis_threshold) == (25, 60)
+    assert settings.question_limit_micros == 200_000
+    assert (settings.top_n, settings.analysis_threshold) == (before.top_n, before.analysis_threshold)
     assert settings.provider_api_key == before.provider_api_key == KEY
 
 
@@ -144,12 +199,10 @@ def test_posted_provider_fields_are_ignored(signed_in: TestClient, sessions: ses
     assert settings.provider_api_key == KEY
 
 
-def test_invalid_values_return_422_and_save_nothing(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+def test_invalid_budget_returns_422_and_saves_nothing(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
     before = _settings(sessions)
     bad = {
         "daily_budget_usd": "-1",
-        "top_n": "501",
-        "analysis_threshold": "101",
     }
     response = signed_in.post("/settings", data=_form(signed_in, **bad))
     assert response.status_code == 422
@@ -167,10 +220,30 @@ def test_budget_must_be_a_finite_number(signed_in: TestClient) -> None:
     assert signed_in.post("/settings", data=_form(signed_in, daily_budget_usd="0")).status_code == 200
 
 
-def test_numbers_must_be_whole(signed_in: TestClient) -> None:
-    assert signed_in.post("/settings", data=_form(signed_in, top_n="1.5")).status_code == 422
-    assert signed_in.post("/settings", data=_form(signed_in, analysis_threshold="x")).status_code == 422
-    assert signed_in.post("/settings", data=_form(signed_in, top_n="0", analysis_threshold="100")).status_code == 200
+def test_question_limit_must_be_a_number_from_zero_to_the_daily_budget(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    for value in ("-0.01", "abc", "3.51"):
+        response = signed_in.post("/settings", data=_form(signed_in, question_limit_usd=value))
+        assert response.status_code == 422, value
+        assert 'id="question_limit_usd-error"' in response.text
+
+    response = signed_in.post("/settings", data=_form(signed_in, question_limit_usd="3.50"))
+
+    assert response.status_code == 200
+    assert _settings(sessions).question_limit_micros == 3_500_000
+
+
+def test_lowering_budget_below_an_unchanged_question_limit_is_allowed(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    assert signed_in.post("/settings", data=_form(signed_in, question_limit_usd="1.00")).status_code == 200
+
+    response = signed_in.post("/settings", data=_form(signed_in, daily_budget_usd="0.50", question_limit_usd="1.00"))
+
+    assert response.status_code == 200
+    settings = _settings(sessions)
+    assert (settings.daily_budget_micros, settings.question_limit_micros) == (500_000, 1_000_000)
 
 
 def test_save_requires_csrf_token(signed_in: TestClient) -> None:

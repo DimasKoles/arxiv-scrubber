@@ -31,12 +31,15 @@ def test_page_loads_only_local_scripts_and_echarts_with_its_integrity_hash(
 
     page = signed_in.get("/analytics").text
 
-    sources = re.findall(r'<script src="([^"]+)"', page)
+    sources = [source.split("?v=")[0] for source in re.findall(r'<script src="([^"]+)"', page)]
     assert sources and all(source.startswith("/static/") for source in sources)
     assert "/static/echarts.min.js" in sources and "/static/analytics.js" in sources
     assert not re.search(r'(?:src|href)="(?:https?:)?//', page)
     digest = b64encode(hashlib.sha384((STATIC / "echarts.min.js").read_bytes()).digest()).decode()
-    assert re.search(rf'<script src="/static/echarts.min.js" integrity="sha384-{re.escape(digest)}"', page)
+    assert re.search(
+        rf'<script src="/static/echarts.min.js\?v=[0-9a-f]+" integrity="sha384-{re.escape(digest)}"',
+        page,
+    )
     assert signed_in.get("/static/echarts.min.js").status_code == 200
     assert signed_in.get("/static/analytics.js").status_code == 200
 

@@ -18,6 +18,7 @@ from arxiv_scrubber.services.search import start_search
 from arxiv_scrubber.web.deps import get_session, require_researcher
 from arxiv_scrubber.web.groups import arrange, group_of
 from arxiv_scrubber.web.messages import render_message
+from arxiv_scrubber.web.model_notice import model_notice
 from arxiv_scrubber.web.revision import original_month, replaced_paper_ids
 from arxiv_scrubber.web.templating import render, translator
 
@@ -61,6 +62,7 @@ def _form_page(
         values=values,
         errors=errors,
         searches=searches,
+        model_notice=model_notice(request, session, "search", "screen"),
     )
 
 
@@ -107,6 +109,9 @@ def create_search(
             status_code=422,
         )
     except SearchInvalid as error:
+        # The notice above the form already names the missing model and links to the Connections page.
+        if error.message.code == "model.role_unavailable":
+            return _form_page(request, session, values, {}, status_code=422)
         return _form_page(
             request,
             session,

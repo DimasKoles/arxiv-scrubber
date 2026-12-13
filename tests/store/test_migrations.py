@@ -400,6 +400,23 @@ def test_ai_connections_migration_leaves_an_unconfigured_install_empty(tmp_path:
         assert connection.execute("SELECT count(*) FROM role_bindings").fetchone() == (0,)
 
 
+def test_missing_connection_pauses_are_migrated_from_signed_out(tmp_path: Path) -> None:
+    app_config = AppConfig(data_dir=tmp_path)
+    config = _alembic_config(app_config)
+    command.upgrade(config, "0019")
+    database_path = tmp_path / DATABASE_FILENAME
+    with sqlite3.connect(database_path) as connection:
+        connection.execute(
+            "INSERT INTO jobs (type, payload, status, attempts, max_attempts, next_run_at, paused_reason, created_at) "
+            "VALUES ('screen', '{}', 'queued', 0, 5, 'now', 'signed_out', 'now')"
+        )
+
+    command.upgrade(config, "0020")
+
+    with sqlite3.connect(database_path) as connection:
+        assert connection.execute("SELECT paused_reason FROM jobs").fetchone() == ("model_unavailable",)
+
+
 def test_i18n_migration_adds_validated_preferences_and_downgrades(tmp_path: Path) -> None:
     app_config = AppConfig(data_dir=tmp_path)
     config = _alembic_config(app_config)
@@ -699,3 +716,92 @@ def test_overview_latest_screening_index_upgrades_and_downgrades(tmp_path: Path)
     command.downgrade(config, "0018")
     with sqlite3.connect(database_path) as connection:
         assert ["paper_id", "paper_version", "id"] not in _index_columns(connection, "screenings")
+
+
+def test_paper_questions_migration_widens_checks_backfills_limit_and_round_trips(tmp_path: Path) -> None:
+    """0021 allows the answering role and answer stage, keeps rows, and backfills the question limit."""
+    app_config = AppConfig(data_dir=tmp_path)
+    config = _alembic_config(app_config)
+    command.upgrade(config, "0020")
+    database_path = tmp_path / DATABASE_FILENAME
+    with sqlite3.connect(database_path) as connection:
+        connection.executescript(
+            """
+            INSERT INTO settings (id, daily_budget_micros, top_n, analysis_threshold, embedding_model,
+                profile_revision, updated_at) VALUES (1, 100000, 40, 70, 'embed', 0, 'now');
+            INSERT INTO ai_connections (kind, preset, label, cost_class, status, created_at)
+            VALUES ('api', 'openrouter', 'OR', 'priced', 'working', 'now');
+            INSERT INTO role_bindings (role, connection_id, model, evaluated) VALUES ('reading', 1, 'reader', 0);
+            INSERT INTO role_backups (role, position, connection_id, model, allow_paid)
+            VALUES ('judging', 1, 1, 'backup', 0);
+            INSERT INTO spend_entries (day, stage, model, reserved_micros, actual_micros, status, created_at)
+            VALUES ('2026-01-01', 'screen', 'm', 10, 5, 'settled', 'now'),
+                   ('2026-01-01', 'judge', 'm', 10, 5, 'settled', 'now');
+            """
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "INSERT INTO role_bindings (role, connection_id, model, evaluated) VALUES ('answering', 1, 'm', 0)"
+            )
+
+    command.upgrade(config, "0021")
+    with sqlite3.connect(database_path) as connection:
+        assert connection.execute("SELECT question_limit_micros FROM settings").fetchone() == (100000,)
+        assert connection.execute("SELECT role, model FROM role_bindings").fetchall() == [("reading", "reader")]
+        assert connection.execute("SELECT role, model FROM role_backups").fetchall() == [("judging", "backup")]
+        assert connection.execute("SELECT stage FROM spend_entries ORDER BY id").fetchall() == [("screen",), ("judge",)]
+        connection.execute(
+            "INSERT INTO role_bindings (role, connection_id, model, evaluated) VALUES ('answering', 1, 'm', 0)"
+        )
+        connection.execute(
+            "INSERT INTO role_backups (role, position, connection_id, model, allow_paid) "
+            "VALUES ('answering', 1, 1, 'b', 0)"
+        )
+        connection.execute(
+            "INSERT INTO spend_entries (day, stage, model, reserved_micros, actual_micros, status, created_at) "
+            "VALUES ('2026-01-01', 'answer', 'm', 1, 1, 'settled', 'now')"
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "INSERT INTO role_bindings (role, connection_id, model, evaluated) VALUES ('bogus', 1, 'm', 0)"
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute("UPDATE settings SET daily_budget_micros = -1")
+
+    with pytest.raises(RuntimeError, match="Cannot downgrade 0021"):
+        command.downgrade(config, "0020")
+
+    with sqlite3.connect(database_path) as connection:
+        connection.execute("DELETE FROM role_bindings WHERE role = 'answering'")
+        connection.execute("DELETE FROM role_backups WHERE role = 'answering'")
+        connection.execute("DELETE FROM spend_entries WHERE stage = 'answer'")
+    command.downgrade(config, "0020")
+    with sqlite3.connect(database_path) as connection:
+        assert "question_limit_micros" not in {
+            column[1] for column in connection.execute("PRAGMA table_info(settings)")
+        }
+        assert connection.execute("SELECT COUNT(*) FROM spend_entries").fetchone() == (2,)
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "INSERT INTO role_bindings (role, connection_id, model, evaluated) VALUES ('answering', 1, 'm', 0)"
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute("UPDATE settings SET daily_budget_micros = -1")
+
+    command.upgrade(config, "head")
+
+
+def test_paper_questions_migration_caps_backfill_at_default_for_large_budgets(tmp_path: Path) -> None:
+    app_config = AppConfig(data_dir=tmp_path)
+    config = _alembic_config(app_config)
+    command.upgrade(config, "0020")
+    with sqlite3.connect(tmp_path / DATABASE_FILENAME) as connection:
+        connection.execute(
+            "INSERT INTO settings (id, daily_budget_micros, top_n, analysis_threshold, embedding_model, "
+            "profile_revision, updated_at) VALUES (1, 2000000, 40, 70, 'embed', 0, 'now')"
+        )
+
+    command.upgrade(config, "0021")
+
+    with sqlite3.connect(tmp_path / DATABASE_FILENAME) as connection:
+        assert connection.execute("SELECT question_limit_micros FROM settings").fetchone() == (200000,)

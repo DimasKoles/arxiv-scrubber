@@ -11,10 +11,12 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.staticfiles import StaticFiles
 
 from arxiv_scrubber.adapters.arxiv.taxonomy import fetch_taxonomy_page
+from arxiv_scrubber.adapters.embed import LazyEmbedder
 from arxiv_scrubber.adapters.store.db import make_engine, session_factory
 from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME, run_migrations
 from arxiv_scrubber.config import AppConfig, load_config
 from arxiv_scrubber.web import (
+    ask,
     auth,
     categories,
     claims,
@@ -71,6 +73,7 @@ def create_app(config: AppConfig, *, session_factory: sessionmaker[Session] | No
     app.state.config = config
     app.state.session_factory = session_factory
     app.state.taxonomy_fetcher = fetch_taxonomy_page
+    app.state.ask_embedder = LazyEmbedder(config.data_dir / "models")
 
     @app.middleware("http")
     async def require_session(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
@@ -106,6 +109,7 @@ def create_app(config: AppConfig, *, session_factory: sessionmaker[Session] | No
 
     app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
     app.include_router(auth.router)
+    app.include_router(ask.router)
     app.include_router(profile.router)
     app.include_router(categories.router)
     app.include_router(review.router)

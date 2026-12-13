@@ -294,6 +294,11 @@ def _profile_method(value: str | None, methods: Sequence[str]) -> str | None:
 
 def _to_result(version_id: int, reply: JudgedPaper, methods: Sequence[str], *, full_text_read: bool) -> JudgeResult:
     reason = reply.reason
+    if max(reply.topic, reply.method) >= 70 and "no shared topic" in reason.casefold():
+        _LOG.warning(
+            "judgement explanation contradicts high score",
+            extra={"paper_version_id": version_id, "topic_score": reply.topic, "method_score": reply.method},
+        )
     if full_text_read:
         reason = reason[: _REASON_MAX - len(_FULL_TEXT_NOTE)].rstrip() + _FULL_TEXT_NOTE
     return JudgeResult(

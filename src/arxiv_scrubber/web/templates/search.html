@@ -1,21 +1,23 @@
 {% extends "base.html" %}
+{% from "components/model_notice.html" import model_notice as model_notice_block %}
 {% from "components/form_field.html" import form_field %}
 {% from "components/status_badge.html" import status_badge %}
 {% from "components/terminal_progress.html" import terminal_progress %}
-{% block title %}{{ _("Search past papers") }} · {{ "arxiv_scrubber" }}{% endblock %}
+{% block title %}{{ _("Papers by period") }} · {{ "arxiv_scrubber" }}{% endblock %}
 {% block content %}
 <section class="page page-search">
-<h1>{{ _("Search past papers") }}</h1>
-<p>{{ _("Search up to 12 months of your subscribed arXiv categories.") }}</p>
+<h1>{{ _("Papers by period") }}</h1>
+<p>{{ _("Pick a period of up to 12 months. The papers your subscribed arXiv categories announced in it are ranked against your profile. There is no text query.") }}</p>
+{% if model_notice %}{{ model_notice_block(model_notice, csrf_token) }}{% endif %}
 <form method="post" action="/search" class="form-card" onsubmit="this.querySelector('[data-submit-progress]').hidden = false; this.querySelector('button[type=submit]').disabled = true;">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   {{ form_field("period_start", _("From"), values.period_start, errors.get("period_start"), type="date", help="search_period") }}
   {{ form_field("period_end", _("To"), values.period_end, errors.get("period_end"), type="date", help="search_period") }}
-  <button type="submit">{{ _("Search") }}</button>
-  <div data-submit-progress hidden>{{ terminal_progress(_("Search")) }}</div>
+  <button type="submit"{% if model_notice %} disabled aria-describedby="model-notice"{% endif %}>{{ _("Rank papers") }}</button>
+  <div data-submit-progress hidden>{{ terminal_progress(_("Rank papers")) }}</div>
 </form>
 {% if searches %}
-<h2>{{ _("Past searches") }}</h2>
+<h2>{{ _("Earlier periods") }}</h2>
 <ul class="search-list">
 {% for search in searches %}
   <li>{{ search.period_start }}..{{ search.period_end }} {{ status_badge(search.status) }} <a href="/search/{{ search.id }}">{{ _("Open") }}</a></li>

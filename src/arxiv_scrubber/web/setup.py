@@ -127,6 +127,7 @@ def setup(
     session.execute(
         insert(Setting).values(
             id=1,
+            explanations_follow_ui=int(cookie_language in {"ru", "uk"}),
             updated_at=now,
         )
     )

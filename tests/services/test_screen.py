@@ -739,7 +739,7 @@ def test_cli_selected_subscription_failure_pauses_a_digest(
     assert runner.calls == 1
 
 
-def test_digest_without_a_working_role_does_not_start_and_names_it(tmp_path: Path) -> None:
+def test_digest_without_a_working_role_pauses_for_a_connection(tmp_path: Path) -> None:
     sessions = _sessions(tmp_path)
     deps = Deps(arxiv=None, llm=None, embedder=EMBEDDER, clock=lambda: NOW)
     with _tx(sessions) as session:
@@ -747,7 +747,7 @@ def test_digest_without_a_working_role_does_not_start_and_names_it(tmp_path: Pat
         job = _screen_job(session)
         with pytest.raises(JobPaused):
             HANDLERS["screen"](session, job, deps)
-        assert (job.status, job.paused_reason, job.attempts) == ("queued", "signed_out", 0)
+        assert (job.status, job.paused_reason, job.attempts) == ("queued", "model_unavailable", 0)
         announcement = session.get(Announcement, 1)
         assert announcement is not None
         assert announcement.last_error is not None and "judging" in announcement.last_error

@@ -9,6 +9,7 @@
 <p>{% trans %}Model roles need a working connection first. {{ connect_link }}.{% endtrans %}</p>
 {% else %}
 <p>{{ _("Reading summarises raw paper text and works well with a cheap model. Judging makes the scores and verdicts and works best with a strong model. The suggested models are already filled in.") }}</p>
+<p class="banner banner-warning" role="note">{{ _("Free models via OpenRouter change from request to request and are not suitable for reliable judging.") }}</p>
 {% if errors.get("form") %}<p class="error-text" role="alert">{{ errors["form"] }}</p>{% endif %}
 <form method="post" action="/connections/roles">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -27,9 +28,13 @@
     </div>
     <div class="field">
       <div class="field-heading"><label for="{{ row.role }}_model">{{ _("Model") }}</label>{{ field_help("role_model", _("Model")) }}</div>
-      {% with role=row.role, model=row.model, evaluated=row.evaluated %}{% include "connections/_role_model.html" %}{% endwith %}
+      {% with role=row.role, model=row.model, evaluated=row.evaluated, model_options=row.model_options %}{% include "connections/_role_model.html" %}{% endwith %}
     </div>
     {% if errors.get(row.role) %}<p class="error-text" id="{{ row.role }}-error">{{ errors[row.role] }}</p>{% endif %}
+    {% if row.role == "answering" %}
+    {% if row.get("uses_reading") %}<p>{{ _("Uses paper reading") }}</p>{% endif %}
+    <div class="field field-check"><label><input type="checkbox" name="answering_use_reading" value="yes"{% if row.get("uses_reading") %} checked{% endif %}> {{ _("Use paper reading") }}</label>{{ field_help("role_use_reading", _("Use paper reading")) }}<small>{{ _("While this is ticked, paper questions use the paper reading connection, model and backups.") }}</small></div>
+    {% endif %}
     {% if row.role == "judging_analysis" %}
     <button type="submit" form="drop-analysis">{{ _("Use the judging model") }}</button>
     {% endif %}
@@ -37,7 +42,7 @@
   {% endfor %}
   <button type="submit">{{ _("Save") }}</button>
 </form>
-{% for row in rows %}
+{% for row in rows if not row.get("uses_reading") %}
 <section class="role-backups">
   <div class="field-heading"><h2>{{ row.title }} — {{ _("Backups") }}</h2>{{ field_help("role_backups", _("Backups")) }}</div>
   {% for backup in row.backups|default([]) %}

@@ -1,5 +1,18 @@
 {% set is_backup = backup|default(false) %}
+{% set model_options = model_options|default([]) %}
 <span id="{{ role }}{% if is_backup %}-backup{% endif %}-model-field">
-  <input id="{{ role }}{% if is_backup %}_backup{% endif %}_model" name="{% if is_backup %}model{% else %}{{ role }}_model{% endif %}" type="text" value="{{ model }}" maxlength="200" required>
+  {% if not is_backup %}
+  <select id="{{ role }}_suggested_model" name="{{ role }}_suggested_model" aria-label="{{ _("Suggested model") }}">
+    <option value="">{{ _("Other model…") }}</option>
+    {% for option in model_options %}
+    <option value="{{ option.id }}"{% if option.id == model %} selected{% endif %}>{{ option.name }}{% if option.recommended %} — {{ _("recommended for this role") }}{% endif %}{% if option.input_price %} — {{ _("%(input)s USD input / %(output)s USD output per million tokens", input=option.input_price, output=option.output_price) }}{% endif %}{% if option.paper_cost %} — {{ _("≈ %(cost)s USD per paper read", cost=option.paper_cost) }}{% endif %}{% if option.description %} — {{ option.description }}{% endif %}</option>
+    {% endfor %}
+  </select>
+  {% endif %}
+  <label for="{{ role }}{% if is_backup %}_backup{% endif %}_model" class="visually-hidden">{{ _("Other model") }}</label>
+  <input id="{{ role }}{% if is_backup %}_backup{% endif %}_model" name="{% if is_backup %}model{% else %}{{ role }}_model{% endif %}" type="text" value="{% if is_backup or model not in model_options|map(attribute='id') %}{{ model }}{% endif %}" maxlength="200"{% if is_backup %} required{% endif %} placeholder="{{ _("Other model ID") }}">
+  {% if not is_backup %}
+  {% for option in model_options if option.id == model and option.paper_cost %}<small>{{ _("≈ %(cost)s USD per paper read", cost=option.paper_cost) }}</small>{% endfor %}
+  {% endif %}
   {% if model and not evaluated %}<span class="badge">{{ _("not evaluated") }}</span>{% endif %}
 </span>

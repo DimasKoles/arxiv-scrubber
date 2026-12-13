@@ -1,4 +1,5 @@
 {% from "components/banner.html" import banner %}
+{% from "components/consent.html" import consent_checkbox %}
 {% from "components/field_help.html" import field_help %}
 {% from "components/polling_fragment.html" import polling_fragment %}
 {% from "components/proposal_list.html" import proposal_list %}
@@ -41,11 +42,11 @@
       </ul>
       {% if disclosure_needed %}
       <p class="banner banner-info" role="status">{{ disclosure_message }}</p>
-      <div class="field field-check"><label><input type="checkbox" name="disclosure_ack" value="yes"> {{ _("I understand") }}</label>{{ field_help("claims_disclosure", _("I understand")) }}</div>
+      {{ consent_checkbox("disclosure_ack", _("I understand that claim texts are sent to the external language-model provider during deep analysis.")) }}
       {% endif %}
       {% if methods_disclosure_needed %}
       <p class="banner banner-info" role="status">{{ methods_disclosure_message }}</p>
-      <div class="field field-check"><label><input type="checkbox" name="methods_disclosure_ack" value="yes"> {{ _("I understand") }}</label>{{ field_help("methods_disclosure", _("I understand")) }}</div>
+      {{ consent_checkbox("methods_disclosure_ack", _("I understand that methods are sent to the language-model provider whenever papers are judged.")) }}
       {% endif %}
       <button type="submit">{{ _("Confirm selected") }}</button>
     </form>

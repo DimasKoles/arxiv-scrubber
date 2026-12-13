@@ -1,10 +1,13 @@
 {% from "components/polling_fragment.html" import polling_fragment %}
+{% from "components/limit_pause.html" import limit_pause with context %}
 {% from "components/terminal_progress.html" import terminal_progress %}
 {% from "components/field_help.html" import field_help %}
 {% call polling_fragment("review-estimate-status", "/review/" ~ review.id ~ "/status", running, "page-review") %}
   {% if review.status == "estimating" %}
   {{ terminal_progress(_("Calculating the paper count and cost estimate.")) }}
-  {% if retrying_job %}<p>{{ _("Last attempt failed: %(reason)s. Attempt %(attempt)s/%(maximum)s; next attempt %(when)s.", reason=retry_reason, attempt=retrying_job.attempts, maximum=retrying_job.max_attempts, when=retry_time) }}</p>{% endif %}
+  {% if queued %}<p>{{ _("Waiting for the queue: earlier announcements are being processed.") }}</p>{% endif %}
+  {% for pause in limit_pauses %}{{ limit_pause(pause) }}{% endfor %}
+  {% if retrying_job and not limit_pauses %}<p>{{ _("Last attempt failed: %(reason)s. Attempt %(attempt)s/%(maximum)s; next attempt %(when)s.", reason=retry_reason, attempt=retrying_job.attempts, maximum=retrying_job.max_attempts, when=retry_time) }}</p>{% endif %}
   {% elif review.status == "awaiting_confirmation" %}
   <p class="estimate-summary">{% trans count=review.estimate_papers %}{{ count }} paper.{% pluralize %}{{ count }} papers.{% endtrans %}
   {% if free_limit is not none %}{{ _("Free key: no money is charged; the provider's daily request limit applies.") }}{% elif review.estimate_high_micros or not calls %}{% trans low=(review.estimate_low_micros / 1000000)|format_money, high=(review.estimate_high_micros / 1000000)|format_money %}Estimated cost: {{ low }}–{{ high }}.{% endtrans %}{% endif %}</p>
@@ -15,6 +18,9 @@
     {% endfor %}
   </ul>
   {% endif %}
+  {% for warning in free_warnings %}
+  <p class="banner banner-warning" role="status">{{ _("About %(calls)s calls are needed through %(connection)s, but only about %(remaining)s of its free daily requests are left today. Choose a shorter period, or add a backup connection.", calls=warning.calls, connection=warning.connection, remaining=warning.remaining) }} <a href="/review/start">{{ _("Change the dates") }}</a></p>
+  {% endfor %}
   {% if review.estimate_papers == 0 %}
   <p class="banner banner-info" role="status">{{ _("There are no new papers in your subscribed categories for these dates.") }}</p>
   <p><a href="/review/start">{{ _("Change the dates") }}</a></p>

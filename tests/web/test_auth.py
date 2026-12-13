@@ -401,7 +401,17 @@ def test_signin_requires_csrf_token(account: TestClient) -> None:
 
 def test_signed_in_home_renders_navigation_without_secrets(signed_in: TestClient) -> None:
     page = signed_in.get("/").text
-    for label in ("Digest", "Search", "Profile", "Claims", "Drafts", "Feedback", "Settings", "Status", "Sign out"):
+    for label in (
+        "Digest",
+        "Papers by period",
+        "Profile",
+        "Claims",
+        "Drafts",
+        "Ranking quality",
+        "Settings",
+        "Status",
+        "Sign out",
+    ):
         assert label in page
     assert "sk-secret-key" not in page
 

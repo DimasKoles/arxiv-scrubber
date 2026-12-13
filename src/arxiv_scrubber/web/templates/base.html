@@ -8,10 +8,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}arxiv_scrubber{% endblock %}</title>
-  <link rel="stylesheet" href="/static/app.css">
-  <script src="/static/field_help.js" defer></script>
-  <script src="/static/notice.js" defer></script>
-  <script src="/static/htmx.min.js" integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+"></script>
+  <link rel="stylesheet" href="{{ asset_url('app.css') }}">
+  <script src="{{ asset_url('field_help.js') }}" defer></script>
+  <script src="{{ asset_url('nav.js') }}" defer></script>
+  <script src="{{ asset_url('notice.js') }}" defer></script>
+  <script src="{{ asset_url('dialog_focus.js') }}" defer></script>
+  <script src="{{ asset_url('htmx.min.js') }}" integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+"></script>
 </head>
 <body hx-headers='{{ {"X-CSRF-Token": csrf_token}|tojson }}'>
 <a class="skip-link" href="#main-content">{{ _("Skip to content") }}</a>

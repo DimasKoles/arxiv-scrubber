@@ -16,7 +16,7 @@ Quick start:
 4. Open http://127.0.0.1:8000 in a browser.
 5. Follow the on-screen setup, connect a model, and create your interest profile.
 
-After setup, **Overview** is the home page: it brings together your profile, connections, schedule, latest digest, today's spending, counters and the lists behind them. **Analytics** provides local charts and tables by announce day and category, method groups with the model's reasons, and claim trends; it never loads chart data from the internet. The **?** buttons beside fields and blocks explain what each item is, why it is requested, how it is used, and give an example. The full guides explain the counting rules for paper versions and verdicts.
+After setup, **Overview** is the home page: it brings together your profile, connections, schedule, latest digest, today's spending, counters and the lists behind them. **Ask about papers** answers a question in your interface language from the papers already collected: up to five papers, each with a short explanation and a passage quoted from its abstract; questions have their own daily limit inside the spending budget. **Analytics** provides local charts and tables by announce day and category, method groups with the model's reasons, and claim trends; it never loads chart data from the internet. The **?** buttons beside fields and blocks explain what each item is, why it is requested, how it is used, and give an example. The full guides explain the counting rules for paper versions and verdicts.
 
 ## For developers
 

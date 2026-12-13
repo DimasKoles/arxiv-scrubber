@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
@@ -32,8 +33,8 @@ from arxiv_scrubber.domain.budget import micros_to_usd
 from arxiv_scrubber.domain.messages import Message
 from arxiv_scrubber.domain.schedule import expected_announce_date, is_announce_day, previous_announce_date
 from arxiv_scrubber.services.budget import committed_micros, free_call_count
-from arxiv_scrubber.services.connections import switches_today
-from arxiv_scrubber.services.review import uses_only_free_connections
+from arxiv_scrubber.services.connections import suggested_backup, switches_today
+from arxiv_scrubber.services.review import uses_guarded_free_keys, uses_only_free_connections
 from arxiv_scrubber.services.schedule import late_runs, next_run_time
 from arxiv_scrubber.web.deps import get_session, require_researcher
 from arxiv_scrubber.web.messages import render_message
@@ -47,6 +48,9 @@ _PROVIDER_ERROR_PREFIX = "provider:"
 _FAILED_JOBS_SHOWN = 50
 _PAUSED_JOBS_SHOWN = 20
 _RETRYING_JOBS_SHOWN = 50
+_MISSING_MODEL_CONNECTION = re.compile(
+    r"^The (?P<role>[a-z_]+) model role has no working connection\. Configure it on the Connections page\.$"
+)
 
 
 @dataclass(frozen=True)
@@ -60,7 +64,7 @@ class AnnouncementLine:
     category: str
     announce_date: str
     status: str
-    delay: str | None
+    delay: timedelta | None
     note: str | None = None
     restored: bool = False
 
@@ -68,7 +72,7 @@ class AnnouncementLine:
 @dataclass(frozen=True)
 class PausedGroup:
     reason: str
-    resumes_at: datetime
+    resumes_at: datetime | None
     waiting: list[str]
 
 
@@ -81,6 +85,8 @@ class SwitchLine:
     at: datetime
     resumes_at: datetime | None
     needs_sign_in: bool
+    suggestion_id: int | None = None
+    suggestion_label: str | None = None
 
 
 def safe_job_error(error: str | None, translations: Translations) -> str:
@@ -94,8 +100,8 @@ def safe_job_error(error: str | None, translations: Translations) -> str:
     return translations.gettext("Stopped")
 
 
-def format_delay(published_at: str | None, ready_at: str | None) -> str | None:
-    """Return the digest delay as ``1h12m``, or ``None`` when either time is unknown."""
+def format_delay(published_at: str | None, ready_at: str | None) -> timedelta | None:
+    """Return the digest delay rounded down to a minute, or ``None`` when either time is unknown."""
     if not published_at or not ready_at:
         return None
     seconds = (
@@ -104,7 +110,7 @@ def format_delay(published_at: str | None, ready_at: str | None) -> str | None:
     minutes = max(0, int(seconds // 60))
     if minutes == 0:
         return None
-    return f"{minutes // 60}h{minutes % 60:02d}m"
+    return timedelta(minutes=minutes)
 
 
 def _announcement_lines(session: Session, now: datetime) -> list[AnnouncementLine]:
@@ -169,6 +175,8 @@ def _announcement_note(value: str | None, translations: Translations) -> str | N
     """Render persisted pause codes without exposing them as internal identifiers."""
     if value in {"digest.paused.limit_reached", "digest.paused.signed_out"}:
         return render_message(Message(value), translations)
+    if value and _MISSING_MODEL_CONNECTION.fullmatch(value):
+        return translations.gettext("The model for evaluating papers is not connected.")
     return value
 
 
@@ -215,7 +223,11 @@ def paused_groups(session: Session, translations: Translations) -> list[PausedGr
     return [
         PausedGroup(
             reason=reason,
-            resumes_at=datetime.strptime(resume_at, _TIME_FORMAT).replace(tzinfo=UTC),
+            resumes_at=(
+                None
+                if reason == "model_unavailable"
+                else datetime.strptime(resume_at, _TIME_FORMAT).replace(tzinfo=UTC)
+            ),
             waiting=waiting,
         )
         for (reason, resume_at), waiting in grouped.items()
@@ -315,6 +327,7 @@ def switch_lines(session: Session, today: str) -> list[SwitchLine]:
         destination = session.get(AIConnection, switch.to_connection_id) if switch.to_connection_id else None
         if source is None:
             continue
+        suggestion = suggested_backup(session, switch.role) if switch.to_connection_id is None else None
         result.append(
             SwitchLine(
                 switch.role,
@@ -328,6 +341,8 @@ def switch_lines(session: Session, today: str) -> list[SwitchLine]:
                     else None
                 ),
                 bool(source.unavailable_until and source.unavailable_until.startswith("9999-")),
+                suggestion.id if suggestion is not None else None,
+                suggestion.label if suggestion is not None else None,
             )
         )
     return result
@@ -371,9 +386,11 @@ def status_page(request: Request, session: Annotated[Session, Depends(get_sessio
         paused_groups=paused_groups(session, translations),
         paused_jobs=session.scalar(select(func.count()).select_from(Job).where(Job.paused_reason.is_not(None))) or 0,
         announcements=_announcement_lines(session, now),
+        announcement_note=lambda note: _announcement_note(note, translations),
         spent_usd=micros_to_usd(committed_micros(session, ledger_today)),
         budget_usd=micros_to_usd(settings.daily_budget_micros),
         free_only=uses_only_free_connections(session),
+        guarded_free=uses_guarded_free_keys(session),
         free_requests=free_call_count(session, ledger_today),
         arxiv=arxiv.text,
         provider=provider.text,
@@ -390,9 +407,9 @@ def status_page(request: Request, session: Annotated[Session, Depends(get_sessio
         safe_job_error=lambda error: safe_job_error(error, translations),
         switches=switch_lines(session, switches_today),
         switch_time=lambda switch: format_datetime(
-            switch.at, format="HH:mm", tzinfo=ZoneInfo(settings.time_zone), locale=language
+            switch.at, format="HH:mm z", tzinfo=ZoneInfo(settings.time_zone), locale=language
         ),
         switch_resume_time=lambda switch: format_datetime(
-            switch.resumes_at, format="HH:mm", tzinfo=ZoneInfo(settings.time_zone), locale=language
+            switch.resumes_at, format="HH:mm z", tzinfo=ZoneInfo(settings.time_zone), locale=language
         ),
     )

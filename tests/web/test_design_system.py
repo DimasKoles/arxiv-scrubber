@@ -83,6 +83,15 @@ def test_narrow_nav_toggle_is_visually_hidden_but_keyboard_focusable() -> None:
     assert ".nav-toggle:focus-visible + .nav-summary" in mobile
 
 
+def test_medium_navigation_wraps_before_the_mobile_menu_breakpoint() -> None:
+    css = STYLESHEET.read_text()
+
+    assert "@media (min-width: 768px) and (max-width: 1199px)" in css
+    assert ".top-nav { flex-wrap: wrap; }" in css
+    assert ".nav-content { flex: 0 0 100%; flex-wrap: wrap; }" in css
+    assert ".language-switcher { flex: 0 0 100%; margin-left: 0; }" in css
+
+
 def test_templates_and_static_assets_do_not_request_external_assets() -> None:
     files = [*TEMPLATES.rglob("*.html"), *(path for path in STATIC.rglob("*") if path.is_file())]
     forbidden = re.compile(r"(?:src\s*=|@import\s+(?:url\()?|url\()[\"']?https?://", re.IGNORECASE)
@@ -150,3 +159,13 @@ def test_group_b_narrow_layout_stacks_the_connection_table() -> None:
 
     assert "attr(data-label)" in css
     assert html.count('data-label="{{') == 5
+
+
+def test_component_rules_define_flat_cards_and_button_hierarchy() -> None:
+    """Forms keep one surface; button roles remain visually distinct."""
+    css = STYLESHEET.read_text()
+
+    assert ".form-card fieldset" in css
+    assert "border: 0" in _block(css, r"\.form-card fieldset")
+    for selector in (".button-primary", ".button-secondary", ".button-link"):
+        assert selector in css
