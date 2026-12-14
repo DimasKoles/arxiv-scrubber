@@ -5742,3 +5742,39 @@ msgstr ""
 #~ "Keys and models are set on the "
 #~ "%(start_link)sConnections%(end_link)s page."
 #~ msgstr ""
+
+msgid "What happens with each choice? %(field)s"
+msgstr ""
+
+msgid "If you leave it empty"
+msgstr ""
+
+msgid "If you choose a model"
+msgstr ""
+
+msgid "Which roles get it"
+msgstr ""
+
+msgid "Changing it later"
+msgstr ""
+
+msgid "The test tries the recommended models in order, starting with the first in the list, and uses the first one your key can actually call. A model that Google has closed for your key is skipped."
+msgstr ""
+
+msgid "Only that model is tested. If it does not answer, the test fails and names it; no other model is tried."
+msgstr ""
+
+msgid "The model that passed the test is used for both roles, reading and judging, but only for a role that has no model yet. A role already served by another connection keeps it."
+msgstr ""
+
+msgid "You can pick another model, or move a role to this connection, on the Model roles page at any time."
+msgstr ""
+
+msgid "Model (optional)"
+msgstr ""
+
+msgid "Automatically: the first recommended model that works"
+msgstr ""
+
+msgid "%(input)s / %(output)s USD per million input / output tokens"
+msgstr ""

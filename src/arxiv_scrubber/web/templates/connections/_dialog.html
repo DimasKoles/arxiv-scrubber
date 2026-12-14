@@ -1,7 +1,7 @@
 {% from "components/onboarding_steps.html" import step_line %}
 {% from "connections/texts.html" import steps, cost, limits, policy, error as error_text %}
 {% from "components/terminal_progress.html" import terminal_progress %}
-{% from "components/field_help.html" import field_help %}
+{% from "components/field_help.html" import field_help, field_notice %}
 <div id="popup-box" class="popup" role="dialog" aria-modal="true" aria-labelledby="popup-title">
   <div id="connection-dialog">
   <h2 id="popup-title" tabindex="-1">{{ title }}</h2>
@@ -50,6 +50,16 @@
       <div class="field-heading"><label for="api_key">{{ _("Key") }}</label>{{ field_help("connection_key", _("Key")) }}</div>
       <input id="api_key" name="api_key" type="password" value="" autocomplete="off" required>
     </div>
+    {% if model_choices %}
+    <div class="field">
+      <div class="field-heading"><label for="model">{{ _("Model (optional)") }}</label>{{ field_notice("connection_model", _("Model")) }}</div>
+      <select id="model" name="model">
+        <option value=""{% if not model %} selected{% endif %}>{{ _("Automatically: the first recommended model that works") }}</option>
+        {% for choice in model_choices %}<option value="{{ choice.id }}"{% if choice.id == model %} selected{% endif %}>{{ choice.id }} — {{ _("%(input)s / %(output)s USD per million input / output tokens", input=choice.input, output=choice.output) }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endif %}
     <button type="submit" class="button-primary">{{ _("Test") }}</button>
     <div data-submit-progress hidden>{{ terminal_progress(_("Test")) }}</div>
     <button type="button" class="button-secondary" onclick="document.getElementById('popup-box').remove()">{{ _("Cancel") }}</button>
@@ -80,6 +90,7 @@
     </form>{% else %}<form id="retest-{{ connection_id }}" method="post" action="/connections/{{ connection_id }}/test"
           hx-post="/connections/{{ connection_id }}/test" hx-target="#popup-box" hx-swap="outerHTML">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {% if model %}<input type="hidden" name="model" value="{{ model }}">{% endif %}
     </form>
     {% endif %}
     {% endif %}

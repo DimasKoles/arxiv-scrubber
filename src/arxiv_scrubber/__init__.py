@@ -1,3 +1,3 @@
 """arxiv_scrubber application package."""
 
-__version__ = "0.1.7"
+__version__ = "0.1.8"

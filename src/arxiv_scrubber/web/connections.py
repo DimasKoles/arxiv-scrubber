@@ -119,6 +119,25 @@ def _list_page(request: Request, session: Session, *, flash: list[tuple[str, str
     )
 
 
+def _model_candidates(preset_key: str) -> list[dict[str, str]]:
+    """The models a researcher may pick when connecting: the preset's candidates, with per-million prices."""
+    preset = PRESETS[preset_key]
+    candidates = dict.fromkeys(preset.reading_candidates + preset.judging_candidates)
+    return [
+        {
+            "id": model,
+            "input": _price_per_million(preset.prices[model][0]),
+            "output": _price_per_million(preset.prices[model][1]),
+        }
+        for model in candidates
+        if model in preset.prices
+    ]
+
+
+def _price_per_million(value: Decimal) -> str:
+    return f"{value * 1_000_000:.2f}"
+
+
 def _dialog(
     request: Request,
     preset_key: str,
@@ -133,6 +152,7 @@ def _dialog(
     suggest_roles: bool = False,
     refresh_list: bool = False,
     status_code: int = 200,
+    model: str = "",
 ) -> Response:
     """The pop-up (an HTMX fragment); without HTMX the same content is a full page."""
     preset = PRESETS[preset_key]
@@ -152,6 +172,8 @@ def _dialog(
         device_code=device_code,
         needs_profile=needs_profile,
         suggest_roles=suggest_roles,
+        model=model,
+        model_choices=_model_candidates(preset_key),
     )
     if refresh_list and htmx:
         response.headers["HX-Trigger"] = "connections-changed"
@@ -188,20 +210,27 @@ def add_connection(
     label: Annotated[str, Form()] = "",
     api_key: Annotated[str, Form()] = "",
     base_url: Annotated[str, Form()] = "",
+    model: Annotated[str, Form()] = "",
 ) -> Response:
-    """Save an option's key and test it; a failing test leaves every working connection and role untouched."""
+    """Save an option's key and test it; a failing test leaves every working connection and role untouched.
+
+    ``model`` is optional: empty tries the preset's candidates in order; one of the candidates is the only model tried.
+    """
     if preset not in offered_presets():
         raise HTTPException(404)
+    if model and model not in {choice["id"] for choice in _model_candidates(preset)}:
+        raise HTTPException(422)
     label = label.strip() or TITLES[preset]
     try:
         connection = service.create(session, preset=preset, label=label, api_key=api_key, base_url=base_url)
-        result = _test(session, connection, client)
+        result = _test(session, connection, client, model)
     except ConnectionInvalid as invalid:
         return _dialog(
             request,
             preset,
             label=label,
             base_url=base_url,
+            model=model,
             error=render_message(invalid.message, translator(request)),
             status_code=422,
         )
@@ -214,6 +243,7 @@ def add_connection(
             preset,
             label=label,
             base_url=base_url,
+            model=model,
             error=translator(request).gettext("The database is busy. Please try again."),
             status_code=503,
         )
@@ -222,6 +252,7 @@ def add_connection(
         preset,
         label=label,
         base_url=base_url,
+        model=model,
         result=result,
         connection_id=connection.id,
         needs_profile=_needs_profile(session),
@@ -298,8 +329,8 @@ def codex_sign_in_status(
     )
 
 
-def _test(session: Session, connection: AIConnection, client: httpx.Client | None) -> ProbeResult:
-    result = service.test(session, connection.id, client=client)
+def _test(session: Session, connection: AIConnection, client: httpx.Client | None, model: str = "") -> ProbeResult:
+    result = service.test(session, connection.id, client=client, model=model or None)
     if result.ok:
         service.bind_defaults(session, connection, result.model, role_models=result.role_models)
     return result
@@ -312,8 +343,9 @@ def retest_connection(
     session: Annotated[Session, Depends(get_session)],
     client: Annotated[httpx.Client | None, Depends(provider_client)],
     runner: Annotated[CliRunnerClient, Depends(cli_runner_client)],
+    model: Annotated[str, Form()] = "",
 ) -> Response:
-    """Test a saved connection again, for example after adding credit."""
+    """Test a saved connection again, for example after adding credit, keeping the model chosen when connecting."""
     connection = session.get(AIConnection, connection_id)
     if connection is None or connection.kind not in {"api", "cli"}:
         raise HTTPException(404)
@@ -323,11 +355,14 @@ def retest_connection(
         if result.ok:
             service.bind_defaults(session, connection, result.model)
     else:
-        result = _test(session, connection, client)
+        if model and model not in {choice["id"] for choice in _model_candidates(connection.preset)}:
+            raise HTTPException(422)
+        result = _test(session, connection, client, model)
     return _dialog(
         request,
         connection.preset,
         label=connection.label,
+        model=model,
         result=result,
         connection_id=connection_id,
         needs_profile=_needs_profile(session),

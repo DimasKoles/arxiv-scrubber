@@ -14,6 +14,7 @@ from babel.support import Translations
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
+from arxiv_scrubber.adapters.llm.presets import PRESETS
 from arxiv_scrubber.adapters.store.models import AIConnection, Review, RoleBinding
 from arxiv_scrubber.web import templating
 from scripts.i18n import LOCALES
@@ -185,7 +186,8 @@ def test_connection_instructions_are_marked_in_a_page_and_in_a_pop_up(
     page = signed_in.get(f"/connections/new/{preset}", headers=headers).text
 
     assert "«" in page
-    assert _unmarked_words(page, ["docker", "compose"]) == set()
+    # Model ids in the optional model list are provider data, shown as written.
+    assert _unmarked_words(page, ["docker", "compose", *PRESETS[preset].reading_candidates]) == set()
 
 
 def test_connection_list_and_roles_pages_are_marked(signed_in: TestClient, pseudo_catalog: None) -> None:

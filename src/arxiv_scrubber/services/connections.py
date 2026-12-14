@@ -151,8 +151,12 @@ def create_cli(session: Session, *, label: str = "ChatGPT subscription") -> AICo
     return connection
 
 
-def test(session: Session, connection_id: int, *, client: httpx.Client | None = None) -> ProbeResult:
+def test(
+    session: Session, connection_id: int, *, client: httpx.Client | None = None, model: str | None = None
+) -> ProbeResult:
     """Check that a connection works and decide whether its calls cost money.
+
+    ``model`` is the researcher's own choice: it is the only model tried, for both roles, with no fallback.
 
     The connection is listed, its price established (a known price, or a provider-reported zero), and one tiny
     schema-checked call is made through the spend ledger. The outcome is stored on this connection only: a
@@ -170,6 +174,7 @@ def test(session: Session, connection_id: int, *, client: httpx.Client | None = 
         timeout=TEST_TIMEOUT_SECONDS,
         attempts=1,
     )
+    chosen = model.strip() if model else None
     tested_model: str | None = None
     reported_model: str | None = None
     role_models: dict[str, str] = {}
@@ -181,7 +186,7 @@ def test(session: Session, connection_id: int, *, client: httpx.Client | None = 
         for role in ROLES:
             default = preset.reading_model if role == "reading" else preset.judging_model
             candidates = preset.reading_candidates if role == "reading" else preset.judging_candidates
-            models_to_try = candidates or (default or (models[0] if models else None),)
+            models_to_try = (chosen,) if chosen else candidates or (default or (models[0] if models else None),)
             for candidate in models_to_try:
                 if candidate is None or candidate not in models:
                     continue

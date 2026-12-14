@@ -320,6 +320,49 @@ def test_gemini_reports_the_last_candidate_when_all_listed_candidates_are_unavai
         )
 
 
+def test_gemini_chosen_model_is_the_only_one_tried_and_serves_both_roles(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    called_models: list[str] = []
+
+    def chat(request: httpx.Request) -> httpx.Response:
+        called_models.append(json.loads(request.content)["model"])
+        return _ok_reply()
+
+    with sessions() as session:
+        connection = _new(session, "gemini")
+        listed = [{"id": f"gemini-{version}-flash"} for version in ("3.8", "3.6", "2.5")]
+        result = connections.test(
+            session, connection.id, client=_provider(models=listed, chat=chat), model="gemini-2.5-flash"
+        )
+
+        assert result.ok
+        assert result.role_models == {"reading": "gemini-2.5-flash", "judging": "gemini-2.5-flash"}
+        assert called_models == ["gemini-2.5-flash"]
+
+
+def test_gemini_chosen_model_that_answers_404_fails_without_falling_back(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    called_models: list[str] = []
+
+    def chat(request: httpx.Request) -> httpx.Response:
+        called_models.append(json.loads(request.content)["model"])
+        return _status(404)(request)
+
+    with sessions() as session:
+        connection = _new(session, "gemini")
+        listed = [{"id": "gemini-3.8-flash"}, {"id": "gemini-3.6-flash"}]
+        result = connections.test(
+            session, connection.id, client=_provider(models=listed, chat=chat), model="gemini-3.6-flash"
+        )
+
+        assert (result.ok, result.error, result.error_model) == (
+            False,
+            connections.MODEL_UNAVAILABLE,
+            "gemini-3.6-flash",
+        )
+        assert called_models == ["gemini-3.6-flash"]
+
+
 def test_gemini_stops_on_a_bad_key_without_trying_a_fallback(tmp_path: Path) -> None:
     sessions = _sessions(tmp_path)
     called_models: list[str] = []

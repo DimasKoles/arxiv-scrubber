@@ -8,3 +8,11 @@
   <div class="help-panel">{{ help_text(key) }}</div>
 </details>
 {% endmacro %}
+{#- FieldNotice: the same control with "!" instead of "?", for a field whose choice changes what happens next. The panel says what
+    each choice leads to. It reuses data-field-help so static/field_help.js keeps aria-expanded and closing in step. -#}
+{% macro field_notice(key, label) %}
+<details class="help-toggle notice-toggle" data-field-help="{{ key }}" data-field-notice="{{ key }}">
+  <summary class="help-button notice-button" aria-expanded="false" aria-label="{{ _("What happens with each choice? %(field)s", field=label) }}"><span aria-hidden="true">!</span></summary>
+  <div class="help-panel">{{ help_text(key) }}</div>
+</details>
+{% endmacro %}

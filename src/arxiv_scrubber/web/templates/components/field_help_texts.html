@@ -19,6 +19,16 @@
 </dl>
 {% endmacro %}
 
+{#- A FieldNotice explains the outcome of each choice: leaving the field empty, choosing a value, what the choice affects, how to change it later. -#}
+{% macro notice_parts(empty, chosen, roles, later) %}
+<dl class="help-parts">
+  <dt>{{ _("If you leave it empty") }}</dt><dd>{{ empty }}</dd>
+  <dt>{{ _("If you choose a model") }}</dt><dd>{{ chosen }}</dd>
+  <dt>{{ _("Which roles get it") }}</dt><dd>{{ roles }}</dd>
+  <dt>{{ _("Changing it later") }}</dt><dd>{{ later }}</dd>
+</dl>
+{% endmacro %}
+
 {% macro help_text(key) %}
 {%- if key == "categories" %}
 {{ parts(
@@ -104,6 +114,12 @@
   _("The provider bills and limits requests per key; without it the program cannot call a model."),
   _("The key is stored on this computer and sent only to the provider’s address with each request. It is never written to logs."),
   _("A long string copied from the provider’s keys page.")) }}
+{%- elif key == "connection_model" %}
+{{ notice_parts(
+  _("The test tries the recommended models in order, starting with the first in the list, and uses the first one your key can actually call. A model that Google has closed for your key is skipped."),
+  _("Only that model is tested. If it does not answer, the test fails and names it; no other model is tried."),
+  _("The model that passed the test is used for both roles, reading and judging, but only for a role that has no model yet. A role already served by another connection keeps it."),
+  _("You can pick another model, or move a role to this connection, on the Model roles page at any time.")) }}
 {%- elif key == "role_connection" %}
 {{ parts(
   _("The working connection that does this job."),

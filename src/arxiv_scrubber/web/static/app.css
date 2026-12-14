@@ -452,6 +452,11 @@ html details.help-toggle > summary.help-button { display: inline-flex; align-ite
 html details.help-toggle > summary.help-button::-webkit-details-marker { display: none; }
 html details.help-toggle[open] > summary.help-button { background: var(--color-primary); color: var(--color-on-primary); }
 html details.help-toggle > summary.help-button:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+html details.notice-toggle > summary.notice-button { border-color: var(--color-warning); color: var(--color-warning); }
+html details.notice-toggle[open] > summary.notice-button { background: var(--color-warning); color: var(--color-surface); }
+/* The "!" follows a longer label: anchor its panel to the heading row so it stays on screen on narrow viewports. */
+.field-heading:has(> details.notice-toggle) { position: relative; }
+html details.notice-toggle { position: static; }
 .help-panel { position: absolute; z-index: 10; inset-inline-start: 0; top: calc(100% + var(--space-1)); box-sizing: border-box; width: 30rem; max-width: min(30rem, calc(100vw - 2rem)); padding: var(--space-3) var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); box-shadow: 0 0.25rem 1rem color-mix(in srgb, var(--color-shadow) 25%, transparent); font-size: var(--text-sm); font-weight: 400; }
 .help-parts { margin: 0; }
 .help-parts dt { margin-top: var(--space-2); font-weight: 650; }

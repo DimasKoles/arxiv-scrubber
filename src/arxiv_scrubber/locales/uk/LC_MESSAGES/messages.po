@@ -6232,3 +6232,39 @@ msgstr "Огляд завершено: оцінено %(judged)s, глибоко
 #~ msgstr ""
 #~ "Ключі та моделі задаються на сторінці"
 #~ " %(start_link)s«Підключення»%(end_link)s."
+
+msgid "What happens with each choice? %(field)s"
+msgstr "Що буде за кожного вибору? %(field)s"
+
+msgid "If you leave it empty"
+msgstr "Якщо залишити порожнім"
+
+msgid "If you choose a model"
+msgstr "Якщо вибрати модель"
+
+msgid "Which roles get it"
+msgstr "Які ролі її отримають"
+
+msgid "Changing it later"
+msgstr "Як змінити потім"
+
+msgid "The test tries the recommended models in order, starting with the first in the list, and uses the first one your key can actually call. A model that Google has closed for your key is skipped."
+msgstr "Перевірка пробує рекомендовані моделі по черзі, починаючи з першої у списку, і бере першу, яку ваш ключ справді може викликати. Модель, закриту Google для вашого ключа, пропускає."
+
+msgid "Only that model is tested. If it does not answer, the test fails and names it; no other model is tried."
+msgstr "Перевіряється лише ця модель. Якщо вона не відповідає, перевірка завершиться помилкою з її назвою; інші моделі не пробуються."
+
+msgid "The model that passed the test is used for both roles, reading and judging, but only for a role that has no model yet. A role already served by another connection keeps it."
+msgstr "Модель, що пройшла перевірку, призначається обом ролям — читанню й оцінюванню, але лише тій ролі, яка ще не має моделі. Роль, яку вже виконує інше підключення, лишається за ним."
+
+msgid "You can pick another model, or move a role to this connection, on the Model roles page at any time."
+msgstr "Вибрати іншу модель або перевести роль на це підключення можна будь-коли на сторінці «Ролі моделей»."
+
+msgid "Model (optional)"
+msgstr "Модель (необов’язково)"
+
+msgid "Automatically: the first recommended model that works"
+msgstr "Автоматично: перша рекомендована модель, яка працює"
+
+msgid "%(input)s / %(output)s USD per million input / output tokens"
+msgstr "%(input)s / %(output)s USD за мільйон вхідних / вихідних токенів"

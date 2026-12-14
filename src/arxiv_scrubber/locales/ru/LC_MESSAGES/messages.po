@@ -6220,3 +6220,39 @@ msgstr "Обзор завершён: оценено %(judged)s, глубоко �
 #~ msgstr ""
 #~ "Ключи и модели задаются на странице "
 #~ "%(start_link)sПодключения%(end_link)s."
+
+msgid "What happens with each choice? %(field)s"
+msgstr "Что будет при каждом выборе? %(field)s"
+
+msgid "If you leave it empty"
+msgstr "Если оставить пустым"
+
+msgid "If you choose a model"
+msgstr "Если выбрать модель"
+
+msgid "Which roles get it"
+msgstr "Какие роли её получат"
+
+msgid "Changing it later"
+msgstr "Как изменить потом"
+
+msgid "The test tries the recommended models in order, starting with the first in the list, and uses the first one your key can actually call. A model that Google has closed for your key is skipped."
+msgstr "Проверка пробует рекомендуемые модели по порядку, начиная с первой в списке, и берёт первую, которую ваш ключ действительно может вызвать. Модель, закрытая Google для вашего ключа, пропускается."
+
+msgid "Only that model is tested. If it does not answer, the test fails and names it; no other model is tried."
+msgstr "Проверяется только эта модель. Если она не отвечает, проверка завершится ошибкой с её названием; другие модели не пробуются."
+
+msgid "The model that passed the test is used for both roles, reading and judging, but only for a role that has no model yet. A role already served by another connection keeps it."
+msgstr "Модель, прошедшая проверку, назначается обеим ролям — чтению и оцениванию, но только той роли, у которой ещё нет модели. Роль, которую уже выполняет другое подключение, остаётся за ним."
+
+msgid "You can pick another model, or move a role to this connection, on the Model roles page at any time."
+msgstr "Выбрать другую модель или перевести роль на это подключение можно в любой момент на странице «Роли моделей»."
+
+msgid "Model (optional)"
+msgstr "Модель (необязательно)"
+
+msgid "Automatically: the first recommended model that works"
+msgstr "Автоматически: первая рекомендуемая модель, которая работает"
+
+msgid "%(input)s / %(output)s USD per million input / output tokens"
+msgstr "%(input)s / %(output)s USD за миллион входных / выходных токенов"

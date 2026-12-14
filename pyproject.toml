@@ -1,6 +1,6 @@
 [project]
 name = "arxiv-scrubber"
-version = "0.1.7"
+version = "0.1.8"
 description = "A self-hosted personal arXiv research digest."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"

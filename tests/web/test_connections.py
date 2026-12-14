@@ -499,6 +499,52 @@ def test_the_gemini_key_is_counted_as_a_safety_cap(signed_in: TestClient) -> Non
     assert "daily budget as a safety cap" in text
 
 
+def test_gemini_dialog_offers_an_optional_model_with_a_notice_explaining_both_choices(signed_in: TestClient) -> None:
+    text = signed_in.get("/connections/new/gemini", headers={"HX-Request": "true"}).text
+
+    assert 'name="model"' in text and '<option value="" selected>' in text
+    for model in ("gemini-3.8-flash", "gemini-3.6-flash", "gemini-2.5-flash"):
+        assert f'<option value="{model}">' in text
+    assert 'data-field-notice="connection_model"' in text
+    assert "If you leave it empty" in text and "reading and judging" in text
+    assert 'name="model"' not in signed_in.get("/connections/new/openrouter", headers={"HX-Request": "true"}).text
+
+
+def test_gemini_chosen_model_is_tested_and_bound_to_both_roles(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    listed = [{"id": f"models/gemini-{version}-flash"} for version in ("3.8", "3.6", "2.5")]
+    _use(signed_in, _provider(models=listed))
+
+    text = _add(signed_in, "gemini", model="gemini-2.5-flash").text
+
+    assert "gemini-2.5-flash answered" in text
+    assert '<option value="gemini-2.5-flash" selected>' in text
+    connection = _connections(sessions)[0]
+    assert _bindings(sessions) == {
+        "reading": (connection.id, "gemini-2.5-flash", 0),
+        "judging": (connection.id, "gemini-2.5-flash", 0),
+    }
+
+
+def test_gemini_retest_keeps_the_chosen_model(signed_in: TestClient) -> None:
+    _use(signed_in, _provider(models=[{"id": "models/gemini-3.6-flash"}], chat=lambda _: httpx.Response(404)))
+
+    text = _add(signed_in, "gemini", model="gemini-3.6-flash").text
+
+    assert "gemini-3.6-flash is not available for this key (provider status 404)" in text
+    assert '<input type="hidden" name="model" value="gemini-3.6-flash">' in text
+
+
+def test_gemini_rejects_a_model_outside_its_candidates(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    _use(signed_in, _provider(models=[{"id": "models/gemini-3.8-flash"}]))
+
+    response = _add(signed_in, "gemini", model="gemini-9-unknown")
+
+    assert response.status_code == 422
+    assert _connections(sessions) == []
+
+
 def test_model_404_names_the_unavailable_model_and_provider_status(signed_in: TestClient) -> None:
     _use(signed_in, _provider(models=[{"id": "models/gemini-3.8-flash"}], chat=lambda _: httpx.Response(404)))
 
