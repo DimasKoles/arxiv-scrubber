@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from threading import Thread
 
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.responses import PlainTextResponse
@@ -14,7 +17,9 @@ from arxiv_scrubber.adapters.arxiv.taxonomy import fetch_taxonomy_page
 from arxiv_scrubber.adapters.embed import LazyEmbedder
 from arxiv_scrubber.adapters.store.db import make_engine, session_factory
 from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME, run_migrations
+from arxiv_scrubber.adapters.store.models import Setting
 from arxiv_scrubber.config import AppConfig, load_config
+from arxiv_scrubber.services import ask as ask_service
 from arxiv_scrubber.web import (
     ask,
     auth,
@@ -50,10 +55,35 @@ from arxiv_scrubber.web.templating import WEB_DIR
 
 SESSION_MAX_AGE = 14 * 24 * 3600
 _PUBLIC_PATHS = frozenset({"/signin", "/setup", "/language", "/healthz"})
+_LOG = logging.getLogger(__name__)
 
 
 def _is_public(path: str) -> bool:
     return path in _PUBLIC_PATHS or path.startswith("/static/")
+
+
+def _warm_ask_embedder(sessions: sessionmaker[Session], embedder: LazyEmbedder) -> None:
+    """Load the question embedder after startup when it can be used immediately."""
+    try:
+        with sessions() as session:
+            if not ask_service.has_corpus(session):
+                return
+            settings = session.get(Setting, 1)
+            embedder.use_model(settings.embedding_model if settings is not None else None)
+            _ = embedder.dim
+    except Exception:
+        _LOG.warning("embedding model warm-up failed", exc_info=True)
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    Thread(
+        target=_warm_ask_embedder,
+        args=(app.state.session_factory, app.state.ask_embedder),
+        name="embedding-warmup",
+        daemon=True,
+    ).start()
+    yield
 
 
 def create_app(config: AppConfig, *, session_factory: sessionmaker[Session] | None = None) -> FastAPI:  # noqa: A002
@@ -69,6 +99,7 @@ def create_app(config: AppConfig, *, session_factory: sessionmaker[Session] | No
         redoc_url=None,
         openapi_url=None,
         dependencies=[Depends(csrf_protect)],
+        lifespan=_lifespan,
     )
     app.state.config = config
     app.state.session_factory = session_factory

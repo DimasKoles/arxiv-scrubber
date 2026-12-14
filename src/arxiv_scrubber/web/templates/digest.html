@@ -15,10 +15,34 @@
 {% include "digest_status.html" %}
 {% if restored_from_search %}{{ banner("info", _("This day was restored from arXiv search and may differ slightly from the original listing.")) }}{% endif %}
 {% if budget_reached %}{{ banner("warning", _("Budget reached; some papers were not deep-analysed.")) }}{% endif %}
-{% if state == "ready" and entries %}
-  {{ paper_groups(entries, csrf_token) }}
-{% elif state == "ready" %}
-  {{ empty_state(_("Your screened papers and their relevance will appear here after this announcement is processed.")) }}
+{% if state == "ready" %}
+  <form class="digest-controls" method="get">
+    <label>{{ _("Sort") }}
+      <select name="sort">
+        <option value="default"{% if sort == "default" %} selected{% endif %}>{{ _("Default order") }}</option>
+        <option value="topic"{% if sort == "topic" %} selected{% endif %}>{{ _("Topic score") }}</option>
+        <option value="method"{% if sort == "method" %} selected{% endif %}>{{ _("Method score") }}</option>
+        <option value="newest"{% if sort == "newest" %} selected{% endif %}>{{ _("Newest version") }}</option>
+      </select>
+    </label>
+    <label>{{ _("Verdict for analysed papers") }}
+      <select name="verdict">
+        <option value="any"{% if verdict == "any" %} selected{% endif %}>{{ _("Any") }}</option>
+        <option value="supports"{% if verdict == "supports" %} selected{% endif %}>{{ _("Supports") }}</option>
+        <option value="contradicts"{% if verdict == "contradicts" %} selected{% endif %}>{{ _("Contradicts") }}</option>
+        <option value="extends"{% if verdict == "extends" %} selected{% endif %}>{{ _("Extends") }}</option>
+        <option value="without_verdict"{% if verdict == "without_verdict" %} selected{% endif %}>{{ _("Without verdict") }}</option>
+      </select>
+    </label>
+    {% if show_below %}<input type="hidden" name="show_below" value="1">{% endif %}
+    <button type="submit">{{ _("Apply") }}</button>
+  </form>
+  {% if entries %}
+    {% if show_precision_hint %}<p class="digest-feedback-note" role="note">{{ _("Mark a few papers to make this digest more accurate") }}</p>{% endif %}
+    {{ paper_groups(entries, below_threshold_entries, announce_date, query_string, show_below, csrf_token) }}
+  {% else %}
+    {{ empty_state(_("Your screened papers and their relevance will appear here after this announcement is processed.")) }}
+  {% endif %}
 {% endif %}
 </section>
 {% endblock %}

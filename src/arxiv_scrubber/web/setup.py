@@ -16,7 +16,7 @@ from arxiv_scrubber.adapters.store.db import utcnow_iso
 from arxiv_scrubber.adapters.store.models import ProfileCategory, Researcher, Setting
 from arxiv_scrubber.domain.errors import ProfileInvalid
 from arxiv_scrubber.domain.profile import validate_profile
-from arxiv_scrubber.i18n import is_supported
+from arxiv_scrubber.i18n import is_supported, negotiate
 from arxiv_scrubber.web.auth import password_hasher, start_session
 from arxiv_scrubber.web.deps import get_session, is_local_development_request, is_local_host
 from arxiv_scrubber.web.messages import render_message
@@ -115,11 +115,23 @@ def setup(
         )
     now = utcnow_iso()
     cookie_language = request.cookies.get("lang")
+    interface_language = negotiate(None, cookie_language, request.headers.get("accept-language"))
+    # A non-English browser locale is already the visible interface during setup.
+    # Save it so the worker, which has no request headers, asks the model for the
+    # same language. Keep an English browser fallback unset so later browser
+    # locale negotiation can still choose a visitor's preferred non-English UI.
+    saved_language = (
+        cookie_language
+        if is_supported(cookie_language)
+        else interface_language
+        if interface_language in {"ru", "uk"}
+        else None
+    )
     researcher = Researcher(
         id=1,
         username=username.strip(),
         password_hash=_password_hash(password, local_development=local_development),
-        ui_language=cookie_language if is_supported(cookie_language) else None,
+        ui_language=saved_language,
         created_at=now,
     )
     session.add(researcher)
@@ -127,7 +139,7 @@ def setup(
     session.execute(
         insert(Setting).values(
             id=1,
-            explanations_follow_ui=int(cookie_language in {"ru", "uk"}),
+            explanations_follow_ui=int(saved_language in {"ru", "uk"}),
             updated_at=now,
         )
     )

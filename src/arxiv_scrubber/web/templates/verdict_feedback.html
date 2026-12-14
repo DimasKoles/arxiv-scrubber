@@ -1,4 +1,4 @@
 {% from "components/feedback_buttons.html" import feedback_buttons %}
 {{ feedback_buttons("verdict-" ~ verdict_id, "/verdicts/" ~ verdict_id,
-                    (("agree", _("Agree")), ("disagree", _("Disagree"))), mark, csrf_token) }}
+                    (("agree", _("Agree")), ("disagree", _("Disagree"))), mark, csrf_token, _("Is this verdict correct?")) }}
 {% if error is defined %}<p class="error-text">{{ error }}</p>{% endif %}

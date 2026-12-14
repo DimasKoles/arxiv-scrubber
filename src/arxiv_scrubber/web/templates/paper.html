@@ -5,6 +5,7 @@
 {% from "components/analysis_failure.html" import failure_text %}
 {% from "components/verdict_card.html" import verdict_card %}
 {% from "components/feedback_buttons.html" import feedback_buttons %}
+{% from "components/score.html" import score %}
 {% block title %}{{ paper.title | math_text }} · {{ "arxiv_scrubber" }}{% endblock %}
 {% block content %}
 <section class="page page-paper">
@@ -15,11 +16,12 @@
   <span><a href="https://arxiv.org/abs/{{ paper.arxiv_id }}" rel="noopener noreferrer">{% trans id=paper.arxiv_id, version=paper.version %}arXiv:{{ id }}v{{ version }}{% endtrans %}</a> · <a href="https://arxiv.org/pdf/{{ paper.arxiv_id }}v{{ paper.version }}" rel="noopener noreferrer">{{ _("pdf") }}</a></span>
   {% if paper.announcement_date %}<time datetime="{{ paper.announcement_date.isoformat() }}">{{ paper.announcement_date|format_date }}</time>{% endif %}
 </div>
-{% if paper.relevance or paper.score is not none %}<div class="paper-relevance">{% if paper.relevance %}{{ status_badge(paper.relevance) }}{% endif %}{% if paper.score is not none %}<span class="score">{% trans score=paper.score %}score {{ score }}/100{% endtrans %}</span>{% endif %}</div>{% endif %}
+{% if paper.relevance or paper.score is not none %}<div class="paper-relevance">{% if paper.relevance %}{{ status_badge(paper.relevance) }}{% endif %}{{ score(paper.topic_score, paper.method_score, paper.score) }}</div>{% endif %}
 {% if paper.reason %}<section class="paper-reason" aria-labelledby="paper-reason-heading"><h2 id="paper-reason-heading">{{ _("Why this may matter") }}</h2><p>{{ paper.reason | math_text }}</p></section>{% endif %}
+{% if paper.below_threshold_reason %}<p class="below-threshold-reason">{% include "components/below_threshold_reason.html" %}</p>{% endif %}
 {% if paper.full_text_read %}{{ status_badge("Full text read") }}{% endif %}
 {% if paper.abstract %}<details class="paper-abstract"><summary>{{ _("Abstract") }}</summary><p>{{ paper.abstract | math_text }}</p></details>{% endif %}
-{% if paper.screening_id %}{{ feedback_buttons("screening-" ~ paper.screening_id, "/screenings/" ~ paper.screening_id, (("relevant", _("Relevant")), ("not_relevant", _("Not relevant"))), paper.mark, csrf_token) }}{% endif %}
+{% if paper.screening_id %}{{ feedback_buttons("screening-" ~ paper.screening_id, "/screenings/" ~ paper.screening_id, (("relevant", _("Relevant")), ("not_relevant", _("Not relevant"))), paper.mark, csrf_token, _("Is this paper relevant to you?")) }}{% endif %}
 {% include "analysis_status.html" with context %}
 {% if paper.screening_status == "screened_only_budget" %}
   {{ banner("info", _("Screened only — budget reached")) }}
@@ -38,6 +40,7 @@
   </form>
 {% endif %}
 {% if verdicts %}
+  <h2>{{ _("Verdicts on your claims") }}</h2>
   <div class="verdict-list">{% for verdict in verdicts %}{{ verdict_card(verdict, csrf_token) }}{% endfor %}</div>
 {% elif paper.screening_status == "analysed" %}
   {{ empty_state(_("This paper does not touch any of your claims")) }}

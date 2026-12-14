@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from arxiv_scrubber.adapters.store.models import Paper, Screening, Search
 from arxiv_scrubber.domain.errors import InvalidPeriod, PeriodTooLong, SearchInvalid
+from arxiv_scrubber.domain.relevance import Relation, below_threshold_reason
 from arxiv_scrubber.services.ranking import shown_relevance
 from arxiv_scrubber.services.search import start_search
 from arxiv_scrubber.web.deps import get_session, require_researcher
@@ -36,6 +37,7 @@ class SearchEntry:
     status: str | None
     screening_id: int
     group: str
+    below_threshold_reason: str | None = None
     topic_score: int | None = None
     method_score: int | None = None
     mark: str | None = None
@@ -48,6 +50,18 @@ def _parse_date(value: str) -> date | None:
         return date.fromisoformat(value)
     except ValueError:
         return None
+
+
+def _below_threshold_reason(screening: Screening) -> str | None:
+    if screening.grp != "none" or screening.relation is None:
+        return None
+    reason = below_threshold_reason(
+        Relation(screening.relation),
+        screening.topic_score or 0,
+        screening.method_score or 0,
+        method_category=False,
+    )
+    return reason.value if reason is not None else None
 
 
 def _form_page(
@@ -140,6 +154,7 @@ def _entries(session: Session, search_id: int) -> list[SearchEntry]:
             status="budget reached" if screening.status == "ranked_only_budget" else None,
             screening_id=screening.id,
             group=group_of(screening.grp),
+            below_threshold_reason=_below_threshold_reason(screening),
             topic_score=screening.topic_score,
             method_score=screening.method_score,
             revised_version=screening.paper_version if paper.id in replaced else None,

@@ -37,6 +37,7 @@ def test_every_component_macro_exists_and_escapes_untrusted_text() -> None:
         quote=PAYLOAD,
         explanation=PAYLOAD,
         paper_version=2,
+        claim_number=1,
         stale_reason=PAYLOAD,
         mark=None,
     )
@@ -54,7 +55,7 @@ def test_every_component_macro_exists_and_escapes_untrusted_text() -> None:
         {% from "components/layout.html" import top_nav %}
         {{ banner("error", payload) }}{{ form_field("name", payload, payload, payload) }}
         {{ paper_entry(entry, "tok") }}{{ status_badge(payload) }}{{ verdict_card(verdict, "tok") }}
-        {{ feedback_buttons("x", "/x/1", (("a", payload),), "a", "tok") }}
+        {{ feedback_buttons("x", "/x/1", (("a", payload),), "a", "tok", payload) }}
         {{ proposal_list([proposal], "/confirm", "tok") }}
         {% call polling_fragment("job", "/job", true) %}{{ payload }}{% endcall %}
         {{ empty_state(payload, payload, "/go") }}{{ top_nav("tok") }}
@@ -96,6 +97,14 @@ def test_top_nav_has_a_home_link_and_marks_the_current_page_without_colour_alone
     assert '[aria-current="page"]' in (WEB_DIR / "static" / "app.css").read_text(encoding="utf-8")
 
 
+def test_feedback_selected_state_uses_a_filled_button_and_checkmark() -> None:
+    css = (WEB_DIR / "static" / "app.css").read_text(encoding="utf-8")
+
+    assert ".feedback-choice.is-selected" in css
+    assert "background: var(--color-primary)" in css
+    assert "color: var(--color-on-primary)" in css
+
+
 def test_top_nav_has_an_accessible_menu_button_for_the_scripted_mobile_menu() -> None:
     html = _nav()
 
@@ -126,6 +135,27 @@ def _compiled(language: str) -> Translations:
     write_mo(buffer, catalog)
     buffer.seek(0)
     return Translations(buffer)
+
+
+@pytest.mark.parametrize(
+    ("language", "group_label", "feedback_label"),
+    [
+        ("en", "Below profile threshold (2)", "Not relevant"),
+        ("ru", "Ниже порога профиля (2)", "Не релевантно"),
+        ("uk", "Нижче порогу профілю (2)", "Нерелевантно"),
+    ],
+)
+def test_digest_below_threshold_group_label_differs_from_feedback(
+    language: str, group_label: str, feedback_label: str
+) -> None:
+    translations = _compiled(language)
+
+    group = translations.gettext("Below profile threshold (%(count)s)") % {"count": 2}
+    feedback = translations.gettext("Not relevant")
+
+    assert group == group_label
+    assert feedback == feedback_label
+    assert group != feedback
 
 
 @pytest.mark.parametrize(

@@ -114,16 +114,20 @@ PRESETS: dict[str, Preset] = {
             key_page_url="https://aistudio.google.com/apikey",
             steps_key="connection.steps.gemini",
             price_source="table",
-            reading_model="gemini-2.5-flash",
+            # Google closed gemini-2.5-flash to new keys (404); it stays priced for connections already bound to it.
+            reading_model="gemini-3.8-flash",
             reading_evaluated=False,
-            judging_model="gemini-2.5-flash",
+            judging_model="gemini-3.8-flash",
             judging_evaluated=False,
             data_policy_key="connection.policy.gemini",
             limits_key="connection.limits.gemini",
+            # 3.8 and 3.6 Flash are listed at their 2027-01-01 price (twice the December rate): a cap may overcount.
             prices={
                 "gemini-2.5-flash": _per_million("0.30", "2.50"),
+                "gemini-3.6-flash": _per_million("1.50", "7.50"),
+                "gemini-3.8-flash": _per_million("1.50", "7.50"),
             },
-            prices_date="2026-11-30",
+            prices_date="2026-12-14",
         ),
         Preset(
             key="codex_chatgpt",

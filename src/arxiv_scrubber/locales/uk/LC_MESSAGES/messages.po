@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  arxiv-scrubber\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-12 21:22+0000\n"
+"POT-Creation-Date: 2026-12-14 08:07+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: uk\n"
@@ -138,11 +138,11 @@ msgstr ""
 "Список категорій для застосування відсутній або некоректний. Почніть "
 "оновлення знову."
 
-#: src/arxiv_scrubber/web/claims.py:54
+#: src/arxiv_scrubber/web/claims.py:58
 msgid "Research claim saved"
 msgstr "Твердження збережено"
 
-#: src/arxiv_scrubber/web/claims.py:129
+#: src/arxiv_scrubber/web/claims.py:149
 #, python-format
 msgid "Research claim deleted; %(count)s verdict became out of date."
 msgid_plural "Research claim deleted; %(count)s verdicts became out of date."
@@ -150,7 +150,7 @@ msgstr[0] "Твердження видалено; %(count)s вердикт за�
 msgstr[1] "Твердження видалено; %(count)s вердикти застаріли."
 msgstr[2] "Твердження видалено; %(count)s вердиктів застаріли."
 
-#: src/arxiv_scrubber/web/claims.py:135
+#: src/arxiv_scrubber/web/claims.py:155
 #, python-format
 msgid "Research claim saved; %(count)s verdict became out of date."
 msgid_plural "Research claim saved; %(count)s verdicts became out of date."
@@ -244,15 +244,15 @@ msgstr[0] "Додано %(count)s твердження"
 msgstr[1] "Додано %(count)s твердження"
 msgstr[2] "Додано %(count)s тверджень"
 
-#: src/arxiv_scrubber/web/feedback.py:70 src/arxiv_scrubber/web/feedback.py:107
+#: src/arxiv_scrubber/web/feedback.py:85 src/arxiv_scrubber/web/feedback.py:122
 msgid "mark not valid"
 msgstr "недійсна позначка"
 
-#: src/arxiv_scrubber/web/feedback.py:147
+#: src/arxiv_scrubber/web/feedback.py:162
 msgid "identifier not valid"
 msgstr "недійсний ідентифікатор"
 
-#: src/arxiv_scrubber/web/feedback.py:150
+#: src/arxiv_scrubber/web/feedback.py:165
 msgid "Missed paper reported"
 msgstr "Про пропущену статтю повідомлено"
 
@@ -639,7 +639,7 @@ msgstr "Категорію %(code)s додано до списку. Познач
 msgid "Category %(code)s removed from the list."
 msgstr "Категорію %(code)s вилучено зі списку."
 
-#: src/arxiv_scrubber/web/review.py:135 src/arxiv_scrubber/web/search.py:88
+#: src/arxiv_scrubber/web/review.py:135 src/arxiv_scrubber/web/search.py:102
 msgid "Enter a date in YYYY-MM-DD format."
 msgstr "Введіть дату у форматі РРРР-ММ-ДД."
 
@@ -843,6 +843,7 @@ msgid "All claims"
 msgstr "Усі твердження"
 
 #: src/arxiv_scrubber/web/templates/analytics_body.html:33
+#: src/arxiv_scrubber/web/templates/digest.html:38
 msgid "Apply"
 msgstr "Застосувати"
 
@@ -927,17 +928,23 @@ msgstr ""
 "днями анонсів"
 
 #: src/arxiv_scrubber/web/templates/analytics_body.html:70
+#: src/arxiv_scrubber/web/templates/claims.html:5
 #: src/arxiv_scrubber/web/templates/components/counters.html:11
+#: src/arxiv_scrubber/web/templates/digest.html:31
 msgid "Supports"
 msgstr "Підтверджує"
 
 #: src/arxiv_scrubber/web/templates/analytics_body.html:70
+#: src/arxiv_scrubber/web/templates/claims.html:5
 #: src/arxiv_scrubber/web/templates/components/counters.html:12
+#: src/arxiv_scrubber/web/templates/digest.html:32
 msgid "Contradicts"
 msgstr "Суперечить"
 
 #: src/arxiv_scrubber/web/templates/analytics_body.html:70
+#: src/arxiv_scrubber/web/templates/claims.html:5
 #: src/arxiv_scrubber/web/templates/components/counters.html:13
+#: src/arxiv_scrubber/web/templates/digest.html:33
 msgid "Extends"
 msgstr "Розширює"
 
@@ -1051,7 +1058,7 @@ msgstr[1] "Розглянуто %(count)s збережені статті."
 msgstr[2] "Розглянуто %(count)s збережених статей."
 
 #: src/arxiv_scrubber/web/templates/ask_result.html:24
-#: src/arxiv_scrubber/web/templates/components/paper_entry.html:17
+#: src/arxiv_scrubber/web/templates/components/paper_entry.html:18
 #: src/arxiv_scrubber/web/templates/review/entry.html:11
 #: src/arxiv_scrubber/web/templates/review/result.html:18
 #, python-format
@@ -1112,40 +1119,44 @@ msgstr "Назад до профілю"
 msgid "Close"
 msgstr "Закрити"
 
-#: src/arxiv_scrubber/web/templates/claims.html:5
+#: src/arxiv_scrubber/web/templates/claims.html:6
 msgid "Research claims — arxiv_scrubber"
 msgstr "Твердження — arxiv_scrubber"
 
-#: src/arxiv_scrubber/web/templates/claims.html:8
+#: src/arxiv_scrubber/web/templates/claims.html:9
 #: src/arxiv_scrubber/web/templates/components/onboarding_steps.html:7
 msgid "Research claims"
 msgstr "Твердження"
 
-#: src/arxiv_scrubber/web/templates/claims.html:14
+#: src/arxiv_scrubber/web/templates/claims.html:15
 #, python-format
 msgid "Claim %(id)s"
 msgstr "Твердження %(id)s"
 
-#: src/arxiv_scrubber/web/templates/claims.html:15
+#: src/arxiv_scrubber/web/templates/claims.html:16
 #, python-format
 msgid "Source: %(source)s %(ref)s"
 msgstr "Джерело: %(source)s %(ref)s"
 
-#: src/arxiv_scrubber/web/templates/claims.html:15
+#: src/arxiv_scrubber/web/templates/claims.html:16
 #, python-format
 msgid "Source: %(source)s"
 msgstr "Джерело: %(source)s"
 
-#: src/arxiv_scrubber/web/templates/claims.html:16
+#: src/arxiv_scrubber/web/templates/claims.html:17
+msgid "Verdict papers"
+msgstr "Статті з вердиктами"
+
+#: src/arxiv_scrubber/web/templates/claims.html:26
 msgid "Save changes"
 msgstr "Зберегти зміни"
 
-#: src/arxiv_scrubber/web/templates/claims.html:20
+#: src/arxiv_scrubber/web/templates/claims.html:30
 #: src/arxiv_scrubber/web/templates/connections/_list.html:10
 msgid "Delete"
 msgstr "Видалити"
 
-#: src/arxiv_scrubber/web/templates/claims.html:26
+#: src/arxiv_scrubber/web/templates/claims.html:36
 msgid ""
 "A research claim is a concise statement you want new papers to support, "
 "contradict or extend."
@@ -1153,7 +1164,7 @@ msgstr ""
 "Дослідницьке твердження — стислий вислів, який нові статті можуть "
 "підтвердити, спростувати або розвинути."
 
-#: src/arxiv_scrubber/web/templates/claims.html:27
+#: src/arxiv_scrubber/web/templates/claims.html:37
 msgid ""
 "For example: Dark energy evolves over time. Or: This method improves "
 "calibration accuracy."
@@ -1161,7 +1172,7 @@ msgstr ""
 "Наприклад: темна енергія змінюється з часом. Або: цей метод підвищує "
 "точність калібрування."
 
-#: src/arxiv_scrubber/web/templates/claims.html:28
+#: src/arxiv_scrubber/web/templates/claims.html:38
 msgid ""
 "Add one below, import claims from your arXiv papers, or extract them from"
 " a draft PDF."
@@ -1169,19 +1180,19 @@ msgstr ""
 "Додайте твердження нижче, імпортуйте його зі своїх статей arXiv або "
 "витягніть із чернетки PDF."
 
-#: src/arxiv_scrubber/web/templates/claims.html:29
+#: src/arxiv_scrubber/web/templates/claims.html:39
 msgid "From my arXiv papers"
 msgstr "Імпорт із моїх статей на arXiv"
 
-#: src/arxiv_scrubber/web/templates/claims.html:29
+#: src/arxiv_scrubber/web/templates/claims.html:39
 msgid "From a draft PDF"
 msgstr "З чернетки PDF"
 
-#: src/arxiv_scrubber/web/templates/claims.html:34
+#: src/arxiv_scrubber/web/templates/claims.html:44
 msgid "New claim"
 msgstr "Нове твердження"
 
-#: src/arxiv_scrubber/web/templates/claims.html:37
+#: src/arxiv_scrubber/web/templates/claims.html:47
 #: src/arxiv_scrubber/web/templates/drafts_status.html:45
 #: src/arxiv_scrubber/web/templates/imports_status.html:48
 msgid ""
@@ -1191,11 +1202,11 @@ msgstr ""
 "Я розумію, що тексти тверджень надсилаються зовнішньому постачальнику "
 "мовної моделі під час глибокого аналізу."
 
-#: src/arxiv_scrubber/web/templates/claims.html:39
+#: src/arxiv_scrubber/web/templates/claims.html:49
 msgid "Add claim"
 msgstr "Додати твердження"
 
-#: src/arxiv_scrubber/web/templates/claims.html:41
+#: src/arxiv_scrubber/web/templates/claims.html:51
 #, python-format
 msgid ""
 "%(start_link)sStart your initial review%(end_link)s when you are ready, "
@@ -1282,6 +1293,7 @@ msgstr "Додатково"
 #: src/arxiv_scrubber/web/templates/connections/_list.html:13
 #: src/arxiv_scrubber/web/templates/connections_roles.html:3
 #: src/arxiv_scrubber/web/templates/connections_roles.html:6
+#: src/arxiv_scrubber/web/templates/settings.html:25
 msgid "Model roles"
 msgstr "Ролі моделей"
 
@@ -1340,7 +1352,7 @@ msgstr "Використовувати модель для оцінювання"
 
 #: src/arxiv_scrubber/web/templates/connections_roles.html:43
 #: src/arxiv_scrubber/web/templates/profile.html:70
-#: src/arxiv_scrubber/web/templates/settings.html:18
+#: src/arxiv_scrubber/web/templates/settings.html:17
 msgid "Save"
 msgstr "Зберегти"
 
@@ -1411,13 +1423,55 @@ msgstr ""
 msgid "Budget reached; some papers were not deep-analysed."
 msgstr "Бюджет вичерпано; частину статей не проаналізовано глибоко."
 
-#: src/arxiv_scrubber/web/templates/digest.html:21
+#: src/arxiv_scrubber/web/templates/digest.html:20
+msgid "Sort"
+msgstr "Сортування"
+
+#: src/arxiv_scrubber/web/templates/digest.html:22
+msgid "Default order"
+msgstr "Порядок за замовчуванням"
+
+#: src/arxiv_scrubber/web/templates/digest.html:23
+msgid "Topic score"
+msgstr "Оцінка теми"
+
+#: src/arxiv_scrubber/web/templates/digest.html:24
+msgid "Method score"
+msgstr "Оцінка методу"
+
+#: src/arxiv_scrubber/web/templates/digest.html:25
+msgid "Newest version"
+msgstr "Найновіша версія"
+
+#: src/arxiv_scrubber/web/templates/digest.html:28
+msgid "Verdict for analysed papers"
+msgstr "Вердикт для проаналізованих статей"
+
+#: src/arxiv_scrubber/web/templates/digest.html:30
+msgid "Any"
+msgstr "Будь-який"
+
+#: src/arxiv_scrubber/web/templates/digest.html:34
+msgid "Without verdict"
+msgstr "Без вердикту"
+
+#: src/arxiv_scrubber/web/templates/digest.html:41
+msgid "Mark a few papers to make this digest more accurate"
+msgstr "Позначте кілька статей — так добірка стане точнішою"
+
+#: src/arxiv_scrubber/web/templates/digest.html:44
 msgid ""
 "Your screened papers and their relevance will appear here after this "
 "announcement is processed."
 msgstr ""
 "Відібрані статті та їхня релевантність з’являться тут після обробки "
 "оголошення."
+
+#: src/arxiv_scrubber/web/templates/components/paper_groups.html:12
+#: src/arxiv_scrubber/web/templates/components/paper_groups.html:16
+#: src/arxiv_scrubber/web/templates/digest_below_threshold.html:2
+msgid "Nothing in this group"
+msgstr "У цій групі нічого немає"
 
 #: src/arxiv_scrubber/web/templates/digest_status.html:6
 msgid ""
@@ -1584,20 +1638,27 @@ msgstr "Для цієї чернетки не залишилося запроп�
 msgid "Status: %(status)s"
 msgstr "Стан: %(status)s"
 
-#: src/arxiv_scrubber/web/templates/components/paper_entry.html:26
+#: src/arxiv_scrubber/web/templates/components/paper_entry.html:28
 #: src/arxiv_scrubber/web/templates/entry_feedback.html:3
-#: src/arxiv_scrubber/web/templates/paper.html:22
+#: src/arxiv_scrubber/web/templates/paper.html:24
 #: src/arxiv_scrubber/web/templates/review/entry.html:15
 msgid "Relevant"
 msgstr "Релевантно"
 
-#: src/arxiv_scrubber/web/templates/components/paper_entry.html:26
+#: src/arxiv_scrubber/web/templates/components/paper_entry.html:28
 #: src/arxiv_scrubber/web/templates/components/status_badge.html:27
 #: src/arxiv_scrubber/web/templates/entry_feedback.html:3
-#: src/arxiv_scrubber/web/templates/paper.html:22
+#: src/arxiv_scrubber/web/templates/paper.html:24
 #: src/arxiv_scrubber/web/templates/review/entry.html:15
 msgid "Not relevant"
 msgstr "Нерелевантно"
+
+#: src/arxiv_scrubber/web/templates/components/paper_entry.html:28
+#: src/arxiv_scrubber/web/templates/entry_feedback.html:3
+#: src/arxiv_scrubber/web/templates/paper.html:24
+#: src/arxiv_scrubber/web/templates/review/entry.html:15
+msgid "Is this paper relevant to you?"
+msgstr "Ця стаття вам підходить?"
 
 #: src/arxiv_scrubber/web/templates/feedback.html:5
 msgid "Ranking quality · arxiv_scrubber"
@@ -1621,6 +1682,23 @@ msgstr "Точність у топ-10:"
 msgid "no data yet"
 msgstr "даних ще немає"
 
+#: src/arxiv_scrubber/web/templates/feedback.html:10
+#, python-format
+msgid ""
+"Make one top-10 relevance mark in the <a "
+"href=\"/digest/%(digest_date)s\">latest digest</a> to see the first "
+"value."
+msgstr ""
+"Зробіть одну позначку релевантності серед топ-10 у <a "
+"href=\"/digest/%(digest_date)s\">останньому дайджесті</a>, щоб побачити "
+"перше значення."
+
+#: src/arxiv_scrubber/web/templates/feedback.html:10
+msgid "Make one top-10 relevance mark in a digest to see the first value."
+msgstr ""
+"Зробіть одну позначку релевантності серед топ-10 у дайджесті, щоб "
+"побачити перше значення."
+
 #: src/arxiv_scrubber/web/templates/feedback.html:11
 #, python-format
 msgid ""
@@ -1635,6 +1713,23 @@ msgstr ""
 #: src/arxiv_scrubber/web/templates/feedback.html:12
 msgid "Agreement with verdicts:"
 msgstr "Згода з вердиктами:"
+
+#: src/arxiv_scrubber/web/templates/feedback.html:12
+#, python-format
+msgid ""
+"Make one verdict mark on the <a "
+"href=\"/papers/%(paper_id)s#verdict-%(verdict_id)s\">paper page</a> to "
+"see the first value."
+msgstr ""
+"Зробіть одну позначку згоди з вердиктом на <a "
+"href=\"/papers/%(paper_id)s#verdict-%(verdict_id)s\">сторінці статті</a>,"
+" щоб побачити перше значення."
+
+#: src/arxiv_scrubber/web/templates/feedback.html:12
+msgid "Make one verdict mark on a paper page to see the first value."
+msgstr ""
+"Зробіть одну позначку згоди з вердиктом на сторінці статті, щоб побачити "
+"перше значення."
 
 #: src/arxiv_scrubber/web/templates/feedback.html:13
 #, python-format
@@ -1674,7 +1769,7 @@ msgstr "Надіслати"
 msgid "Marks"
 msgstr "Позначки"
 
-#: src/arxiv_scrubber/web/templates/components/feedback_buttons.html:15
+#: src/arxiv_scrubber/web/templates/components/feedback_buttons.html:16
 #: src/arxiv_scrubber/web/templates/feedback.html:34
 msgid "Undo"
 msgstr "Скасувати"
@@ -1899,6 +1994,10 @@ msgid "Contradictions"
 msgstr "Суперечностей"
 
 #: src/arxiv_scrubber/web/templates/overview.html:28
+msgid "No analysed paper contradicts your claims yet."
+msgstr "Жодна проаналізована стаття ще не суперечить вашим твердженням."
+
+#: src/arxiv_scrubber/web/templates/overview.html:28
 msgid "Extensions"
 msgstr "Розширень"
 
@@ -1989,7 +2088,6 @@ msgstr "Усі в дайджесті"
 msgid "No directly related papers yet."
 msgstr "Прямо пов’язаних статей поки немає."
 
-#: src/arxiv_scrubber/web/templates/components/paper_entry.html:11
 #: src/arxiv_scrubber/web/templates/overview_list.html:14
 #, python-format
 msgid "Topic %(topic)s/100 · Method %(method)s/100"
@@ -2003,61 +2101,60 @@ msgstr "Твердження:"
 msgid "Nothing in this list."
 msgstr "У цьому списку нічого немає."
 
-#: src/arxiv_scrubber/web/templates/paper.html:13
+#: src/arxiv_scrubber/web/templates/paper.html:14
 msgid "Paper details"
 msgstr "Відомості про статтю"
 
-#: src/arxiv_scrubber/web/templates/paper.html:15
+#: src/arxiv_scrubber/web/templates/paper.html:16
 #, python-format
 msgid "arXiv:%(id)sv%(version)s"
 msgstr "arXiv:%(id)sv%(version)s"
 
-#: src/arxiv_scrubber/web/templates/paper.html:15
+#: src/arxiv_scrubber/web/templates/paper.html:16
 msgid "pdf"
 msgstr "pdf"
 
-#: src/arxiv_scrubber/web/templates/paper.html:18
-#, python-format
-msgid "score %(score)s/100"
-msgstr "оцінка %(score)s/100"
-
-#: src/arxiv_scrubber/web/templates/paper.html:19
+#: src/arxiv_scrubber/web/templates/paper.html:20
 msgid "Why this may matter"
 msgstr "Чому це важливо"
 
-#: src/arxiv_scrubber/web/templates/paper.html:21
+#: src/arxiv_scrubber/web/templates/paper.html:23
 msgid "Abstract"
 msgstr "Анотація"
 
-#: src/arxiv_scrubber/web/templates/paper.html:25
+#: src/arxiv_scrubber/web/templates/paper.html:27
 msgid "Screened only — budget reached"
 msgstr "Лише скринінг — бюджет вичерпано"
 
-#: src/arxiv_scrubber/web/templates/paper.html:27
+#: src/arxiv_scrubber/web/templates/paper.html:29
 msgid "Screened only — ranked only due to budget reached"
 msgstr "Лише скринінг — лише ранжування через вичерпаний бюджет"
 
-#: src/arxiv_scrubber/web/templates/paper.html:29
+#: src/arxiv_scrubber/web/templates/paper.html:31
 msgid "Screened only"
 msgstr "Лише скринінг"
 
-#: src/arxiv_scrubber/web/templates/paper.html:31
+#: src/arxiv_scrubber/web/templates/paper.html:33
 msgid "Analysis could not be completed"
 msgstr "Не вдалося завершити аналіз"
 
-#: src/arxiv_scrubber/web/templates/paper.html:37
+#: src/arxiv_scrubber/web/templates/paper.html:39
 msgid "Try again"
 msgstr "Спробувати ще раз"
 
-#: src/arxiv_scrubber/web/templates/paper.html:37
+#: src/arxiv_scrubber/web/templates/paper.html:39
 msgid "Analyse now"
 msgstr "Проаналізувати зараз"
 
-#: src/arxiv_scrubber/web/templates/paper.html:37
+#: src/arxiv_scrubber/web/templates/paper.html:39
 msgid "Analyse again"
 msgstr "Проаналізувати ще раз"
 
 #: src/arxiv_scrubber/web/templates/paper.html:43
+msgid "Verdicts on your claims"
+msgstr "Вердикти щодо ваших тверджень"
+
+#: src/arxiv_scrubber/web/templates/paper.html:46
 msgid "This paper does not touch any of your claims"
 msgstr "Ця стаття не стосується жодного з ваших тверджень"
 
@@ -2293,7 +2390,7 @@ msgstr "Пошук: %(start)s..%(end)s"
 msgid "Budget reached; remaining papers are ranked only."
 msgstr "Бюджет вичерпано; решту статей лише ранжовано."
 
-#: src/arxiv_scrubber/web/templates/search_result.html:14
+#: src/arxiv_scrubber/web/templates/search_result.html:15
 msgid "No papers in the subscribed categories in this period"
 msgstr "За цей період у категоріях, на які ви підписані, статей немає"
 
@@ -2340,38 +2437,68 @@ msgstr[2] "Безкоштовно: %(count)s запитів сьогодні."
 msgid "today %(spent)s of %(budget)s USD"
 msgstr "сьогодні %(spent)s із %(budget)s USD"
 
-#: src/arxiv_scrubber/web/templates/settings.html:7
-#, python-format
-msgid "Keys and models are set on the %(start_link)sConnections%(end_link)s page."
-msgstr ""
-"Ключі та моделі задаються на сторінці "
-"%(start_link)s«Підключення»%(end_link)s."
-
-#: src/arxiv_scrubber/web/templates/settings.html:10
+#: src/arxiv_scrubber/web/templates/settings.html:9
 msgid "Budget"
 msgstr "Бюджет"
 
-#: src/arxiv_scrubber/web/templates/settings.html:11
+#: src/arxiv_scrubber/web/templates/settings.html:10
 msgid "Daily budget (USD)"
 msgstr "Денний бюджет (USD)"
 
-#: src/arxiv_scrubber/web/templates/settings.html:12
+#: src/arxiv_scrubber/web/templates/settings.html:11
 msgid "Question limit (USD)"
 msgstr "Ліміт на питання (USD)"
 
-#: src/arxiv_scrubber/web/templates/settings.html:13
+#: src/arxiv_scrubber/web/templates/settings.html:12
 #, python-format
 msgid "Paper questions today: %(spent)s of %(limit)s USD"
 msgstr "Питання щодо статей сьогодні: %(spent)s із %(limit)s USD"
 
 #: src/arxiv_scrubber/web/templates/components/layout.html:6
-#: src/arxiv_scrubber/web/templates/settings.html:15
+#: src/arxiv_scrubber/web/templates/settings.html:14
 msgid "Language"
 msgstr "Мова"
 
-#: src/arxiv_scrubber/web/templates/settings.html:16
+#: src/arxiv_scrubber/web/templates/settings.html:15
 msgid "Write explanations in my language"
 msgstr "Писати пояснення моєю мовою"
+
+#: src/arxiv_scrubber/web/templates/settings.html:20
+msgid "Other settings"
+msgstr "Інші налаштування"
+
+#: src/arxiv_scrubber/web/templates/components/layout.html:35
+#: src/arxiv_scrubber/web/templates/settings.html:22
+#: src/arxiv_scrubber/web/templates/setup.html:10
+msgid "Profile"
+msgstr "Профіль"
+
+#: src/arxiv_scrubber/web/templates/settings.html:22
+msgid "Interests, categories, and ranking settings."
+msgstr "Інтереси, категорії та налаштування ранжування."
+
+#: src/arxiv_scrubber/web/templates/components/layout.html:46
+#: src/arxiv_scrubber/web/templates/settings.html:23
+msgid "Schedule"
+msgstr "Розклад"
+
+#: src/arxiv_scrubber/web/templates/settings.html:23
+msgid "When papers are fetched and analysed."
+msgstr "Коли статті завантажуються та аналізуються."
+
+#: src/arxiv_scrubber/web/templates/components/layout.html:45
+#: src/arxiv_scrubber/web/templates/settings.html:24
+#: src/arxiv_scrubber/web/templates/status.html:57
+msgid "Connections"
+msgstr "Підключення"
+
+#: src/arxiv_scrubber/web/templates/settings.html:24
+msgid "API keys and providers."
+msgstr "Ключі API та провайдери."
+
+#: src/arxiv_scrubber/web/templates/settings.html:25
+msgid "Which model does which job."
+msgstr "Яка модель виконує яку роботу."
 
 #: src/arxiv_scrubber/web/templates/setup.html:3
 msgid "First-time setup — arxiv_scrubber"
@@ -2398,11 +2525,6 @@ msgstr "Обліковий запис"
 #: src/arxiv_scrubber/web/templates/setup.html:27
 msgid "Categories"
 msgstr "Категорії"
-
-#: src/arxiv_scrubber/web/templates/components/layout.html:35
-#: src/arxiv_scrubber/web/templates/setup.html:10
-msgid "Profile"
-msgstr "Профіль"
 
 #: src/arxiv_scrubber/web/templates/setup.html:16
 #: src/arxiv_scrubber/web/templates/signin.html:12
@@ -2592,11 +2714,6 @@ msgstr "arXiv: %(arxiv)s"
 #: src/arxiv_scrubber/web/templates/status.html:57
 msgid "Connect a model on the"
 msgstr "Підключіть модель на сторінці"
-
-#: src/arxiv_scrubber/web/templates/components/layout.html:45
-#: src/arxiv_scrubber/web/templates/status.html:57
-msgid "Connections"
-msgstr "Підключення"
 
 #: src/arxiv_scrubber/web/templates/status.html:57
 msgid "page."
@@ -2837,6 +2954,12 @@ msgstr "Згоден"
 msgid "Disagree"
 msgstr "Не згоден"
 
+#: src/arxiv_scrubber/web/templates/components/verdict_card.html:12
+#: src/arxiv_scrubber/web/templates/review/result.html:21
+#: src/arxiv_scrubber/web/templates/verdict_feedback.html:3
+msgid "Is this verdict correct?"
+msgstr "Вердикт правильний?"
+
 #: src/arxiv_scrubber/web/templates/components/analysis_failure.html:4
 #: src/arxiv_scrubber/web/templates/components/analysis_failure.html:9
 msgid "The analysis failed."
@@ -2861,6 +2984,30 @@ msgstr "Не вдалося отримати повний текст статт�
 #: src/arxiv_scrubber/web/templates/components/analysis_failure.html:14
 msgid "Retry analysis"
 msgstr "Повторити аналіз"
+
+#: src/arxiv_scrubber/web/templates/components/below_threshold_reason.html:2
+msgid "Topic match is below 60"
+msgstr "Оцінка за темою нижча за 60"
+
+#: src/arxiv_scrubber/web/templates/components/below_threshold_reason.html:3
+msgid "Method match is below 70"
+msgstr "Оцінка за методом нижча за 70"
+
+#: src/arxiv_scrubber/web/templates/components/below_threshold_reason.html:4
+msgid "The method is applied in another field"
+msgstr "Метод застосовано в іншій галузі"
+
+#: src/arxiv_scrubber/web/templates/components/below_threshold_reason.html:5
+msgid "Neighbouring topic, not your research question"
+msgstr "Суміжна тема, а не ваше дослідницьке питання"
+
+#: src/arxiv_scrubber/web/templates/components/below_threshold_reason.html:6
+msgid "Not related to your profile"
+msgstr "Не стосується вашого профілю"
+
+#: src/arxiv_scrubber/web/templates/components/below_threshold_reason.html:7
+msgid "This method category includes only papers that study the method"
+msgstr "У цій категорії методів показуються лише статті, що вивчають метод"
 
 #: src/arxiv_scrubber/web/templates/components/category_picker.html:3
 #: src/arxiv_scrubber/web/templates/components/category_picker.html:6
@@ -4697,10 +4844,6 @@ msgstr "Імпорт статей"
 msgid "System"
 msgstr "Система"
 
-#: src/arxiv_scrubber/web/templates/components/layout.html:46
-msgid "Schedule"
-msgstr "Розклад"
-
 #: src/arxiv_scrubber/web/templates/components/layout.html:56
 msgid "Sign out"
 msgstr "Вийти"
@@ -4838,7 +4981,7 @@ msgstr ""
 msgid "Blocked until you finish:"
 msgstr "Недоступно, доки не виконано:"
 
-#: src/arxiv_scrubber/web/templates/components/paper_entry.html:16
+#: src/arxiv_scrubber/web/templates/components/paper_entry.html:17
 msgid ""
 "Ranking only means this paper was ordered by relevance; deep analysis "
 "happens in the next scheduled run."
@@ -4846,30 +4989,29 @@ msgstr ""
 "Лише ранжування означає, що цю статтю впорядковано за релевантністю; "
 "поглиблений аналіз відбудеться під час наступного запланованого запуску."
 
-#: src/arxiv_scrubber/web/templates/components/paper_entry.html:19
+#: src/arxiv_scrubber/web/templates/components/paper_entry.html:20
 #, python-format
 msgid "%(verdict)s claim %(claim)s"
 msgstr "%(verdict)s: твердження %(claim)s"
 
-#: src/arxiv_scrubber/web/templates/components/paper_entry.html:19
+#: src/arxiv_scrubber/web/templates/components/paper_entry.html:20
+#: src/arxiv_scrubber/web/templates/components/verdict_card.html:6
 #, python-format
-msgid "claim %(claim)s"
-msgstr "твердження %(claim)s"
-
-#: src/arxiv_scrubber/web/templates/components/paper_groups.html:12
-#: src/arxiv_scrubber/web/templates/components/paper_groups.html:16
-msgid "Nothing in this group"
-msgstr "У цій групі нічого немає"
+msgid "Claim %(claim)s"
+msgstr "Твердження %(claim)s"
 
 #: src/arxiv_scrubber/web/templates/components/paper_groups.html:20
 msgid "Earlier scoring"
 msgstr "Раніші оцінки"
 
 #: src/arxiv_scrubber/web/templates/components/paper_groups.html:25
-#: src/arxiv_scrubber/web/templates/review/result.html:28
 #, python-format
-msgid "Not relevant (%(count)s)"
-msgstr "Нерелевантні (%(count)s)"
+msgid "Below profile threshold (%(count)s)"
+msgstr "Нижче порогу профілю (%(count)s)"
+
+#: src/arxiv_scrubber/web/templates/components/paper_groups.html:26
+msgid "Show papers"
+msgstr "Показати статті"
 
 #: src/arxiv_scrubber/web/templates/components/revised_badge.html:5
 #, python-format
@@ -4880,6 +5022,32 @@ msgstr "оновлена версія (v%(version)s)"
 #, python-format
 msgid "originally submitted %(month)s"
 msgstr "перше подання: %(month)s"
+
+#: src/arxiv_scrubber/web/templates/components/score.html:5
+#, python-format
+msgid "Topic match %(topic)s/100 · Method match %(method)s/100"
+msgstr "Відповідність темі %(topic)s/100 · Відповідність методу %(method)s/100"
+
+#: src/arxiv_scrubber/web/templates/components/score.html:7
+msgid "What do topic and method scores mean?"
+msgstr "Що означають оцінки за темою й методом?"
+
+#: src/arxiv_scrubber/web/templates/components/score.html:8
+msgid ""
+"Topic score shows how closely this paper's research problem matches your "
+"topics. Method score shows how closely it matches a method in your "
+"profile. The scores are independent: 0 means no close match on that "
+"dimension, not an error."
+msgstr ""
+"Оцінка за темою показує, наскільки дослідницька задача статті відповідає "
+"вашим темам. Оцінка за методом показує, наскільки вона відповідає методу "
+"з вашого профілю. Оцінки незалежні: 0 означає, що за цим параметром немає"
+" близької відповідності, а не помилку."
+
+#: src/arxiv_scrubber/web/templates/components/score.html:12
+#, python-format
+msgid "score %(score)s/100"
+msgstr "оцінка %(score)s/100"
 
 #: src/arxiv_scrubber/web/templates/components/status_badge.html:4
 msgid "ranked only"
@@ -5721,6 +5889,11 @@ msgstr "Прямо пов’язаних статей поки немає"
 msgid "No related papers otherwise"
 msgstr "Іншим чином пов’язаних статей немає"
 
+#: src/arxiv_scrubber/web/templates/review/result.html:28
+#, python-format
+msgid "Not relevant (%(count)s)"
+msgstr "Нерелевантні (%(count)s)"
+
 #: src/arxiv_scrubber/web/templates/review/start.html:9
 msgid ""
 "Choose a recent period. We will estimate its paper count and cost before "
@@ -6052,3 +6225,10 @@ msgstr "Огляд завершено: оцінено %(judged)s, глибоко
 
 #~ msgid "Threshold (0–100)"
 #~ msgstr "Поріг (0–100)"
+
+#~ msgid ""
+#~ "Keys and models are set on the "
+#~ "%(start_link)sConnections%(end_link)s page."
+#~ msgstr ""
+#~ "Ключі та моделі задаються на сторінці"
+#~ " %(start_link)s«Підключення»%(end_link)s."

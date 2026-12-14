@@ -8,7 +8,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from arxiv_scrubber.adapters.store.models import AIConnection, Job, Paper, RoleBinding, Screening, Search
+from arxiv_scrubber.adapters.store.models import (
+    AIConnection,
+    Job,
+    Paper,
+    ProfileMethodCategory,
+    RoleBinding,
+    Screening,
+    Search,
+)
 
 from .web_helpers import add_working_connection, csrf_from
 
@@ -181,6 +189,7 @@ def test_search_result_uses_the_same_groups_and_scores_as_the_review(
                     topic_score=topic,
                     method_score=method,
                     grp=grp,
+                    relation="neighbouring_topic" if title == "Hidden paper" else None,
                     reason=f"{title} reason.",
                     status="scored",
                     created_at=stamp,
@@ -193,15 +202,63 @@ def test_search_result_uses_the_same_groups_and_scores_as_the_review(
     direct, other, rest = (
         text.index("Directly related"),
         text.index("Related otherwise"),
-        text.index("Not relevant (2)"),
+        text.index("Below profile threshold (2)"),
     )
     assert direct < text.index("Direct paper") < other < text.index("Other paper") < rest
     assert text.index("Hidden paper") > rest
     assert text.index("Old paper") > rest
-    assert "Topic 80/100 · Method 30/100" in text
-    assert "Topic 20/100 · Method 90/100" in text
+    assert "Topic match 80/100 · Method match 30/100" in text
+    assert "Topic match 20/100 · Method match 90/100" in text
     assert "Other paper reason." in text
+    assert "Neighbouring topic, not your research question" in text
     assert ">55/100<" in text
+
+
+def test_search_result_uses_the_stored_relation_not_current_method_categories_for_below_threshold_reason(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    add_working_connection(sessions)
+    assert signed_in.post("/search", data=_form(signed_in)).status_code == 303
+    stamp = "2026-01-02T00:00:00Z"
+    with sessions.begin() as session:
+        search = session.get(Search, 1)
+        assert search is not None
+        search.status = "ready"
+        session.add(ProfileMethodCategory(category="stat.ML", created_at=stamp))
+        paper = Paper(
+            arxiv_id="2601.00001",
+            latest_version=1,
+            title="Historical search paper",
+            abstract="Abstract",
+            authors="[]",
+            categories='["stat.ML"]',
+            submitted_at=stamp,
+            created_at=stamp,
+            updated_at=stamp,
+        )
+        session.add(paper)
+        session.flush()
+        session.add(
+            Screening(
+                paper_id=paper.id,
+                search_id=search.id,
+                paper_version=1,
+                rank_similarity=0.5,
+                score=90,
+                topic_score=90,
+                method_score=90,
+                grp="none",
+                relation="neighbouring_topic",
+                status="scored",
+                created_at=stamp,
+                updated_at=stamp,
+            )
+        )
+
+    text = signed_in.get("/search/1").text
+
+    assert "Neighbouring topic, not your research question" in text
+    assert "This method category includes only papers that study the method" not in text
 
 
 def test_search_result_lists_model_scored_rows_before_ranked_only_rows_in_similarity_order(

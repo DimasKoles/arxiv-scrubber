@@ -19,9 +19,11 @@ from arxiv_scrubber.adapters.store.models import (
     Job,
     Paper,
     PaperVersion,
+    ProfileMethodCategory,
     Screening,
     Verdict,
 )
+from arxiv_scrubber.domain.relevance import Relation, below_threshold_reason
 from arxiv_scrubber.web.deps import get_session, require_researcher
 from arxiv_scrubber.web.settings import load_settings
 from arxiv_scrubber.web.templating import render
@@ -40,8 +42,11 @@ class PaperDetail:
     abstract: str
     announcement_date: date | None
     score: int | None
+    topic_score: int | None
+    method_score: int | None
     reason: str | None
     relevance: str | None
+    below_threshold_reason: str | None
     screening_id: int | None
     mark: str | None
     full_text_read: bool
@@ -52,6 +57,7 @@ class PaperDetail:
 @dataclass(frozen=True)
 class PaperVerdict:
     id: int
+    claim_number: int
     claim_text: str
     label: str
     quote: str | None
@@ -119,6 +125,7 @@ def _verdicts(session: Session, paper_id: int) -> list[PaperVerdict]:
     return [
         PaperVerdict(
             id=verdict.id,
+            claim_number=claim.id,
             claim_text=claim.text,
             label="unclear" if verdict.verdict in consequential and not verdict.quote else verdict.verdict,
             quote=verdict.quote if verdict.quote else None,
@@ -153,6 +160,17 @@ def _context(session: Session, paper_id: int) -> dict[str, object]:
     )
     settings = load_settings(session)
     status = screening.status if screening is not None else None
+    threshold_reason = None
+    if screening and screening.grp == "none" and screening.relation is not None:
+        is_method_category = (
+            announcement is not None and session.get(ProfileMethodCategory, announcement.category) is not None
+        )
+        threshold_reason = below_threshold_reason(
+            Relation(screening.relation),
+            screening.topic_score or 0,
+            screening.method_score or 0,
+            method_category=is_method_category,
+        )
     return {
         "paper": PaperDetail(
             id=paper.id,
@@ -164,8 +182,11 @@ def _context(session: Session, paper_id: int) -> dict[str, object]:
             abstract=paper.abstract,
             announcement_date=_display_date(announcement.announce_date if announcement else paper.submitted_at),
             score=screening.score if screening is not None else None,
+            topic_score=screening.topic_score if screening is not None else None,
+            method_score=screening.method_score if screening is not None else None,
             reason=screening.reason if screening is not None else None,
             relevance=_relevance(screening),
+            below_threshold_reason=threshold_reason.value if threshold_reason is not None else None,
             screening_id=screening.id if screening is not None else None,
             mark=(
                 session.scalar(select(Feedback.mark).where(Feedback.screening_id == screening.id))

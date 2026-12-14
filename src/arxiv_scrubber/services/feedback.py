@@ -149,6 +149,15 @@ def quality_figures(session: Session, *, now: datetime) -> QualityFigures:
     )
 
 
+def has_top_ten_precision_data(session: Session, *, now: datetime) -> bool:
+    """Return whether the top-ten precision metric has at least one qualifying mark."""
+    top_screenings = _top_ten_screening_ids(session, now.date())
+    return bool(
+        top_screenings
+        and session.scalar(select(Feedback.id).where(Feedback.screening_id.in_(top_screenings)).limit(1)) is not None
+    )
+
+
 def _top_ten_screening_ids(session: Session, today: date) -> set[int]:
     cutoff = (today - timedelta(days=28)).isoformat()
     rows = session.execute(

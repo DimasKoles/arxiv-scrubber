@@ -491,20 +491,20 @@ def test_connection_list_shows_the_request_count_for_a_free_connection(
 
 
 def test_the_gemini_key_is_counted_as_a_safety_cap(signed_in: TestClient) -> None:
-    _use(signed_in, _provider(models=[{"id": "models/gemini-2.5-flash"}]))
+    _use(signed_in, _provider(models=[{"id": "models/gemini-3.8-flash"}]))
 
     text = _add(signed_in, "gemini").text
 
-    assert "gemini-2.5-flash answered" in text
+    assert "gemini-3.8-flash answered" in text
     assert "daily budget as a safety cap" in text
 
 
 def test_model_404_names_the_unavailable_model_and_provider_status(signed_in: TestClient) -> None:
-    _use(signed_in, _provider(models=[{"id": "models/gemini-2.5-flash"}], chat=lambda _: httpx.Response(404)))
+    _use(signed_in, _provider(models=[{"id": "models/gemini-3.8-flash"}], chat=lambda _: httpx.Response(404)))
 
     response = _add(signed_in, "gemini")
 
-    assert "gemini-2.5-flash is not available for this key (provider status 404)" in response.text
+    assert "gemini-3.8-flash is not available for this key (provider status 404)" in response.text
 
 
 @pytest.mark.parametrize(
@@ -932,17 +932,17 @@ def test_connections_page_shows_sign_in_again_for_a_signed_out_connection(
 def test_defaults_of_a_not_evaluated_preset_carry_the_tag_and_follow_the_chosen_connection(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
-    _use(signed_in, _provider(models=[{"id": "models/gemini-2.5-flash"}]))
+    _use(signed_in, _provider(models=[{"id": "models/gemini-3.8-flash"}]))
     _add(signed_in, "gemini")
     [connection] = _connections(sessions)
 
     page = signed_in.get("/connections/roles").text
-    assert page.count('value="gemini-2.5-flash"') == 3  # reading, judging and the unbound paper questions row
+    assert page.count('value="gemini-3.8-flash"') == 3  # reading, judging and the unbound paper questions row
     assert page.count("not evaluated") == 3
-    assert _bindings(sessions)["judging"] == (connection.id, "gemini-2.5-flash", 0)
+    assert _bindings(sessions)["judging"] == (connection.id, "gemini-3.8-flash", 0)
 
     fragment = signed_in.get(f"/connections/roles/judging/model?judging_connection={connection.id}")
-    assert 'value="gemini-2.5-flash"' in fragment.text and "not evaluated" in fragment.text
+    assert 'value="gemini-3.8-flash"' in fragment.text and "not evaluated" in fragment.text
 
 
 def test_roles_cannot_be_bound_to_a_failing_connection_or_an_empty_model(

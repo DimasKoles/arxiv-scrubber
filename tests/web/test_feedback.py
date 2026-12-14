@@ -126,6 +126,8 @@ def test_screening_feedback_replaces_and_undoes_in_an_htmx_fragment(
     assert 'id="feedback-screening-' in relevant.text
     assert "Undo" in relevant.text
     assert 'aria-pressed="true"' in replaced.text
+    assert 'class="feedback-choice is-selected"' in replaced.text
+    assert '<span class="feedback-choice-check" aria-hidden="true">✓</span>' in replaced.text
     with sessions() as session:
         assert session.scalars(select(Feedback).where(Feedback.screening_id == screening_id)).all() == []
 
@@ -140,6 +142,8 @@ def test_verdict_feedback_is_saved_in_its_own_htmx_fragment(
 
     assert response.status_code == 200
     assert f'id="feedback-verdict-{verdict_id}"' in response.text
+    assert 'class="feedback-choice is-selected"' in response.text
+    assert '<span class="feedback-choice-check" aria-hidden="true">✓</span>' in response.text
     with sessions() as session:
         feedback = session.scalar(select(Feedback).where(Feedback.verdict_id == verdict_id))
         assert feedback is not None
@@ -168,6 +172,10 @@ def test_feedback_page_shows_quality_figures_and_an_empty_state(
     assert empty.status_code == 200
     assert "Mark digest entries to tune ranking" in empty.text
     assert empty.text.count("no data yet") == 2
+    assert "Make one top-10 relevance mark in" in empty.text
+    assert "Make one verdict mark on a paper page" in empty.text
+    assert 'href="/digest/' not in empty.text
+    assert 'href="/papers/' not in empty.text
 
     screening_id, paper_id = _screening_fixture(sessions)
     verdict_id = _verdict_fixture(sessions, paper_id)
@@ -229,3 +237,55 @@ def test_feedback_page_shows_quality_figures_and_an_empty_state(
     assert "Missed papers this month: 1" in page.text
     assert "Paper 1" in page.text
     assert "The effect vanishes below T." in page.text
+    assert "Make one top-10 relevance mark in" not in page.text
+    assert "Make one verdict mark in" not in page.text
+
+
+def test_feedback_page_links_to_the_latest_ready_digest_and_a_verdict_paper(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    with sessions.begin() as session:
+        announcement = Announcement(
+            announce_date="2026-12-11",
+            category="astro-ph.CO",
+            status="ready",
+            attempts=0,
+            last_error=None,
+            published_at=_stamp(),
+            ready_at=_stamp(),
+            created_at=_stamp(),
+        )
+        paper = _paper(20)
+        claim = Claim(
+            text="The effect vanishes below T.",
+            source="manual",
+            source_ref=None,
+            created_at=_stamp(),
+            updated_at=_stamp(),
+            deleted_at=None,
+        )
+        session.add_all((announcement, paper, claim))
+        session.flush()
+        session.add(_screening(paper.id, announcement.id, 91))
+        version = PaperVersion(paper_id=paper.id, version=1, created_at=_stamp())
+        session.add(version)
+        session.flush()
+        verdict = Verdict(
+            paper_version_id=version.id,
+            claim_id=claim.id,
+            verdict="supports",
+            quote="The effect vanishes below T.",
+            explanation=None,
+            model="test",
+            stale_reason=None,
+            created_at=_stamp(),
+        )
+        session.add(verdict)
+        session.flush()
+        paper_id, verdict_id = paper.id, verdict.id
+
+    page = signed_in.get("/feedback")
+
+    assert page.status_code == 200
+    assert 'href="/digest/2026-12-11"' in page.text
+    assert f'href="/papers/{paper_id}#verdict-{verdict_id}"' in page.text

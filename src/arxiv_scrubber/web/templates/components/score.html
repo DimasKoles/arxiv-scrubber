@@ -1,0 +1,14 @@
+{#- Score: model relevance scores. Topic and method are independent dimensions. -#}
+{% macro score(topic=None, method=None, value=None) %}
+{% if topic is not none and method is not none %}
+<div class="score score-breakdown">
+  <span>{% trans topic=topic, method=method %}Topic match {{ topic }}/100 · Method match {{ method }}/100{% endtrans %}</span>
+  <details class="score-help">
+    <summary>{{ _("What do topic and method scores mean?") }}</summary>
+    <p>{{ _("Topic score shows how closely this paper's research problem matches your topics. Method score shows how closely it matches a method in your profile. The scores are independent: 0 means no close match on that dimension, not an error.") }}</p>
+  </details>
+</div>
+{% elif value is not none %}
+<span class="score">{% trans score=value %}score {{ score }}/100{% endtrans %}</span>
+{% endif %}
+{% endmacro %}

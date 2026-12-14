@@ -7,10 +7,19 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from arxiv_scrubber.adapters.store.models import Claim, Feedback, MissedReport, Paper, Screening, Verdict
+from arxiv_scrubber.adapters.store.models import (
+    Announcement,
+    Claim,
+    Feedback,
+    MissedReport,
+    Paper,
+    PaperVersion,
+    Screening,
+    Verdict,
+)
 from arxiv_scrubber.services.feedback import (
     delete_screening_mark,
     delete_verdict_mark,
@@ -31,6 +40,12 @@ class FeedbackItem:
     mark: str
     label: str
     delete_url: str
+
+
+@dataclass(frozen=True)
+class VerdictFeedbackTarget:
+    paper_id: int
+    verdict_id: int
 
 
 def _screening_mark(session: Session, screening_id: int) -> str | None:
@@ -166,6 +181,10 @@ def _page(
         status_code=status_code,
         show_nav=True,
         figures=figures,
+        latest_digest_date=session.scalar(
+            select(func.max(Announcement.announce_date)).where(Announcement.status == "ready")
+        ),
+        verdict_target=_newest_verdict_target(session),
         marks=_marks(session),
         reports=list(
             session.scalars(select(MissedReport).order_by(MissedReport.created_at.desc(), MissedReport.id.desc()))
@@ -174,6 +193,19 @@ def _page(
         errors=errors or {},
         flash=flash or [],
     )
+
+
+def _newest_verdict_target(session: Session) -> VerdictFeedbackTarget | None:
+    """Return a paper verdict that can receive an agree/disagree mark."""
+    row = session.execute(
+        select(Paper.id, Verdict.id)
+        .join(PaperVersion, PaperVersion.paper_id == Paper.id)
+        .join(Verdict, Verdict.paper_version_id == PaperVersion.id)
+        .where(Verdict.verdict.in_(("supports", "contradicts", "extends")))
+        .order_by(Paper.submitted_at.desc(), Paper.created_at.desc(), Verdict.id.desc())
+        .limit(1)
+    ).one_or_none()
+    return VerdictFeedbackTarget(*row) if row is not None else None
 
 
 def _marks(session: Session) -> list[FeedbackItem]:

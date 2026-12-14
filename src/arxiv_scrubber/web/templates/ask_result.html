@@ -23,7 +23,7 @@
       <h3><a href="/papers/{{ card.paper_id }}">{{ card.title | math_text }}</a></h3>
       <p><a href="https://arxiv.org/abs/{{ card.arxiv_id }}" rel="noopener noreferrer">{% trans id=card.arxiv_id %}arXiv:{{ id }}{% endtrans %}</a></p>
       <p class="reason">{{ card.explanation | math_text }}</p>
-      <blockquote>{{ card.quote | math_text }}</blockquote>
+      <blockquote>{{ card.quote | quote_text }}</blockquote>
     </article>
   {% endfor %}
   </div>

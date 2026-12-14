@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -9,7 +10,9 @@ from fastapi.testclient import TestClient
 
 from arxiv_scrubber.adapters.llm.factory import ModelRoleUnavailable
 from arxiv_scrubber.services.ask import Answer, AnswerCard, Failed, InvalidQuestion, QuestionRefused
+from arxiv_scrubber.web import app as web_app
 from arxiv_scrubber.web import ask as ask_web
+from arxiv_scrubber.web.app import create_app
 
 from .web_helpers import csrf_from
 
@@ -29,6 +32,37 @@ def _form(client: TestClient, question: str) -> dict[str, str]:
 
 def test_ask_page_is_private(account: TestClient) -> None:
     assert account.get("/ask").status_code == 303
+
+
+def test_warming_an_embedder_for_existing_papers_does_not_block_startup(
+    config, sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = Event()
+    release = Event()
+
+    class BlockingEmbedder:
+        def __init__(self, *_: object) -> None:
+            pass
+
+        def use_model(self, _: str | None) -> None:
+            pass
+
+        @property
+        def dim(self) -> int:
+            started.set()
+            assert release.wait(timeout=1)
+            return 384
+
+    monkeypatch.setattr(web_app, "LazyEmbedder", BlockingEmbedder)
+    monkeypatch.setattr(web_app.ask_service, "has_corpus", lambda _: True)
+    app = create_app(config, session_factory=sessions)
+
+    assert not started.is_set()
+    try:
+        with TestClient(app):
+            assert started.wait(timeout=1)
+    finally:
+        release.set()
 
 
 def test_ask_page_has_a_menu_entry(signed_in: TestClient) -> None:
@@ -69,6 +103,22 @@ def test_answer_cards_and_reload_are_not_retained(signed_in: TestClient, monkeyp
     assert "The measured value is 7." in response.text
     assert "88/100" in response.text
     assert "What measured the topic?" not in signed_in.get("/ask").text
+
+
+def test_answer_card_marks_an_undelimited_tex_quote_as_code(
+    signed_in: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ready(monkeypatch)
+    quote = r"The threshold is p_{\text{th}} = 0.962(3)%."
+    monkeypatch.setattr(
+        ask_web.ask_service,
+        "ask",
+        lambda *_: Answer([AnswerCard(7, "2601.00007", "A matching paper", "It measures the topic.", quote, 88)], 1),
+    )
+
+    response = signed_in.post("/ask", data=_form(signed_in, "What measured the topic?"))
+
+    assert '<code class="tex-fragment">p_{\\text{th}} = 0.962(3)%</code>' in response.text
 
 
 def test_answer_cards_use_the_singular_considered_papers_label(

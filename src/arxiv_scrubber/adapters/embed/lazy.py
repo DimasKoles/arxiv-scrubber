@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from .sentence import DEFAULT_MODEL_NAME, SentenceTransformerEmbedder
@@ -19,15 +20,18 @@ class LazyEmbedder:
         self._factory = factory or (lambda name, cache: SentenceTransformerEmbedder(name, cache_dir=cache))
         self._model_name = DEFAULT_MODEL_NAME
         self._embedder: Any = None
+        self._lock = Lock()
 
     def use_model(self, model_name: str | None) -> None:
         """Remember the configured model name; takes effect at the first load."""
-        if model_name and self._embedder is None:
-            self._model_name = model_name
+        with self._lock:
+            if model_name and self._embedder is None:
+                self._model_name = model_name
 
     def _loaded(self) -> Any:
-        if self._embedder is None:
-            self._embedder = self._factory(self._model_name, self._cache_dir)
+        with self._lock:
+            if self._embedder is None:
+                self._embedder = self._factory(self._model_name, self._cache_dir)
         return self._embedder
 
     @property

@@ -1,12 +1,12 @@
 {#- PaperGroups: Directly related, Related otherwise and an Earlier scoring section (digest rows stored before
-    two-axis judging, shown only when present) and a collapsed Not relevant section. entries are already
+    two-axis judging, shown only when present) and a collapsed below-profile-threshold section. entries are already
     arranged (see web/groups.py) and each has group ("direct", "other", "earlier" or "none"); the PaperEntry fields apply. -#}
 {% from "components/paper_entry.html" import paper_entry with context %}
-{% macro paper_groups(entries, csrf_token) %}
+{% macro paper_groups(entries, below_threshold_entries=(), announce_date="", query_string="", show_below=false, csrf_token=none) %}
 {% set direct = entries | selectattr("group", "equalto", "direct") | list %}
 {% set other = entries | selectattr("group", "equalto", "other") | list %}
 {% set earlier = entries | selectattr("group", "equalto", "earlier") | list %}
-{% set rest = entries | selectattr("group", "equalto", "none") | list %}
+{% set rest = below_threshold_entries %}
 <section class="group group-direct">
   <div class="group-heading"><svg class="group-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg><h2>{{ _("Directly related") }}</h2></div>
   {% for entry in direct %}{{ paper_entry(entry, csrf_token) }}{% else %}<p>{{ _("Nothing in this group") }}</p>{% endfor %}
@@ -21,8 +21,8 @@
   {% for entry in earlier %}{{ paper_entry(entry, csrf_token) }}{% endfor %}
 </section>
 {% endif %}
-<details class="group group-none"{% if not direct and not other and not earlier %} open{% endif %}>
-  <summary>{% trans count=rest | length %}Not relevant ({{ count }}){% endtrans %}</summary>
-  {% for entry in rest %}{{ paper_entry(entry, csrf_token) }}{% endfor %}
+<details class="group group-none"{% if show_below %} open{% else %} hx-get="/digest/{{ announce_date }}/below-threshold?{{ query_string }}" hx-trigger="toggle once" hx-target="#below-threshold-content" hx-swap="innerHTML"{% endif %}>
+  <summary>{% trans count=rest | length %}Below profile threshold ({{ count }}){% endtrans %}</summary>
+  <div id="below-threshold-content">{% if show_below %}{% for entry in rest %}{{ paper_entry(entry, csrf_token) }}{% endfor %}{% else %}<a href="/digest/{{ announce_date }}?{{ query_string }}&amp;show_below=1">{{ _("Show papers") }}</a>{% endif %}</div>
 </details>
 {% endmacro %}

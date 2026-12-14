@@ -3,12 +3,12 @@
 {% from "components/feedback_buttons.html" import feedback_buttons %}
 {% macro verdict_card(verdict, csrf_token) %}
 <section id="verdict-{{ verdict.id }}" class="verdict-card verdict-{{ verdict.label }}">
-  <p class="claim">{{ verdict.claim_text | math_text }}</p>
+  <p class="claim">{{ _("Claim %(claim)s", claim=verdict.claim_number) }}. {{ verdict.claim_text | math_text }}</p>
   <p>{{ status_badge(verdict.label) }} <small>{% trans version=verdict.paper_version %}paper version v{{ version }}{% endtrans %}</small>
     {% if verdict.stale_reason %}{{ status_badge(_("out of date — %(reason)s", reason=status_text(verdict.stale_reason))) }}{% endif %}</p>
-  {% if verdict.quote %}<blockquote>{{ verdict.quote | math_text }}</blockquote>{% endif %}
+  {% if verdict.quote %}<blockquote>{{ verdict.quote | quote_text }}</blockquote>{% endif %}
   {% if verdict.explanation %}<p class="verdict-explanation">{{ verdict.explanation | math_text }}</p>{% endif %}
   {{ feedback_buttons("verdict-" ~ verdict.id, "/verdicts/" ~ verdict.id,
-                      (("agree", _("Agree")), ("disagree", _("Disagree"))), verdict.mark, csrf_token) }}
+                      (("agree", _("Agree")), ("disagree", _("Disagree"))), verdict.mark, csrf_token, _("Is this verdict correct?")) }}
 </section>
 {% endmacro %}

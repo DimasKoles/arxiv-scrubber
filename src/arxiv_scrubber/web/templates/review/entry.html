@@ -12,5 +12,5 @@
   {{ revised_badge(entry) }}
   {% if entry.reason %}<p class="reason">{{ entry.reason | math_text }}</p>{% endif %}
   {% if entry.full_text_read %}<p class="reason">{{ _("Full text read") }}</p>{% endif %}
-  {{ feedback_buttons("screening-" ~ entry.screening_id, "/screenings/" ~ entry.screening_id, (("relevant", _("Relevant")), ("not_relevant", _("Not relevant"))), entry.mark, csrf_token) }}
+  {{ feedback_buttons("screening-" ~ entry.screening_id, "/screenings/" ~ entry.screening_id, (("relevant", _("Relevant")), ("not_relevant", _("Not relevant"))), entry.mark, csrf_token, _("Is this paper relevant to you?")) }}
 </article>

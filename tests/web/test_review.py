@@ -359,6 +359,22 @@ def test_review_renders_highlights_groups_hidden_entries_and_saves_feedback(
         assert session.scalar(select(Feedback).where(Feedback.verdict_id == verdict_id)) is not None
 
 
+def test_review_highlight_marks_an_undelimited_tex_quote_as_code(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    review_id = _review_fixture(sessions)
+    with sessions.begin() as session:
+        verdict = session.scalar(select(Verdict))
+        paper_text = session.scalar(select(PaperText))
+        assert verdict is not None
+        assert paper_text is not None
+        verdict.quote = paper_text.text = r"The threshold is p_{\text{th}} = 0.962(3)%."
+
+    page = signed_in.get(f"/review/{review_id}")
+
+    assert '<code class="tex-fragment">p_{\\text{th}} = 0.962(3)%</code>' in page.text
+
+
 def test_review_leaves_the_score_scale_off_unjudged_entries(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:

@@ -2,6 +2,7 @@
 {% from "components/form_field.html" import form_field %}
 {% from "components/consent.html" import consent_checkbox %}
 {% from "status_labels.html" import source_label %}
+{% set verdict_labels = {"supports": _("Supports"), "contradicts": _("Contradicts"), "extends": _("Extends")} %}
 {% block title %}{{ _("Research claims — arxiv_scrubber") }}{% endblock %}
 {% block content %}
 <section class="page page-claims">
@@ -13,6 +14,15 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       {{ form_field("text", _("Claim %(id)s", id=claim.id), values.get("claim-" ~ claim.id, claim.text), errors.get("claim-" ~ claim.id), kind="textarea", field_id="claim-" ~ claim.id, help="claim") }}
       <p>{% if claim.source_ref %}{{ _("Source: %(source)s %(ref)s", source=source_label(claim.source), ref=claim.source_ref) }}{% else %}{{ _("Source: %(source)s", source=source_label(claim.source)) }}{% endif %}</p>
+      <nav class="claim-verdicts" aria-label="{{ _("Verdict papers") }}">
+        {% for kind in ("supports", "contradicts", "extends") %}
+          {% if claim_counts[claim.id][kind] %}
+          <a class="badge badge-{{ kind }}" href="{{ claim_urls[claim.id][kind] }}">{{ verdict_labels[kind] }}: {{ claim_counts[claim.id][kind] }}</a>
+          {% else %}
+          <span class="badge badge-{{ kind }}">{{ verdict_labels[kind] }}: 0</span>
+          {% endif %}
+        {% endfor %}
+      </nav>
       <button type="submit">{{ _("Save changes") }}</button>
     </form>
     <form method="post" action="/claims/{{ claim.id }}/delete">

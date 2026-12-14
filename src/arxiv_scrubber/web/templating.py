@@ -27,7 +27,7 @@ from arxiv_scrubber.i18n import (
 from arxiv_scrubber.web.csrf import csrf_token_for
 from arxiv_scrubber.web.deps import AUTH_NO_PASSWORD, SESSION_AUTH_KEY, is_local_development_request
 from arxiv_scrubber.web.i18n_routes import languages
-from arxiv_scrubber.web.math_text import format_math_text
+from arxiv_scrubber.web.math_text import format_math_text, format_quote_text
 
 WEB_DIR = Path(__file__).parent
 STATIC_DIR = WEB_DIR / "static"
@@ -71,6 +71,7 @@ def build_environment() -> Environment:
         format_money=format_money,
         format_relative=format_relative,
         math_text=format_math_text,
+        quote_text=format_quote_text,
     )
     environment.globals["asset_url"] = STATIC_ASSET_URLS.__getitem__
     cast(Any, environment).install_null_translations(newstyle=True)

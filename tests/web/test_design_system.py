@@ -169,3 +169,11 @@ def test_component_rules_define_flat_cards_and_button_hierarchy() -> None:
     assert "border: 0" in _block(css, r"\.form-card fieldset")
     for selector in (".button-primary", ".button-secondary", ".button-link"):
         assert selector in css
+
+
+def test_feedback_question_fills_row_despite_paragraph_max_width() -> None:
+    css = STYLESHEET.read_text(encoding="utf-8")
+    block = _block(css, r"\.feedback-question")
+
+    assert "flex-basis: 100%" in block
+    assert "max-width: none" in block

@@ -1,0 +1,2 @@
+{% from "components/paper_entry.html" import paper_entry with context %}
+{% for entry in below_threshold_entries %}{{ paper_entry(entry, csrf_token) }}{% else %}<p>{{ _("Nothing in this group") }}</p>{% endfor %}

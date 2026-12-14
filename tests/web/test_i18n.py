@@ -100,6 +100,30 @@ def test_setup_copies_the_visitor_language_cookie(client: TestClient, sessions: 
         assert researcher.ui_language == "uk"
 
 
+def test_setup_saves_the_browser_language_for_model_explanations(
+    client: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    token = csrf_from(client, "/setup")
+    response = client.post(
+        "/setup",
+        headers={"Accept-Language": "ru-RU"},
+        data={
+            "csrf_token": token,
+            "username": "researcher",
+            "password": "correct horse battery",
+            "password_confirm": "correct horse battery",
+            "categories[]": "astro-ph.CO",
+        },
+    )
+
+    assert response.status_code == 303
+    with sessions() as session:
+        researcher = session.get(Researcher, 1)
+        settings = session.get(Setting, 1)
+        assert researcher is not None and researcher.ui_language == "ru"
+        assert settings is not None and settings.explanations_follow_ui == 1
+
+
 def test_locale_filters_use_babel_conventions_and_researcher_time_zone(signed_in: TestClient) -> None:
     response = signed_in.get("/", headers={"Accept-Language": "uk"})
     assert 'lang="uk"' in response.text

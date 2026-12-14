@@ -112,8 +112,44 @@ def test_paper_renders_metadata_evidence_and_downgrades_unquoted_verdict(
     assert "https://arxiv.org/pdf/2611.01234v2" in response.text
     assert "we find no detectable signal below T = 2.1 K" in response.text
     assert "paper version v1" in response.text
+    assert "Claim 1. The effect vanishes below T." in response.text
     assert "unclear" in response.text
     assert "contradicts" not in response.text
+
+
+def test_paper_uses_the_digest_score_breakdown_and_explains_zero_method_score(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    paper_id, _ = _seed_detail(sessions)
+    with sessions.begin() as session:
+        screening = session.scalar(select(Screening))
+        assert screening is not None
+        screening.topic_score = 95
+        screening.method_score = 0
+
+    page = signed_in.get(f"/papers/{paper_id}").text
+
+    assert "Topic match 95/100 · Method match 0/100" in page
+    assert "0 means no close match on that dimension, not an error." in page
+
+
+def test_below_threshold_paper_explains_its_relation_and_offers_analysis(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    paper_id, _ = _seed_detail(sessions)
+    with sessions.begin() as session:
+        screening = session.scalar(select(Screening))
+        assert screening is not None
+        screening.grp = "none"
+        screening.relation = "same_problem"
+        screening.topic_score = 59
+        screening.method_score = 100
+        screening.status = "scored"
+
+    page = signed_in.get(f"/papers/{paper_id}").text
+
+    assert "Topic match is below 60" in page
+    assert "Analyse now" in page
 
 
 def test_paper_renders_escaped_math_explanations_for_every_verdict_kind(
@@ -151,6 +187,23 @@ def test_paper_renders_escaped_math_explanations_for_every_verdict_kind(
     assert "It extends the result to y²." in response.text
 
 
+def test_paper_keeps_a_tex_quote_verbatim_while_rendering_its_fragment_as_code(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    paper_id, _ = _seed_detail(sessions)
+    quote = r"We obtain \varepsilon_{\mathrm{L}}\propto\Lambda^{-(d+1)/2}."
+    with sessions.begin() as session:
+        verdict = session.scalar(select(Verdict).where(Verdict.quote.is_not(None)))
+        assert verdict is not None
+        verdict.quote = quote
+
+    response = signed_in.get(f"/papers/{paper_id}")
+
+    assert '<code class="tex-fragment">\\varepsilon_{\\mathrm{L}}\\propto\\Lambda^{-(d+1)/2}</code>' in response.text
+    with sessions() as session:
+        assert session.scalar(select(Verdict.quote).where(Verdict.quote.is_not(None))) == quote
+
+
 def test_paper_uses_a_structured_header_and_reuses_screening_feedback(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
@@ -172,6 +225,11 @@ def test_paper_uses_a_structured_header_and_reuses_screening_feedback(
     assert "Abstract" in response.text
     assert "2026" in response.text
     assert 'action="/screenings/1/feedback"' in response.text
+    assert "Is this paper relevant to you?" in response.text
+    assert 'id="feedback-screening-1" role="group" aria-label="Is this paper relevant to you?"' in response.text
+    assert "Verdicts on your claims" in response.text
+    assert "Is this verdict correct?" in response.text
+    assert 'id="feedback-verdict-1" role="group" aria-label="Is this verdict correct?"' in response.text
 
 
 def test_stale_verdict_offers_reanalysis_and_enqueue_is_idempotent(

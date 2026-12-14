@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
@@ -10,9 +11,12 @@ from sqlalchemy.orm import Session
 
 from arxiv_scrubber.adapters.store.models import Claim, Researcher
 from arxiv_scrubber.domain.errors import ClaimInvalid
+from arxiv_scrubber.domain.overview import Counter, OverviewFilter
 from arxiv_scrubber.services.claims import DISCLOSURE_MESSAGE, add_claim, delete_claim, edit_claim
+from arxiv_scrubber.services.overview import counters
 from arxiv_scrubber.web.deps import get_session, require_researcher
 from arxiv_scrubber.web.messages import render_message
+from arxiv_scrubber.web.overview import list_url
 from arxiv_scrubber.web.templating import render, translator
 
 router = APIRouter()
@@ -108,12 +112,28 @@ def _page(
     flash: list[tuple[str, str]] | None = None,
 ) -> Response:
     claims = session.scalars(select(Claim).where(Claim.deleted_at.is_(None)).order_by(Claim.id)).all()
+    claim_counts = {}
+    claim_urls = {}
+    for claim in claims:
+        counts = counters(session, today=date.today(), filters=OverviewFilter(claim_id=claim.id))
+        claim_counts[claim.id] = {
+            Counter.SUPPORTS.value: counts.supports,
+            Counter.CONTRADICTS.value: counts.contradicts,
+            Counter.EXTENDS.value: counts.extends,
+        }
+        filters = OverviewFilter(claim_id=claim.id)
+        claim_urls[claim.id] = {
+            counter.value: list_url(counter, filters)
+            for counter in (Counter.SUPPORTS, Counter.CONTRADICTS, Counter.EXTENDS)
+        }
     return render(
         request,
         "claims.html",
         status_code=status_code,
         show_nav=True,
         claims=claims,
+        claim_counts=claim_counts,
+        claim_urls=claim_urls,
         disclosure_needed=researcher.claims_disclosure_ack_at is None,
         disclosure_message=render_message(DISCLOSURE_MESSAGE, translator(request)),
         values=values or {},

@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from arxiv_scrubber.adapters.store.models import AIConnection, Announcement, ProfileTopic
+from arxiv_scrubber.adapters.store.models import AIConnection, Announcement, ProfileTopic, Screening
 from tests.services.test_overview import STAMP, _announcement, _claim, _paper, _screening, _verdict
 
 from .test_category_picker import compiled_catalogs  # noqa: F401 - pytest fixture imported for this module
@@ -137,17 +137,38 @@ def test_overview_model_state_uses_the_same_blocker_as_the_connection_step(
     assert 'href="/connections/roles"' in _step_html(page, "connection")
 
 
+@pytest.mark.usefixtures("compiled_catalogs")
 def test_overview_shows_kpi_hints_only_for_zeroes_and_uses_plural_noun_labels(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
     _finish_onboarding(sessions)
     _add_findings(sessions)
+    with sessions.begin() as session:
+        session.execute(update(Screening).values(status="analysed"))
 
     page = signed_in.get("/overview").text
 
     assert "Confirmations" in page
     assert re.search(r"Confirmations</span><strong>1</strong>(?!<small)", page)
-    assert page.count("Appear after deep analysis.") == 3
+    assert "No analysed paper contradicts your claims yet." in page
+    assert page.count("Appear after deep analysis.") == 1
+
+    russian = signed_in.get("/overview", cookies={"lang": "ru"}).text
+
+    assert "Пока ни одна проанализированная статья не противоречит утверждениям." in russian
+
+
+def test_overview_says_contradictions_appear_after_analysis_when_none_has_run(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _finish_onboarding(sessions)
+    with sessions.begin() as session:
+        day = session.scalars(select(Announcement.id)).one()
+        _screening(session, _paper(session, "2603.0001"), announcement_id=day)
+
+    page = signed_in.get("/overview").text
+
+    assert re.search(r"Contradictions</span><strong>0</strong><small>Appear after deep analysis\.</small>", page)
 
 
 @pytest.mark.usefixtures("compiled_catalogs")

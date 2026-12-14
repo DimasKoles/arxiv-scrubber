@@ -222,12 +222,12 @@ def test_free_gemini_key_is_priced_from_its_table(tmp_path: Path) -> None:
     with sessions() as session:
         connection = _new(session, "gemini")
         # Google reports no price: the models are listed bare, and the table prices the call.
-        client = _provider(models=[{"id": "models/gemini-2.5-flash"}])
+        client = _provider(models=[{"id": "models/gemini-3.8-flash"}])
 
         result = connections.test(session, connection.id, client=client)
 
-        assert (result.ok, result.cost_class, result.model) == (True, "priced", "gemini-2.5-flash")
-        assert session.scalars(select(SpendEntry)).one().actual_micros == 13
+        assert (result.ok, result.cost_class, result.model) == (True, "priced", "gemini-3.8-flash")
+        assert session.scalars(select(SpendEntry)).one().actual_micros == 45
 
 
 def test_connection_test_calls_each_distinct_bound_model(tmp_path: Path) -> None:
@@ -258,12 +258,12 @@ def test_model_404_names_the_model_without_retaining_provider_text(tmp_path: Pat
         result = connections.test(
             session,
             connection.id,
-            client=_provider(models=[{"id": "gemini-2.5-flash"}], chat=_status(404)),
+            client=_provider(models=[{"id": "gemini-3.8-flash"}], chat=_status(404)),
         )
 
         assert (result.error, result.error_model, result.error_status) == (
             connections.MODEL_UNAVAILABLE,
-            "gemini-2.5-flash",
+            "gemini-3.8-flash",
             404,
         )
         assert connection.last_error == connections.MODEL_UNAVAILABLE

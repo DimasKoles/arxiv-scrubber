@@ -8,7 +8,17 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from arxiv_scrubber.adapters.store.models import Claim, Job, Paper, PaperVersion, Researcher, Setting, Verdict
+from arxiv_scrubber.adapters.store.models import (
+    Announcement,
+    Claim,
+    Job,
+    Paper,
+    PaperVersion,
+    Researcher,
+    Screening,
+    Setting,
+    Verdict,
+)
 
 from .web_helpers import csrf_from
 
@@ -79,6 +89,87 @@ def test_claim_must_not_exceed_1000_characters(signed_in: TestClient, sessions: 
     assert "at most 1000 characters" in response.text
     with sessions() as session:
         assert session.scalars(select(Claim)).all() == []
+
+
+def test_claim_verdict_counts_link_to_the_matching_papers(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    signed_in.post(
+        "/claims", data={"csrf_token": csrf_from(signed_in, "/claims"), "text": "Claim", "disclosure_ack": "yes"}
+    )
+    with sessions.begin() as session:
+        claim = session.scalar(select(Claim))
+        assert claim is not None
+        announcement = Announcement(
+            announce_date="2026-01-01",
+            category="astro-ph.CO",
+            status="ready",
+            attempts=0,
+            created_at="2026-01-01T00:00:00Z",
+        )
+        session.add(announcement)
+        session.flush()
+        for number, kind in enumerate(("supports", "contradicts", "extends"), start=1):
+            paper = Paper(
+                arxiv_id=f"2601.0000{number}",
+                latest_version=1,
+                title=f"{kind.title()} paper",
+                abstract="Abstract",
+                authors="[]",
+                categories='["astro-ph.CO"]',
+                submitted_at=None,
+                created_at="2026-01-01T00:00:00Z",
+                updated_at="2026-01-01T00:00:00Z",
+            )
+            session.add(paper)
+            session.flush()
+            version = PaperVersion(paper_id=paper.id, version=1, created_at="2026-01-01T00:00:00Z")
+            session.add(version)
+            session.flush()
+            session.add(
+                Screening(
+                    paper_id=paper.id,
+                    announcement_id=announcement.id,
+                    search_id=None,
+                    review_id=None,
+                    paper_version=1,
+                    rank_similarity=0.8,
+                    score=80,
+                    topic_score=80,
+                    method_score=80,
+                    grp="direct",
+                    status="analysed",
+                    created_at="2026-01-01T00:00:00Z",
+                    updated_at="2026-01-01T00:00:00Z",
+                )
+            )
+            session.add(
+                Verdict(
+                    paper_version_id=version.id,
+                    claim_id=claim.id,
+                    verdict=kind,
+                    quote="Evidence",
+                    explanation=None,
+                    model="test",
+                    stale_reason=None,
+                    created_at="2026-01-01T00:00:00Z",
+                )
+            )
+
+    signed_in.post("/claims", data={"csrf_token": csrf_from(signed_in, "/claims"), "text": "Claim without verdicts"})
+    with sessions() as session:
+        claim_without_verdicts = session.scalar(select(Claim).where(Claim.text == "Claim without verdicts"))
+        assert claim_without_verdicts is not None
+
+    page = signed_in.get("/claims")
+
+    for kind in ("supports", "contradicts", "extends"):
+        assert f'href="/overview/list/{kind}?claim_id={claim.id}"' in page.text
+        assert f">{kind.title()}: 1</a>" in page.text
+    for kind in ("Supports", "Contradicts", "Extends"):
+        assert f">{kind}: 0</span>" in page.text
+        assert f'href="/overview/list/{kind.lower()}?claim_id={claim_without_verdicts.id}"' not in page.text
+    assert "Supports paper" in signed_in.get(f"/overview/list/supports?claim_id={claim.id}").text
 
 
 def test_claim_changes_mark_affected_verdicts_stale_and_enqueue_embedding(

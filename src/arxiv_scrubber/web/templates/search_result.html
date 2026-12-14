@@ -9,7 +9,8 @@
 {% include "search_status.html" %}
 {% if budget_reached %}{{ banner("warning", _("Budget reached; remaining papers are ranked only.")) }}{% endif %}
 {% if entries %}
-  {{ paper_groups(entries, csrf_token) }}
+  {% set below_threshold_entries = entries | selectattr("group", "equalto", "none") | list %}
+  {{ paper_groups(entries, below_threshold_entries=below_threshold_entries, show_below=true, csrf_token=csrf_token) }}
 {% elif search.status == "ready" %}
   {{ empty_state(_("No papers in the subscribed categories in this period")) }}
 {% endif %}

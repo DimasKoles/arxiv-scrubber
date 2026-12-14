@@ -14,7 +14,7 @@
     <p><small>{{ row.arxiv_id }}{% if row.day %} · {{ row.day }}{% endif %}{% if row.group == "direct" %} · {{ _("Directly related") }}{% elif row.group == "other" %} · {{ _("Related otherwise") }}{% endif %}{% if row.topic_score is not none and row.method_score is not none %} · {% trans topic=row.topic_score, method=row.method_score %}Topic {{ topic }}/100 · Method {{ method }}/100{% endtrans %}{% elif row.score is not none %} · {{ row.score }}/100{% endif %}</small></p>
     {% if row.verdict_id is not none %}
     <p>{{ _("Claim:") }} {{ row.claim | math_text }}</p>
-    {% if row.quote %}<blockquote>{{ row.quote | math_text }}</blockquote>{% endif %}
+    {% if row.quote %}<blockquote>{{ row.quote | quote_text }}</blockquote>{% endif %}
     {% endif %}
   </li>
   {% endfor %}

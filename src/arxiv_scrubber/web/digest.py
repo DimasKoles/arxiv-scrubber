@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from typing import Annotated
+from urllib.parse import urlencode
 
 from babel.dates import format_date
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -16,15 +17,19 @@ from sqlalchemy.orm import Session
 from arxiv_scrubber.adapters.store.models import (
     Announcement,
     AnnouncementPaper,
+    Claim,
     Feedback,
     Job,
     Paper,
     PaperVersion,
+    ProfileMethodCategory,
     Screening,
     Verdict,
 )
+from arxiv_scrubber.domain.relevance import Relation, below_threshold_reason
 from arxiv_scrubber.i18n import researcher_today
 from arxiv_scrubber.services.connections import limit_pauses
+from arxiv_scrubber.services.feedback import has_top_ten_precision_data
 from arxiv_scrubber.services.overview import onboarding_state
 from arxiv_scrubber.services.ranking import shown_relevance
 from arxiv_scrubber.web.deps import get_session, require_researcher
@@ -49,6 +54,7 @@ class DigestEntry:
     status: str | None
     screening_id: int
     group: str
+    below_threshold_reason: str | None = None
     topic_score: int | None = None
     method_score: int | None = None
     mark: str | None = None
@@ -56,6 +62,7 @@ class DigestEntry:
     first_submitted: date | None = None
     failure_reason: str | None = None
     verdicts: tuple[DigestVerdict, ...] = ()
+    paper_version: int = 1
 
 
 @dataclass(frozen=True)
@@ -63,6 +70,7 @@ class DigestVerdict:
     id: int
     label: str
     claim_number: int
+    claim_text: str
 
 
 @dataclass(frozen=True)
@@ -93,10 +101,32 @@ def _strength(screening: Screening) -> float:
     return screening.score if screening.score is not None else screening.rank_similarity
 
 
+def _below_threshold_reason(screening: Screening, category: str, method_categories: set[str]) -> str | None:
+    if screening.grp != "none" or screening.relation is None:
+        return None
+    reason = below_threshold_reason(
+        Relation(screening.relation),
+        screening.topic_score or 0,
+        screening.method_score or 0,
+        method_category=category in method_categories,
+    )
+    return reason.value if reason is not None else None
+
+
 def _entries(session: Session, announce_date: str) -> list[DigestEntry]:
     """Load all digest rows in one joined query and choose one row for duplicate papers."""
     rows = session.execute(
-        select(Screening, Paper, Feedback.mark, AnnouncementPaper.kind, Verdict.id, Verdict.verdict, Verdict.claim_id)
+        select(
+            Screening,
+            Paper,
+            Announcement.category,
+            Feedback.mark,
+            AnnouncementPaper.kind,
+            Verdict.id,
+            Verdict.verdict,
+            Verdict.claim_id,
+            Claim.text,
+        )
         .join(Paper, Paper.id == Screening.paper_id)
         .join(Announcement, Announcement.id == Screening.announcement_id)
         .outerjoin(Feedback, Feedback.screening_id == Screening.id)
@@ -110,14 +140,15 @@ def _entries(session: Session, announce_date: str) -> list[DigestEntry]:
             (PaperVersion.paper_id == Screening.paper_id) & (PaperVersion.version == Screening.paper_version),
         )
         .outerjoin(Verdict, (Verdict.paper_version_id == PaperVersion.id) & (Verdict.verdict != "unrelated"))
+        .outerjoin(Claim, Claim.id == Verdict.claim_id)
         .where(Announcement.announce_date == announce_date)
     ).all()
-    by_paper: dict[int, tuple[Screening, Paper, str | None, int, str | None]] = {}
+    by_paper: dict[int, tuple[Screening, Paper, str | None, int, str | None, str]] = {}
     verdicts: dict[tuple[int, int], list[DigestVerdict]] = {}
-    for screening, paper, mark, kind, verdict_id, label, claim_number in rows:
+    for screening, paper, category, mark, kind, verdict_id, label, claim_number, claim_text in rows:
         if verdict_id is not None:
             verdicts.setdefault((paper.id, screening.paper_version), []).append(
-                DigestVerdict(verdict_id, label, claim_number)
+                DigestVerdict(verdict_id, label, claim_number, claim_text)
             )
         relevance = screening.score if screening.score is not None else shown_relevance(screening.rank_similarity)
         previous = by_paper.get(paper.id)
@@ -134,10 +165,15 @@ def _entries(session: Session, announce_date: str) -> list[DigestEntry]:
             _strength(previous[0]),
             previous[0].id,
         ):
-            by_paper[paper.id] = (screening, paper, mark, relevance, kind)
+            by_paper[paper.id] = (screening, paper, mark, relevance, kind, category)
     # model-scored rows first: a similarity-derived shown_score is not comparable with a model score, and it
     # saturates, so ranked-only rows keep their raw similarity order
     ranked = sorted(by_paper.values(), key=lambda row: (row[0].score is None, -_strength(row[0]), -row[0].id))
+    method_categories = (
+        set(session.scalars(select(ProfileMethodCategory.category)))
+        if any(screening.grp == "none" and screening.relation is not None for screening, *_ in ranked)
+        else set()
+    )
     entries = [
         DigestEntry(
             paper_id=paper.id,
@@ -149,17 +185,19 @@ def _entries(session: Session, announce_date: str) -> list[DigestEntry]:
             status=_status_label(screening.status),
             screening_id=screening.id,
             group=_digest_group(screening),
+            below_threshold_reason=_below_threshold_reason(screening, category, method_categories),
             topic_score=screening.topic_score,
             method_score=screening.method_score,
             mark=mark,
             revised_version=screening.paper_version if kind == "replaced" else None,
             first_submitted=original_month(paper.arxiv_id) if kind == "replaced" else None,
             failure_reason=screening.failure_reason if screening.status == "analysis_failed" else None,
+            paper_version=screening.paper_version,
         )
-        for screening, paper, mark, relevance, kind in ranked
+        for screening, paper, mark, relevance, kind, category in ranked
     ]
     entries = arrange(entries)
-    versions = {paper.id: screening.paper_version for screening, paper, _, _, _ in by_paper.values()}
+    versions = {paper.id: screening.paper_version for screening, paper, _, _, _, _ in by_paper.values()}
     return [
         replace(
             entry,
@@ -174,6 +212,34 @@ def _entries(session: Session, announce_date: str) -> list[DigestEntry]:
         )
         for entry in entries
     ]
+
+
+_SORTS = {"default", "topic", "method", "newest"}
+_VERDICTS = {"any", "supports", "contradicts", "extends", "without_verdict"}
+
+
+def _filtered_entries(entries: list[DigestEntry], verdict: str) -> list[DigestEntry]:
+    if verdict == "any":
+        return entries
+    if verdict == "without_verdict":
+        return [entry for entry in entries if entry.status == "analysed" and not entry.verdicts]
+    return [
+        entry
+        for entry in entries
+        if entry.status == "analysed" and any(item.label == verdict for item in entry.verdicts)
+    ]
+
+
+def _sorted_entries(entries: list[DigestEntry], sort: str) -> list[DigestEntry]:
+    if sort == "default":
+        return entries
+    field = {"topic": "topic_score", "method": "method_score", "newest": "paper_version"}[sort]
+
+    def key(entry: DigestEntry) -> tuple[int, int, int, int]:
+        value = getattr(entry, field)
+        return (_GROUP_RANK[entry.group], value is None, -(value or 0), -entry.screening_id)
+
+    return sorted(entries, key=key)
 
 
 def _paused_digest(session: Session, announcements: list[Announcement]) -> PausedDigest | None:
@@ -211,7 +277,15 @@ def _state(announcements: list[Announcement], paused: PausedDigest | None) -> st
     return "ready"
 
 
-def _context(session: Session, announce_date: str, language: str) -> dict[str, object]:
+def _context(
+    session: Session,
+    announce_date: str,
+    language: str,
+    *,
+    sort: str = "default",
+    verdict: str = "any",
+    show_below: bool = False,
+) -> dict[str, object]:
     announcements = list(
         session.scalars(
             select(Announcement).where(Announcement.announce_date == announce_date).order_by(Announcement.id)
@@ -221,7 +295,10 @@ def _context(session: Session, announce_date: str, language: str) -> dict[str, o
     initial_state = _state(announcements, None)
     paused = _paused_digest(session, announcements) if initial_state == "processing" else None
     state = _state(announcements, paused)
-    entries = _entries(session, announce_date) if state == "ready" else []
+    entries = (
+        _sorted_entries(_filtered_entries(_entries(session, announce_date), verdict), sort) if state == "ready" else []
+    )
+    precision_has_data = has_top_ten_precision_data(session, now=datetime.now(UTC))
     index = dates.index(announce_date) if announce_date in dates else -1
 
     def display_date(value: str, pattern: str) -> str:
@@ -239,6 +316,12 @@ def _context(session: Session, announce_date: str, language: str) -> dict[str, o
         "paused": paused,
         "limit_pauses": limit_pauses(session) if paused is not None else [],
         "entries": entries,
+        "show_precision_hint": state == "ready" and bool(entries) and not precision_has_data,
+        "below_threshold_entries": [entry for entry in entries if entry.group == "none"],
+        "show_below": show_below,
+        "sort": sort,
+        "verdict": verdict,
+        "query_string": urlencode({"sort": sort, "verdict": verdict}),
         "budget_reached": state == "ready"
         and any(
             entry.status in {"ranked only — budget reached", "screened only — budget reached"} for entry in entries
@@ -262,10 +345,40 @@ def digest_page(request: Request, announce_date: str, session: Annotated[Session
         date.fromisoformat(announce_date)
     except ValueError as error:
         raise HTTPException(status_code=404) from error
-    context = _context(session, announce_date, getattr(request.state, "lang", "en"))
+    sort = request.query_params.get("sort", "default")
+    verdict = request.query_params.get("verdict", "any")
+    context = _context(
+        session,
+        announce_date,
+        getattr(request.state, "lang", "en"),
+        sort=sort if sort in _SORTS else "default",
+        verdict=verdict if verdict in _VERDICTS else "any",
+        show_below=request.query_params.get("show_below") == "1",
+    )
     if request.headers.get("HX-Request"):
         return render(request, "digest_status.html", **context)  # type: ignore[arg-type]
     return render(request, "digest.html", show_nav=True, **context)  # type: ignore[arg-type]
+
+
+@router.get("/digest/{announce_date}/below-threshold")
+def below_threshold_fragment(
+    request: Request, announce_date: str, session: Annotated[Session, Depends(get_session)]
+) -> Response:
+    """Render the deferred below-threshold cards when their group is opened."""
+    try:
+        date.fromisoformat(announce_date)
+    except ValueError as error:
+        raise HTTPException(status_code=404) from error
+    sort = request.query_params.get("sort", "default")
+    verdict = request.query_params.get("verdict", "any")
+    context = _context(
+        session,
+        announce_date,
+        getattr(request.state, "lang", "en"),
+        sort=sort if sort in _SORTS else "default",
+        verdict=verdict if verdict in _VERDICTS else "any",
+    )
+    return render(request, "digest_below_threshold.html", **context)  # type: ignore[arg-type]
 
 
 @router.get("/")

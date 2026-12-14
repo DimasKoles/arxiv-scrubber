@@ -7,9 +7,9 @@
 <section class="page page-feedback">
 <h1>{{ _("Ranking quality") }}</h1>
 <section class="metric-grid" aria-label="{{ _("Quality figures") }}">
-  <p>{{ _("Precision top-10:") }} {% if figures.relevance_total %}{{ figures.relevant }}/{{ figures.relevance_total }} ({{ (figures.relevant * 100 // figures.relevance_total) }}%){% else %}{{ _("no data yet") }}{% endif %}
+  <p>{{ _("Precision top-10:") }} {% if figures.relevance_total %}{{ figures.relevant }}/{{ figures.relevance_total }} ({{ (figures.relevant * 100 // figures.relevance_total) }}%){% else %}{{ _("no data yet") }} <small>{% if latest_digest_date %}{% trans digest_date=latest_digest_date %}Make one top-10 relevance mark in the <a href="/digest/{{ digest_date }}">latest digest</a> to see the first value.{% endtrans %}{% else %}{{ _("Make one top-10 relevance mark in a digest to see the first value.") }}{% endif %}</small>{% endif %}
     <small>{{ _("Of the papers you marked among each day's 10 top-ranked ones over the last 28 days, how many you marked relevant. A good value is %(target)s or more.", target="70%") }}</small></p>
-  <p>{{ _("Agreement with verdicts:") }} {% if figures.agreement_total %}{{ figures.agree }}/{{ figures.agreement_total }} ({{ (figures.agree * 100 // figures.agreement_total) }}%){% else %}{{ _("no data yet") }}{% endif %}
+  <p>{{ _("Agreement with verdicts:") }} {% if figures.agreement_total %}{{ figures.agree }}/{{ figures.agreement_total }} ({{ (figures.agree * 100 // figures.agreement_total) }}%){% else %}{{ _("no data yet") }} <small>{% if verdict_target %}{% trans paper_id=verdict_target.paper_id, verdict_id=verdict_target.verdict_id %}Make one verdict mark on the <a href="/papers/{{ paper_id }}#verdict-{{ verdict_id }}">paper page</a> to see the first value.{% endtrans %}{% else %}{{ _("Make one verdict mark on a paper page to see the first value.") }}{% endif %}</small>{% endif %}
     <small>{{ _("Of your marks on verdicts that a paper supports, contradicts or extends a claim, how many say you agree. A good value is %(target)s or more.", target="80%") }}</small></p>
   <p>{{ _("Missed papers this month: %(count)s", count=figures.missed_this_month) }}
     <small>{{ _("Papers you reported as missing from the digest. Fewer is better.") }}</small></p>

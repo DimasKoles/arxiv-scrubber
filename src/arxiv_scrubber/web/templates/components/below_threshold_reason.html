@@ -1,0 +1,8 @@
+{% if paper is defined %}{% set below_threshold_reason = paper.below_threshold_reason %}{% endif %}
+{% if below_threshold_reason == "topic_score_below_threshold" %}{{ _("Topic match is below 60") }}
+{% elif below_threshold_reason == "method_score_below_threshold" %}{{ _("Method match is below 70") }}
+{% elif below_threshold_reason == "method_applied_elsewhere" %}{{ _("The method is applied in another field") }}
+{% elif below_threshold_reason == "neighbouring_topic" %}{{ _("Neighbouring topic, not your research question") }}
+{% elif below_threshold_reason == "unrelated" %}{{ _("Not related to your profile") }}
+{% elif below_threshold_reason == "method_category_only" %}{{ _("This method category includes only papers that study the method") }}
+{% endif %}

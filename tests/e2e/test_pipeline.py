@@ -147,10 +147,12 @@ def test_500_paper_announcement_is_ranked_within_budget_and_renders_quickly(
     elapsed = datetime.now(UTC) - started
 
     assert response.status_code == 200
-    assert response.text.count('class="paper-entry"') == 500
+    assert response.text.count('class="paper-entry"') == 1
+    expanded = client.get("/digest/2026-01-02?show_below=1").text
+    assert expanded.count('class="paper-entry"') == 500
     assert "Budget reached" in response.text
-    assert "ranked only — budget reached" in response.text
-    assert "screened only — budget reached" in response.text
+    assert "ranked only — budget reached" in expanded
+    assert "screened only — budget reached" in expanded
     # CI runners can vary by a few milliseconds around the 2-second target.
     # Keep the regression guard while allowing normal scheduling variance.
     assert elapsed.total_seconds() < 2.5

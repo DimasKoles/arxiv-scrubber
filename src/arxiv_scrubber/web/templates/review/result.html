@@ -16,9 +16,9 @@
   {% for highlight in highlights %}
   <article class="highlight highlight-{{ highlight.verdict }}"><p><strong>{% if highlight.verdict == "supports" %}{{ _("confirms") }}{% else %}{{ _("contradicts") }}{% endif %}</strong> — {{ highlight.claim_text | math_text }}</p>
     <p><a href="/papers/{{ highlight.paper_id }}">{{ highlight.paper_title | math_text }}</a> · <a href="https://arxiv.org/abs/{{ highlight.arxiv_id }}" rel="noopener noreferrer">{% trans id=highlight.arxiv_id %}arXiv:{{ id }}{% endtrans %}</a></p>
-    <blockquote>{{ highlight.quote | math_text }}</blockquote><p>{{ highlight.explanation | math_text }}</p>
+    <blockquote>{{ highlight.quote | quote_text }}</blockquote><p>{{ highlight.explanation | math_text }}</p>
     {% from "components/feedback_buttons.html" import feedback_buttons %}
-    {{ feedback_buttons("verdict-" ~ highlight.verdict_id, "/verdicts/" ~ highlight.verdict_id, (("agree", _("Agree")), ("disagree", _("Disagree"))), highlight_marks.get(highlight.verdict_id), csrf_token) }}
+    {{ feedback_buttons("verdict-" ~ highlight.verdict_id, "/verdicts/" ~ highlight.verdict_id, (("agree", _("Agree")), ("disagree", _("Disagree"))), highlight_marks.get(highlight.verdict_id), csrf_token, _("Is this verdict correct?")) }}
   </article>
   {% endfor %}
 </section>

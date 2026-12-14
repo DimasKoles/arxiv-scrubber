@@ -2,17 +2,34 @@
 
 from __future__ import annotations
 
+import io
 from datetime import UTC, datetime
 
+import pytest
+from babel.messages.mofile import write_mo
+from babel.messages.pofile import read_po
+from babel.support import Translations
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
 from arxiv_scrubber.adapters.store.models import AIConnection, RoleBinding, Setting, SpendEntry
+from arxiv_scrubber.web import templating
 from arxiv_scrubber.web.settings import mask_key
+from scripts.i18n import LOCALES
 
 from .web_helpers import csrf_from
 
 KEY = "sk-secret-key"
+
+
+def _compiled_translations(language: str) -> Translations:
+    """Compile a checked-in catalog so this test does not rely on ignored .mo files."""
+    with (LOCALES / language / "LC_MESSAGES" / "messages.po").open(encoding="utf-8") as source:
+        catalog = read_po(source, locale=language)
+    buffer = io.BytesIO()
+    write_mo(buffer, catalog)
+    buffer.seek(0)
+    return Translations(buffer)
 
 
 def _form(client: TestClient, **overrides: str) -> dict[str, str]:
@@ -46,7 +63,7 @@ def test_mask_key_shows_first_three_and_last_four() -> None:
     assert mask_key(None) == ""
 
 
-def test_page_has_no_provider_fields_and_links_to_the_connections_page(signed_in: TestClient) -> None:
+def test_page_has_no_provider_fields_and_links_to_other_settings(signed_in: TestClient) -> None:
     response = signed_in.get("/settings")
     assert response.status_code == 200
     assert KEY not in response.text
@@ -60,8 +77,33 @@ def test_page_has_no_provider_fields_and_links_to_the_connections_page(signed_in
         "analysis_threshold",
     ):
         assert f'name="{field}"' not in response.text
-    assert 'href="/connections"' in response.text
+    for path in ("/profile", "/schedule", "/connections", "/connections/roles"):
+        assert f'href="{path}"' in response.text
     assert 'name="daily_budget_usd"' in response.text
+
+
+@pytest.mark.parametrize(
+    ("language", "heading", "description"),
+    [
+        ("en", "Other settings", "Interests, categories, and ranking settings."),
+        ("ru", "Другие настройки", "Интересы, категории и настройки ранжирования."),
+        ("uk", "Інші налаштування", "Інтереси, категорії та налаштування ранжування."),
+    ],
+)
+def test_other_settings_are_translated(
+    signed_in: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    heading: str,
+    description: str,
+) -> None:
+    translations = _compiled_translations(language)
+    monkeypatch.setattr(templating, "get_translations", lambda _: translations)
+
+    response = signed_in.get("/settings", cookies={"lang": language})
+
+    assert heading in response.text
+    assert description in response.text
 
 
 def test_page_shows_todays_spend_against_budget(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:

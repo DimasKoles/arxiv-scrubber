@@ -46,7 +46,9 @@ def test_every_option_is_a_preset_with_its_guidance() -> None:
     assert PRESETS["openrouter_free"].reading_model == "openrouter/free"
     assert PRESETS["compatible"].base_url is None
     gemini = PRESETS["gemini"]
-    assert (gemini.reading_model, gemini.judging_model) == ("gemini-2.5-flash", "gemini-2.5-flash")
+    # Google closed gemini-2.5-flash to new keys (404 "no longer available to new users"), so a new key gets 3.8.
+    assert (gemini.reading_model, gemini.judging_model) == ("gemini-3.8-flash", "gemini-3.8-flash")
+    assert gemini.reading_model in gemini.prices and gemini.judging_model in gemini.prices
     codex = PRESETS["codex_chatgpt"]
     assert (codex.reading_model, codex.judging_model) == ("gpt-5.6-terra", "gpt-5.6-terra")
     assert not codex.reading_evaluated and not codex.judging_evaluated
