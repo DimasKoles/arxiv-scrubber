@@ -507,6 +507,50 @@ def test_model_404_names_the_unavailable_model_and_provider_status(signed_in: Te
     assert "gemini-3.8-flash is not available for this key (provider status 404)" in response.text
 
 
+def test_gemini_role_choices_are_the_key_listed_priced_models_with_recommended_first(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(
+        signed_in,
+        _provider(models=[{"id": "gemini-3.6-flash"}, {"id": "gemini-3.8-flash"}, {"id": "unpriced-model"}]),
+    )
+    _add(signed_in, "gemini")
+    [connection] = _connections(sessions)
+
+    page = signed_in.get("/connections/roles").text
+
+    assert page.index('value="gemini-3.8-flash"') < page.index('value="gemini-3.6-flash"')
+    assert 'value="unpriced-model"' not in page
+    assert page.count('value="gemini-3.8-flash"') == 3
+    assert page.count('value="gemini-3.6-flash"') == 3
+
+
+def test_gemini_role_choices_fall_back_to_the_priced_table_when_listing_fails(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    with sessions.begin() as session:
+        session.add(
+            AIConnection(
+                kind="api",
+                preset="gemini",
+                label="Gemini",
+                base_url=None,
+                api_key=KEY,
+                cost_class="priced",
+                status="working",
+                last_error=None,
+                tested_at=None,
+                created_at="2026-12-14T00:00:00Z",
+            )
+        )
+    _use(signed_in, _provider(list_status=401))
+
+    page = signed_in.get("/connections/roles").text
+
+    assert page.index('value="gemini-3.8-flash"') < page.index('value="gemini-3.6-flash"')
+    assert 'value="gemini-2.5-flash"' in page
+
+
 @pytest.mark.parametrize(
     ("provider", "message"),
     [

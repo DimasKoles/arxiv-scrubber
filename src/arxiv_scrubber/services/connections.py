@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from urllib.parse import urlparse
@@ -69,6 +69,8 @@ class ProbeResult:
     # The message key of the failure; ``None`` on success.
     error: str | None = None
     model: str | None = None
+    # The usable model chosen for each primary role, including a table-preset fallback.
+    role_models: dict[str, str] = field(default_factory=dict)
     cost_class: str | None = None
     # The default model and provider status for a 404, enough for a translated user-facing explanation.
     error_model: str | None = None
@@ -170,15 +172,38 @@ def test(session: Session, connection_id: int, *, client: httpx.Client | None = 
     )
     tested_model: str | None = None
     reported_model: str | None = None
+    role_models: dict[str, str] = {}
     error_model: str | None = None
     error_status: int | None = None
     try:
         models = llm.list_models()
-        defaults = tuple(dict.fromkeys((preset.reading_model, preset.judging_model)))
-        models_to_probe = defaults or ((models[0] if models else None),)
-        for tested_model in models_to_probe:
-            model, cost_class = _probe(session, connection, llm, models, tested_model)
-            reported_model = reported_model or model
+        probes: dict[str, tuple[str, str] | None] = {}
+        for role in ROLES:
+            default = preset.reading_model if role == "reading" else preset.judging_model
+            candidates = preset.reading_candidates if role == "reading" else preset.judging_candidates
+            models_to_try = candidates or (default or (models[0] if models else None),)
+            for candidate in models_to_try:
+                if candidate is None or candidate not in models:
+                    continue
+                tested_model = candidate
+                probe = probes.get(candidate)
+                if probe is None and candidate not in probes:
+                    try:
+                        probe = _probe(session, connection, llm, models, candidate)
+                    except ProviderUnavailable as unavailable:
+                        if unavailable.status_code not in {404, 422}:
+                            raise
+                        probes[candidate] = None
+                        error_model, error_status = candidate, unavailable.status_code
+                        continue
+                    probes[candidate] = probe
+                if probe is not None:
+                    model, cost_class = probe
+                    role_models[role] = model
+                    reported_model = reported_model or model
+                    break
+            else:
+                raise _Failed(MODEL_UNAVAILABLE)
     except _Failed as failure:
         error = failure.key
     except LimitReached as limit:
@@ -200,7 +225,7 @@ def test(session: Session, connection_id: int, *, client: httpx.Client | None = 
         connection.tested_at = utcnow_iso()
         _resume_paused_jobs(session, connection.id)
         session.commit()
-        return ProbeResult(ok=True, model=reported_model, cost_class=cost_class)
+        return ProbeResult(ok=True, model=reported_model, role_models=role_models, cost_class=cost_class)
     connection.status = "failing"
     connection.last_error = error
     connection.tested_at = utcnow_iso()
@@ -299,7 +324,13 @@ def default_model(preset_key: str, role: str) -> tuple[str, bool] | None:
     return None if model is None else (model, evaluated)
 
 
-def bind_defaults(session: Session, connection: AIConnection, tested_model: str | None = None) -> None:
+def bind_defaults(
+    session: Session,
+    connection: AIConnection,
+    tested_model: str | None = None,
+    *,
+    role_models: dict[str, str] | None = None,
+) -> None:
     """Bind the connection's recommended models to every role that has no binding yet (ADR-0020).
 
     A preset with no recommendation (the compatible endpoint) falls back to the model its test used, which the
@@ -307,6 +338,9 @@ def bind_defaults(session: Session, connection: AIConnection, tested_model: str 
     """
     for role in ROLES:
         chosen = default_model(connection.preset, role)
+        found = (role_models or {}).get(role)
+        if found is not None and len(found) <= _MODEL_MAX:
+            chosen = (found, bool(chosen is not None and chosen[0] == found and chosen[1]))
         if chosen is None and tested_model is not None and len(tested_model) <= _MODEL_MAX:
             chosen = (tested_model, False)
         if chosen is None or session.get(RoleBinding, role) is not None:

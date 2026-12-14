@@ -269,6 +269,77 @@ def test_model_404_names_the_model_without_retaining_provider_text(tmp_path: Pat
         assert connection.last_error == connections.MODEL_UNAVAILABLE
 
 
+def test_gemini_uses_the_next_listed_candidate_after_a_404_without_reprobing_it(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    called_models: list[str] = []
+
+    def chat(request: httpx.Request) -> httpx.Response:
+        model = json.loads(request.content)["model"]
+        called_models.append(model)
+        return _status(404)(request) if model == "gemini-3.8-flash" else _ok_reply()
+
+    with sessions() as session:
+        connection = _new(session, "gemini")
+        result = connections.test(
+            session,
+            connection.id,
+            client=_provider(models=[{"id": "gemini-3.8-flash"}, {"id": "gemini-3.6-flash"}], chat=chat),
+        )
+        connections.bind_defaults(session, connection, result.model, role_models=result.role_models)
+
+        assert result.ok
+        assert result.role_models == {"reading": "gemini-3.6-flash", "judging": "gemini-3.6-flash"}
+        assert called_models == ["gemini-3.8-flash", "gemini-3.6-flash"]
+        bindings = {
+            (binding.role, binding.model, binding.evaluated) for binding in session.scalars(select(RoleBinding))
+        }
+        assert bindings == {
+            ("reading", "gemini-3.6-flash", 0),
+            ("judging", "gemini-3.6-flash", 0),
+        }
+
+
+def test_gemini_reports_the_last_candidate_when_all_listed_candidates_are_unavailable(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions() as session:
+        connection = _new(session, "gemini")
+        result = connections.test(
+            session,
+            connection.id,
+            client=_provider(
+                models=[{"id": f"gemini-{version}-flash"} for version in ("3.8", "3.6", "2.5")],
+                chat=_status(404),
+            ),
+        )
+
+        assert (result.ok, result.error, result.error_model, result.error_status) == (
+            False,
+            connections.MODEL_UNAVAILABLE,
+            "gemini-2.5-flash",
+            404,
+        )
+
+
+def test_gemini_stops_on_a_bad_key_without_trying_a_fallback(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    called_models: list[str] = []
+
+    def chat(request: httpx.Request) -> httpx.Response:
+        called_models.append(json.loads(request.content)["model"])
+        return _status(401)(request)
+
+    with sessions() as session:
+        connection = _new(session, "gemini")
+        result = connections.test(
+            session,
+            connection.id,
+            client=_provider(models=[{"id": "gemini-3.8-flash"}, {"id": "gemini-3.6-flash"}], chat=chat),
+        )
+
+        assert (result.ok, result.error) == (False, connections.BAD_KEY)
+        assert called_models == ["gemini-3.8-flash"]
+
+
 @pytest.mark.parametrize(
     ("status", "reason", "expected"),
     [

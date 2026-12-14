@@ -37,7 +37,9 @@ def valid_model_id(value: str) -> bool:
     return bool(_MODEL_ID.fullmatch(value))
 
 
-def choices_for_preset(preset_key: str, *, client: httpx.Client | None = None) -> list[ModelChoice]:
+def choices_for_preset(
+    preset_key: str, *, client: httpx.Client | None = None, listed_ids: list[str] | None = None
+) -> list[ModelChoice]:
     """Return selectable models, using the public OpenRouter catalogue when available.
 
     The public endpoint deliberately receives no connection key.  A supplied client is a
@@ -48,11 +50,16 @@ def choices_for_preset(preset_key: str, *, client: httpx.Client | None = None) -
         choices = _openrouter_choices(client)
         if choices:
             return choices
-    return _preset_choices(preset)
+    return _preset_choices(preset, listed_ids)
 
 
-def _preset_choices(preset: Preset) -> list[ModelChoice]:
-    ids = tuple(dict.fromkeys(value for value in (preset.reading_model, preset.judging_model) if value))
+def _preset_choices(preset: Preset, listed_ids: list[str] | None = None) -> list[ModelChoice]:
+    if preset.price_source == "table":
+        ids = tuple(model for model in preset.prices if listed_ids is None or model in listed_ids)
+        recommended = tuple(value for value in (preset.reading_model, preset.judging_model) if value in ids)
+        ids = tuple(dict.fromkeys((*recommended, *ids)))
+    else:
+        ids = tuple(dict.fromkeys(value for value in (preset.reading_model, preset.judging_model) if value))
     return [
         ModelChoice(model_id, model_id, "", *preset.prices.get(model_id, (None, None)))
         for model_id in ids

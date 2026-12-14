@@ -17,6 +17,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from arxiv_scrubber.adapters.llm.catalog import ModelChoice, choices_for_preset
+from arxiv_scrubber.adapters.llm.client import OpenAICompatibleChat, ProviderUnavailable
 from arxiv_scrubber.adapters.llm.presets import PRESETS, codex_subscription_enabled, offered_presets
 from arxiv_scrubber.adapters.store.models import AIConnection, ProfileTopic, RoleBinding, SpendEntry
 from arxiv_scrubber.cli_runner.client import CliRunnerClient, DeviceCode, RunnerError
@@ -300,7 +301,7 @@ def codex_sign_in_status(
 def _test(session: Session, connection: AIConnection, client: httpx.Client | None) -> ProbeResult:
     result = service.test(session, connection.id, client=client)
     if result.ok:
-        service.bind_defaults(session, connection, result.model)
+        service.bind_defaults(session, connection, result.model, role_models=result.role_models)
     return result
 
 
@@ -416,7 +417,16 @@ def _model_options(connection: AIConnection, role: str, client: httpx.Client | N
     """Display-safe choices for a connection; each option carries its per-million prices."""
     recommended = service.default_model(connection.preset, role)
     recommended_id = recommended[0] if recommended else None
-    choices = choices_for_preset(connection.preset, client=client)
+    preset = PRESETS[connection.preset]
+    listed_ids: list[str] | None = None
+    if preset.price_source == "table":
+        try:
+            listed_ids = OpenAICompatibleChat(
+                preset.base_url or connection.base_url or "", connection.api_key or "", client=client, preset=preset
+            ).list_models()
+        except (httpx.HTTPError, ProviderUnavailable, ValueError):
+            pass
+    choices = choices_for_preset(connection.preset, client=client, listed_ids=listed_ids)
     return [_model_option(choice, choice.id == recommended_id) for choice in choices]
 
 

@@ -31,9 +31,22 @@ class Preset:
     limits_key: str
     # Per-token (prompt, completion) prices of a ``table`` preset; the page shows ``prices_date``.
     prices: PriceTable = field(default_factory=dict)
+    # Ordered fallbacks for table-priced presets. An empty tuple retains the fixed default behaviour.
+    reading_candidates: tuple[str, ...] = ()
+    judging_candidates: tuple[str, ...] = ()
     prices_date: str | None = None
     # The provider's documented free requests per day, when it is a fixed number; ``None`` when it varies.
     free_daily_requests: int | None = None
+
+    def __post_init__(self) -> None:
+        """Keep table-priced fallback choices safe to call without provider prices."""
+        candidates = (*self.reading_candidates, *self.judging_candidates)
+        if self.price_source == "table" and any(model not in self.prices for model in candidates):
+            raise ValueError("table-priced preset candidates must have a price")
+        if self.reading_candidates and self.reading_model != self.reading_candidates[0]:
+            raise ValueError("reading_model must be the first reading candidate")
+        if self.judging_candidates and self.judging_model != self.judging_candidates[0]:
+            raise ValueError("judging_model must be the first judging candidate")
 
 
 def _per_million(prompt: str, completion: str) -> tuple[Decimal, Decimal]:
@@ -127,6 +140,8 @@ PRESETS: dict[str, Preset] = {
                 "gemini-3.6-flash": _per_million("1.50", "7.50"),
                 "gemini-3.8-flash": _per_million("1.50", "7.50"),
             },
+            reading_candidates=("gemini-3.8-flash", "gemini-3.6-flash", "gemini-2.5-flash"),
+            judging_candidates=("gemini-3.8-flash", "gemini-3.6-flash", "gemini-2.5-flash"),
             prices_date="2026-12-14",
         ),
         Preset(
