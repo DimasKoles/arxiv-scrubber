@@ -53,8 +53,12 @@ from arxiv_scrubber.web import papers as papers_module
 from arxiv_scrubber.web import schedule as schedule_module
 from arxiv_scrubber.worker.registry import HANDLERS, Deps
 from arxiv_scrubber.worker.scheduler import _open_digest_actions
-from tests.eval.test_judge_evaluation import FIXTURE_SAMPLE, _replies
 from tests.services.test_drafts import DRAFT_TEXT, SECRET_SENTENCE, _text_pdf
+
+try:
+    from tests.eval.test_judge_evaluation import FIXTURE_SAMPLE, _replies
+except ModuleNotFoundError:  # the evaluation samples are not published
+    pytest.skip("evaluation samples are not published", allow_module_level=True)
 
 NOW = datetime(2026, 4, 2, 12, 0, tzinfo=UTC)
 STAMP = "2026-01-01T00:00:00Z"
