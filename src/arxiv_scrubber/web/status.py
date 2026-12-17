@@ -25,6 +25,7 @@ from arxiv_scrubber.adapters.store.models import (
     ProfileCategory,
     ProfileMethodCategory,
     ProfileTopic,
+    RoleBinding,
     Screening,
     Setting,
     SpendEntry,
@@ -37,6 +38,7 @@ from arxiv_scrubber.services.connections import suggested_backup, switches_today
 from arxiv_scrubber.services.review import uses_guarded_free_keys, uses_only_free_connections
 from arxiv_scrubber.services.schedule import late_runs, next_run_time
 from arxiv_scrubber.web.deps import get_session, require_researcher
+from arxiv_scrubber.web.estimates import next_run_estimate
 from arxiv_scrubber.web.messages import render_message
 from arxiv_scrubber.web.settings import load_settings
 from arxiv_scrubber.web.templating import render, translator
@@ -87,6 +89,19 @@ class SwitchLine:
     needs_sign_in: bool
     suggestion_id: int | None = None
     suggestion_label: str | None = None
+
+
+@dataclass(frozen=True)
+class ActiveJob:
+    job: Job
+    category: str | None
+    announce_date: str | None
+    papers: int | None
+    elapsed: timedelta
+    connection: str | None
+    model: str | None
+    spent_micros: int
+    interrupted: bool
 
 
 def safe_job_error(error: str | None, translations: Translations) -> str:
@@ -299,24 +314,91 @@ def job_time(job: Job, settings: Setting, language: str = "en") -> str:
 
 def late_run_lines(session: Session, translations: Translations, settings: Setting, language: str) -> list[str]:
     """Describe each recent run that started more than five minutes after its run time."""
-    return [
-        translations.gettext("run due %(due)s started %(started)s")
-        % {
-            "due": format_datetime(
-                datetime.strptime(job.scheduled_for or "", _TIME_FORMAT).replace(tzinfo=UTC),
-                format="EEE, d MMMM, HH:mm",
-                tzinfo=ZoneInfo(settings.time_zone),
-                locale=language,
-            ),
-            "started": format_datetime(
-                datetime.strptime(job.locked_at or "", _TIME_FORMAT).replace(tzinfo=UTC),
-                format="EEE, d MMMM, HH:mm",
-                tzinfo=ZoneInfo(settings.time_zone),
-                locale=language,
-            ),
-        }
-        for job in late_runs(session)
-    ]
+    lines: list[str] = []
+    seen_slots: set[str] = set()
+    for job in late_runs(session):
+        if job.scheduled_for in seen_slots:
+            continue
+        seen_slots.add(job.scheduled_for or "")
+        lines.append(
+            translations.gettext("run due %(due)s started %(started)s")
+            % {
+                "due": format_datetime(
+                    datetime.strptime(job.scheduled_for or "", _TIME_FORMAT).replace(tzinfo=UTC),
+                    format="EEE, d MMMM, HH:mm",
+                    tzinfo=ZoneInfo(settings.time_zone),
+                    locale=language,
+                ),
+                "started": format_datetime(
+                    datetime.strptime(job.locked_at or "", _TIME_FORMAT).replace(tzinfo=UTC),
+                    format="EEE, d MMMM, HH:mm",
+                    tzinfo=ZoneInfo(settings.time_zone),
+                    locale=language,
+                ),
+            }
+        )
+    return lines
+
+
+def active_jobs(session: Session, now: datetime, ledger_day: str) -> list[ActiveJob]:
+    """List active work with only safe, researcher-facing progress details."""
+    jobs = session.scalars(
+        select(Job)
+        .where(
+            Job.status.in_(("queued", "running")),
+            Job.paused_reason.is_(None),
+            # A queued job whose time has not come waits for its schedule slot; it is not running.
+            Job.next_run_at <= now.strftime(_TIME_FORMAT),
+        )
+        .order_by(Job.locked_at.is_(None), Job.locked_at, Job.id)
+    )
+    lines: list[ActiveJob] = []
+    for job in jobs:
+        try:
+            payload = json.loads(job.payload)
+        except json.JSONDecodeError:
+            payload = {}
+        announcement_id = payload.get("announcement_id") if isinstance(payload, dict) else None
+        announcement = session.get(Announcement, announcement_id) if isinstance(announcement_id, int) else None
+        papers = (
+            session.scalar(
+                select(func.count())
+                .select_from(AnnouncementPaper)
+                .where(AnnouncementPaper.announcement_id == announcement.id)
+            )
+            if announcement is not None
+            else None
+        )
+        started = job.locked_at or job.created_at
+        elapsed = max(now - datetime.strptime(started, _TIME_FORMAT).replace(tzinfo=UTC), timedelta())
+        spend = session.scalar(
+            select(
+                func.coalesce(func.sum(func.coalesce(SpendEntry.actual_micros, SpendEntry.reserved_micros)), 0)
+            ).where(SpendEntry.job_id == job.id, SpendEntry.day == ledger_day)
+        )
+        role = "judging" if job.type == "screen" else "reading" if job.type == "analyse_paper" else None
+        binding = session.get(RoleBinding, role) if role else None
+        connection = session.get(AIConnection, binding.connection_id) if binding else None
+        last_progress = session.scalar(
+            select(func.max(func.coalesce(SpendEntry.settled_at, SpendEntry.created_at))).where(
+                SpendEntry.job_id == job.id
+            )
+        )
+        quiet = now - datetime.strptime(max(started, last_progress or started), _TIME_FORMAT).replace(tzinfo=UTC)
+        lines.append(
+            ActiveJob(
+                job=job,
+                category=announcement.category if announcement else None,
+                announce_date=announcement.announce_date if announcement else None,
+                papers=papers,
+                elapsed=elapsed,
+                connection=connection.label if connection else None,
+                model=binding.model if binding else None,
+                spent_micros=int(spend or 0),
+                interrupted=job.status == "running" and quiet > timedelta(minutes=10),
+            )
+        )
+    return lines
 
 
 def switch_lines(session: Session, today: str) -> list[SwitchLine]:
@@ -399,7 +481,9 @@ def status_page(request: Request, session: Annotated[Session, Depends(get_sessio
             and provider.text == translations.gettext("unknown")
         ),
         next_run=next_run_line(settings, now, language),
+        next_run_estimate=next_run_estimate(session, now),
         late_runs=late_run_lines(session, translations, settings, language),
+        active_jobs=active_jobs(session, now, ledger_today),
         failed_jobs=failed_jobs,
         retrying_jobs=retrying_jobs,
         retry_time=lambda job: status_retry_time(job, settings, language),

@@ -40,6 +40,8 @@ def test_every_component_macro_exists_and_escapes_untrusted_text() -> None:
         claim_number=1,
         stale_reason=PAYLOAD,
         mark=None,
+        model=PAYLOAD,
+        made_at=PAYLOAD,
     )
     html = _render(
         """
@@ -119,8 +121,8 @@ def test_top_nav_groups_links_and_no_two_links_share_a_label(language: str) -> N
     html = _nav(language)
 
     labels = re.findall(r"<a href=\"/[^\"]*\"[^>]*>([^<]+)</a>", html)
-    assert len(labels) == 15
-    assert len(set(labels)) == 15
+    assert len(labels) == 16
+    assert len(set(labels)) == 16
     assert html.count("<summary>") == 2
     assert 'class="nav-heading"' in html
     assert html.index('href="/digest"') < html.index("<summary>") < html.index('href="/profile"')

@@ -1,10 +1,11 @@
-{#- VerdictCard: verdict has id, claim_text, label, quote, explanation, paper_version, stale_reason (or None) and mark. -#}
+{#- VerdictCard: verdict has id, claim_text, label, quote, explanation, paper_version, stale_reason (or None), mark, model and made_at. -#}
 {% from "components/status_badge.html" import status_badge, status_text %}
 {% from "components/feedback_buttons.html" import feedback_buttons %}
 {% macro verdict_card(verdict, csrf_token) %}
 <section id="verdict-{{ verdict.id }}" class="verdict-card verdict-{{ verdict.label }}">
   <p class="claim">{{ _("Claim %(claim)s", claim=verdict.claim_number) }}. {{ verdict.claim_text | math_text }}</p>
   <p>{{ status_badge(verdict.label) }} <small>{% trans version=verdict.paper_version %}paper version v{{ version }}{% endtrans %}</small>
+    {% if verdict.model %}<small>{% trans model=verdict.model, date=verdict.made_at %}made by {{ model }} on {{ date }}{% endtrans %}</small>{% endif %}
     {% if verdict.stale_reason %}{{ status_badge(_("out of date — %(reason)s", reason=status_text(verdict.stale_reason))) }}{% endif %}</p>
   {% if verdict.quote %}<blockquote>{{ verdict.quote | quote_text }}</blockquote>{% endif %}
   {% if verdict.explanation %}<p class="verdict-explanation">{{ verdict.explanation | math_text }}</p>{% endif %}

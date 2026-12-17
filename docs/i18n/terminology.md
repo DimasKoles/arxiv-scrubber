@@ -4,11 +4,15 @@ One translation per term, used the same way on every page, message and instructi
 
 | English | Українська | Русский |
 |---|---|---|
+| Action | Дія | Действие |
+| Action summary | Підсумок дії | Итог действия |
+| Activity journal | Журнал активності | Журнал активности |
 | AI connection | ШІ-підключення | ИИ-подключение |
 | Analytics | Аналітика | Аналитика |
 | Announcement | Оголошення | Объявление |
 | Candidate paper | Стаття-кандидат | Статья-кандидат |
 | Claim verdict | Вердикт щодо твердження | Вердикт по утверждению |
+| Cost estimate | Оцінка вартості | Оценка стоимости |
 | Deep analysis | Глибокий аналіз | Глубокий анализ |
 | Disputed verdict | Оскаржений вердикт | Оспоренный вердикт |
 | Digest | Дайджест | Дайджест |
@@ -27,6 +31,7 @@ One translation per term, used the same way on every page, message and instructi
 | Overview card | Огляд | Обзор |
 | Own paper | Власна стаття | Собственная статья |
 | Paper | Стаття | Статья |
+| Paper provenance | Походження аналізу статті | Происхождение анализа статьи |
 | Paper question | Питання до статей | Вопрос по статьям |
 | Question limit | Ліміт на питання | Лимит на вопросы |
 | Reading | Читання | Чтение |

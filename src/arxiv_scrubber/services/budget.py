@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from time import perf_counter
 from typing import Literal
+from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel
 from sqlalchemy import case, func, select
@@ -19,7 +21,9 @@ from arxiv_scrubber.adapters.llm.client import (
     SignInExpired,
 )
 from arxiv_scrubber.adapters.store.db import utcnow_iso
-from arxiv_scrubber.adapters.store.models import AIConnection, Review, Setting, SpendEntry
+from arxiv_scrubber.adapters.store.models import AIConnection, CallPaper, Job, Review, Setting, SpendEntry
+from arxiv_scrubber.domain.composition import Composition, serialize_composition
+from arxiv_scrubber.services.actions import current_action
 
 _REPAIR_INSTRUCTION_CHARS = len("Return only JSON matching the schema.\n\nInvalid reply:\n")
 
@@ -81,6 +85,12 @@ def reserve(
     budget_micros: int | None = None,
     review_id: int | None = None,
     stage_cap_micros: int | None = None,
+    action_id: int | None = None,
+    attempt_kind: str | None = None,
+    provider_url: str | None = None,
+    connection_label: str | None = None,
+    composition: str | None = None,
+    paper_versions: list[int] | None = None,
 ) -> SpendEntry | BudgetReached:
     """Atomically reserve a call cost, or return ``BudgetReached`` naming the cap that refused it.
 
@@ -118,6 +128,14 @@ def reserve(
         job_id=job_id,
         review_id=review_id,
         connection_id=connection_id,
+        action_id=action_id,
+        attempt_kind=attempt_kind,
+        provider_url=provider_url,
+        connection_label=connection_label,
+        duration_ms=None,
+        outcome=None,
+        provider_status=None,
+        composition=composition,
         model=model,
         cost_class=cost_class,
         reserved_micros=reserved_micros,
@@ -130,6 +148,9 @@ def reserve(
     )
     session.add(entry)
     session.flush()
+    for paper_version_id in sorted(set(paper_versions or [])):
+        session.add(CallPaper(spend_entry_id=entry.id, paper_version_id=paper_version_id))
+    session.flush()
     return entry
 
 
@@ -140,6 +161,10 @@ def settle(
     *,
     input_tokens: int | None = None,
     output_tokens: int | None = None,
+    duration_ms: int | None = None,
+    outcome: str | None = None,
+    provider_status: int | None = None,
+    cost_source: Literal["reported", "estimate"] | None = None,
 ) -> bool:
     """Record what the provider charged for a reserved request."""
     if actual_micros < 0:
@@ -151,6 +176,10 @@ def settle(
     entry.actual_micros = actual_micros if entry.cost_class == "priced" else 0
     entry.input_tokens = input_tokens
     entry.output_tokens = output_tokens
+    entry.duration_ms = duration_ms
+    entry.outcome = outcome
+    entry.provider_status = provider_status
+    entry.cost_source = cost_source
     entry.status = "settled"
     entry.settled_at = utcnow_iso()
     session.add(entry)
@@ -158,10 +187,20 @@ def settle(
     return reclassified
 
 
-def release(session: Session, entry: SpendEntry) -> None:
+def release(
+    session: Session,
+    entry: SpendEntry,
+    *,
+    duration_ms: int | None = None,
+    outcome: str | None = None,
+    provider_status: int | None = None,
+) -> None:
     """Release a reservation whose request provably never reached the provider."""
     _begin_write(session)
     entry.status = "released"
+    entry.duration_ms = duration_ms
+    entry.outcome = outcome
+    entry.provider_status = provider_status
     entry.settled_at = utcnow_iso()
     session.add(entry)
     session.flush()
@@ -186,6 +225,9 @@ def paid_call[T: BaseModel](
     cost_class: str = "priced",
     draft_id: int | None = None,
     switch_on_refusal: bool = True,
+    ledger_entries: list[SpendEntry] | None = None,
+    composition: Composition | None = None,
+    paper_versions: list[int] | None = None,
 ) -> T | BudgetReached | ModelOutputInvalid:
     """Reserve, execute, and settle up to one original request and one repair.
 
@@ -206,10 +248,12 @@ def paid_call[T: BaseModel](
     """
     current_llm, current_model = llm, model
     current_connection_id, current_cost_class = connection_id, cost_class
+    attempt_kind: Literal["first", "retry", "switch"] = _attempt_kind(session, job_id)
     if current_connection_id is not None:
         connection = session.get(AIConnection, current_connection_id)
         if (
             connection is not None
+            and switch_on_refusal
             and connection.unavailable_until is not None
             and connection.unavailable_until > utcnow_iso()
         ):
@@ -243,6 +287,10 @@ def paid_call[T: BaseModel](
                 stage_cap_micros=stage_cap_micros,
                 connection_id=current_connection_id,
                 cost_class=current_cost_class,
+                ledger_entries=ledger_entries,
+                composition=composition,
+                paper_versions=paper_versions,
+                attempt_kind=attempt_kind,
             )
         except LimitReached as error:
             if not switch_on_refusal or current_connection_id is None or error.reason not in {"quota", "credit"}:
@@ -262,6 +310,7 @@ def paid_call[T: BaseModel](
             raise refusal
         current_llm, current_model = selected.llm, selected.model
         current_connection_id, current_cost_class = selected.connection.id, selected.connection.cost_class or "priced"
+        attempt_kind = "switch"
 
 
 def _paid_call_once[T: BaseModel](
@@ -281,6 +330,10 @@ def _paid_call_once[T: BaseModel](
     stage_cap_micros: int | None = None,
     connection_id: int | None = None,
     cost_class: str = "priced",
+    ledger_entries: list[SpendEntry] | None = None,
+    composition: Composition | None = None,
+    paper_versions: list[int] | None = None,
+    attempt_kind: str = "first",
 ) -> T | BudgetReached | ModelOutputInvalid:
     """Perform one ledgered call; the public wrapper chooses a backup after durable refusals."""
     ledger_day = day or datetime.now(UTC).date().isoformat()
@@ -298,23 +351,30 @@ def _paid_call_once[T: BaseModel](
         stage_cap_micros=stage_cap_micros,
         connection_id=connection_id,
         cost_class=cost_class,
+        composition=composition,
+        paper_versions=paper_versions,
+        attempt_kind=attempt_kind,
     )
     if isinstance(first, BudgetReached):
         session.commit()
         return first
     session.commit()
     try:
-        return _complete_and_settle(
-            session,
-            llm,
-            first,
-            model=model,
-            system=system,
-            user=user,
-            schema=schema,
-            max_tokens=max_tokens,
-            repair_of=None,
-        )
+        try:
+            return _complete_and_settle(
+                session,
+                llm,
+                first,
+                model=model,
+                system=system,
+                user=user,
+                schema=schema,
+                max_tokens=max_tokens,
+                repair_of=None,
+            )
+        finally:
+            if ledger_entries is not None:
+                ledger_entries.append(first)
     except ModelOutputInvalid as invalid:
         repair = _reserve_for_call(
             session,
@@ -330,22 +390,29 @@ def _paid_call_once[T: BaseModel](
             stage_cap_micros=stage_cap_micros,
             connection_id=connection_id,
             cost_class=cost_class,
+            composition=composition,
+            paper_versions=paper_versions,
+            attempt_kind="repair",
         )
         if isinstance(repair, BudgetReached):
             session.commit()
             return repair
         session.commit()
-        return _complete_and_settle(
-            session,
-            llm,
-            repair,
-            model=model,
-            system=system,
-            user=user,
-            schema=schema,
-            max_tokens=max_tokens,
-            repair_of=invalid.raw_reply,
-        )
+        try:
+            return _complete_and_settle(
+                session,
+                llm,
+                repair,
+                model=model,
+                system=system,
+                user=user,
+                schema=schema,
+                max_tokens=max_tokens,
+                repair_of=invalid.raw_reply,
+            )
+        finally:
+            if ledger_entries is not None:
+                ledger_entries.append(repair)
 
 
 def _reserve_for_call(
@@ -363,6 +430,9 @@ def _reserve_for_call(
     stage_cap_micros: int | None,
     connection_id: int | None,
     cost_class: str,
+    composition: Composition | None,
+    paper_versions: list[int] | None,
+    attempt_kind: str,
 ) -> SpendEntry | BudgetReached:
     estimate = llm.estimate_micros(model=model, prompt_chars=prompt_chars, max_tokens=max_tokens)
     if estimate is None:
@@ -379,6 +449,12 @@ def _reserve_for_call(
         budget_micros=budget_micros,
         review_id=review_id,
         stage_cap_micros=stage_cap_micros,
+        action_id=current_action.get(),
+        attempt_kind=attempt_kind,
+        provider_url=_provider_url(llm),
+        connection_label=_connection_label(session, connection_id),
+        composition=serialize_composition(composition),
+        paper_versions=paper_versions,
     )
 
 
@@ -394,6 +470,7 @@ def _complete_and_settle[T: BaseModel](
     max_tokens: int,
     repair_of: str | None,
 ) -> T:
+    started_at = perf_counter()
     try:
         result, usage = llm.complete_json(
             model=model,
@@ -405,20 +482,48 @@ def _complete_and_settle[T: BaseModel](
         )
     except ModelOutputInvalid as error:
         _settle_and_commit(
-            session, entry, error.usage.cost_micros, error.usage.prompt_tokens, error.usage.completion_tokens
+            session,
+            entry,
+            error.usage.cost_micros,
+            error.usage.prompt_tokens,
+            error.usage.completion_tokens,
+            duration_ms=_duration_ms(started_at),
+            outcome="invalid_reply",
         )
         raise
     except ProviderUnavailable as error:
+        outcome = "refused" if isinstance(error, (LimitReached, SignInExpired)) else "provider_error"
         if error.never_billed:
-            release(session, entry)
+            release(
+                session,
+                entry,
+                duration_ms=_duration_ms(started_at),
+                outcome=outcome,
+                provider_status=error.status_code,
+            )
             session.commit()
         else:
-            _settle_and_commit(session, entry, None)
+            _settle_and_commit(
+                session,
+                entry,
+                None,
+                duration_ms=_duration_ms(started_at),
+                outcome=outcome,
+                provider_status=error.status_code,
+            )
         raise
     except BaseException:
-        _settle_and_commit(session, entry, None)
+        _settle_and_commit(session, entry, None, duration_ms=_duration_ms(started_at), outcome="provider_error")
         raise
-    _settle_and_commit(session, entry, usage.cost_micros, usage.prompt_tokens, usage.completion_tokens)
+    _settle_and_commit(
+        session,
+        entry,
+        usage.cost_micros,
+        usage.prompt_tokens,
+        usage.completion_tokens,
+        duration_ms=_duration_ms(started_at),
+        outcome="ok",
+    )
     return result
 
 
@@ -428,6 +533,9 @@ def _settle_and_commit(
     cost_micros: int | None,
     input_tokens: int | None = None,
     output_tokens: int | None = None,
+    duration_ms: int | None = None,
+    outcome: str | None = None,
+    provider_status: int | None = None,
 ) -> None:
     """Settle at the reported cost, or at the reserved amount when the cost is unknown."""
     settle(
@@ -436,5 +544,42 @@ def _settle_and_commit(
         entry.reserved_micros if cost_micros is None else cost_micros,
         input_tokens=input_tokens,
         output_tokens=output_tokens,
+        duration_ms=duration_ms,
+        outcome=outcome,
+        provider_status=provider_status,
+        cost_source="estimate" if cost_micros is None else "reported",
     )
     session.commit()
+
+
+def _attempt_kind(session: Session, job_id: int | None) -> Literal["first", "retry"]:
+    job = session.get(Job, job_id) if job_id is not None else None
+    return "retry" if job is not None and job.attempts > 1 else "first"
+
+
+def _connection_label(session: Session, connection_id: int | None) -> str | None:
+    connection = session.get(AIConnection, connection_id) if connection_id is not None else None
+    return connection.label if connection is not None else None
+
+
+def _provider_url(llm: ChatModel) -> str | None:
+    base_url = getattr(llm, "base_url", None)
+    if not isinstance(base_url, str):
+        return None
+    parsed = urlsplit(base_url)
+    if not parsed.scheme or parsed.hostname is None:
+        return None
+    host = parsed.hostname
+    if ":" in host:
+        host = f"[{host}]"
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if port is not None:
+        host = f"{host}:{port}"
+    return urlunsplit((parsed.scheme, host, parsed.path, "", ""))
+
+
+def _duration_ms(started_at: float) -> int:
+    return max(0, round((perf_counter() - started_at) * 1000))

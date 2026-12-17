@@ -36,7 +36,7 @@ def analyse(session: Session, job: Job, deps: Deps) -> None:
         )
     except AnalysisUnavailable as error:
         if error.pause_reason is not None:
-            pause(session, job, next_digest_run(session, deps.clock()), error.pause_reason)
+            pause(session, job, next_digest_run(session, deps.clock()), error.pause_reason, now=deps.clock())
             raise JobPaused from error
         if job.attempts < job.max_attempts:
             raise

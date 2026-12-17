@@ -14,8 +14,18 @@ from sqlalchemy.orm import Session
 
 from arxiv_scrubber.adapters.arxiv.source import ArxivUnavailable, FullText
 from arxiv_scrubber.adapters.llm.client import ChatModel, LimitReached, ModelOutputInvalid, SignInExpired
-from arxiv_scrubber.adapters.store.models import Claim, Judgement, Paper, PaperText, PaperVersion, ProfileTopic
+from arxiv_scrubber.adapters.store.models import (
+    AIConnection,
+    Claim,
+    Judgement,
+    Paper,
+    PaperText,
+    PaperVersion,
+    ProfileTopic,
+)
+from arxiv_scrubber.domain.composition import CompositionKind
 from arxiv_scrubber.domain.relevance import Relation
+from arxiv_scrubber.services.actions import current_action
 from arxiv_scrubber.services.budget import BudgetReached, paid_call
 from arxiv_scrubber.services.profile import fingerprint
 from arxiv_scrubber.services.prompts import JUDGE_SYSTEM, explanation_language, in_language, judge_user
@@ -234,6 +244,14 @@ class _Run:
                 review_id=self._review_id,
                 connection_id=self._connection_id,
                 cost_class=self._cost_class,
+                composition=[
+                    (
+                        CompositionKind.FULL_TEXT if paper_text is not None else CompositionKind.ABSTRACT,
+                        len(batch),
+                        len(paper_text) if paper_text is not None else sum(len(item.abstract) for item in batch),
+                    )
+                ],
+                paper_versions=[item.version_id for item in batch],
             )
         except ModelOutputInvalid:
             outcome = None
@@ -268,6 +286,7 @@ class _Run:
     def _store(self, result: JudgeResult) -> None:
         if result.relation is None:
             raise ValueError("only a judged paper is stored")
+        connection = self._session.get(AIConnection, self._connection_id) if self._connection_id is not None else None
         self._session.add(
             Judgement(
                 paper_version_id=result.paper_version_id,
@@ -278,6 +297,10 @@ class _Run:
                 reason=result.reason,
                 full_text_read=int(result.full_text_read),
                 matched_method=result.matched_method,
+                model=self._model,
+                connection_id=self._connection_id,
+                connection_label=connection.label if connection is not None else None,
+                action_id=current_action.get(),
                 created_at=self._timestamp,
             )
         )

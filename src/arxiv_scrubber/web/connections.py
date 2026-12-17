@@ -23,6 +23,7 @@ from arxiv_scrubber.adapters.store.models import AIConnection, ProfileTopic, Rol
 from arxiv_scrubber.cli_runner.client import CliRunnerClient, DeviceCode, RunnerError
 from arxiv_scrubber.domain.errors import ConnectionInvalid
 from arxiv_scrubber.services import connections as service
+from arxiv_scrubber.services.actions import action_context, close_action, open_action
 from arxiv_scrubber.services.connections import ANALYSIS_ROLE, ANSWERING_ROLE, EDITABLE_ROLES, ROLES, ProbeResult
 from arxiv_scrubber.web.deps import get_session, require_researcher
 from arxiv_scrubber.web.messages import render_message, role_title
@@ -65,7 +66,13 @@ def cli_runner_client() -> CliRunnerClient:
     return CliRunnerClient()
 
 
-def _connection_lines(session: Session, titles: dict[str, str]) -> list[dict[str, object]]:
+def _connection_lines(
+    session: Session,
+    titles: dict[str, str],
+    *,
+    current_test: ProbeResult | None = None,
+    connection_id: int | None = None,
+) -> list[dict[str, object]]:
     free_counts = dict(
         session.execute(
             select(SpendEntry.connection_id, func.count())
@@ -84,6 +91,11 @@ def _connection_lines(session: Session, titles: dict[str, str]) -> list[dict[str
             "preset": row.preset,
             "request_count": int(free_counts.get(row.id, 0)),
             "last_error": row.last_error,
+            "tested_at": (
+                datetime.strptime(row.tested_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC) if row.tested_at else None
+            ),
+            "test_model": row.test_model,
+            "test_latency_ms": current_test.elapsed_ms if current_test and row.id == connection_id else None,
             "signed_out": row.status == "signed_out" or row.unavailable_until == "9999-12-31T00:00:00Z",
             "unavailable_at": (
                 datetime.strptime(row.unavailable_until, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
@@ -116,6 +128,8 @@ def _list_page(request: Request, session: Session, *, flash: list[tuple[str, str
         lines=lines,
         needs_connection=not lines,
         needs_profile=_needs_profile(session),
+        result=None,
+        result_connection_id=None,
     )
 
 
@@ -153,6 +167,7 @@ def _dialog(
     refresh_list: bool = False,
     status_code: int = 200,
     model: str = "",
+    action_id: int | None = None,
 ) -> Response:
     """The pop-up (an HTMX fragment); without HTMX the same content is a full page."""
     preset = PRESETS[preset_key]
@@ -174,6 +189,7 @@ def _dialog(
         suggest_roles=suggest_roles,
         model=model,
         model_choices=_model_candidates(preset_key),
+        action_id=action_id,
     )
     if refresh_list and htmx:
         response.headers["HX-Trigger"] = "connections-changed"
@@ -190,7 +206,7 @@ def connections_page(request: Request, session: Annotated[Session, Depends(get_s
 def connections_list(request: Request, session: Annotated[Session, Depends(get_session)]) -> Response:
     """Refresh only the saved-connection list after a successful wizard test."""
     lines = _connection_lines(session, _titles(translator(request).gettext))
-    return render(request, "connections/_list.html", lines=lines)
+    return render(request, "connections/_list.html", lines=lines, result=None, result_connection_id=None)
 
 
 @router.get("/connections/new/{preset_key}")
@@ -344,29 +360,62 @@ def retest_connection(
     client: Annotated[httpx.Client | None, Depends(provider_client)],
     runner: Annotated[CliRunnerClient, Depends(cli_runner_client)],
     model: Annotated[str, Form()] = "",
+    source: Annotated[str, Form()] = "",
 ) -> Response:
-    """Test a saved connection again, for example after adding credit, keeping the model chosen when connecting."""
+    """Test a saved connection again, for example after adding credit, keeping the model chosen when connecting.
+
+    ``source=dialog`` comes from the new-connection dialog and gets the dialog back; otherwise the connection list is
+    returned (an HTMX fragment), and a plain form post is redirected to the list page.
+    """
     connection = session.get(AIConnection, connection_id)
     if connection is None or connection.kind not in {"api", "cli"}:
         raise HTTPException(404)
     if connection.kind == "cli":
         _require_codex_subscription()
-        result = service.test_cli(session, connection_id, runner=runner)
+        action = open_action(session, "connection_test", "button", ("connection", connection.id))
+        with action_context(action.id):
+            result = service.test_cli(session, connection_id, runner=runner)
         if result.ok:
             service.bind_defaults(session, connection, result.model)
     else:
-        if model and model not in {choice["id"] for choice in _model_candidates(connection.preset)}:
-            raise HTTPException(422)
-        result = _test(session, connection, client, model)
-    return _dialog(
+        binding = session.get(RoleBinding, "reading")
+        if binding is None or binding.connection_id != connection.id:
+            binding = session.get(RoleBinding, "judging")
+        if binding is not None and binding.connection_id == connection.id:
+            chosen_model = binding.model
+        else:
+            chosen_model = model or connection.test_model or ""
+        action = open_action(session, "connection_test", "button", ("connection", connection.id))
+        with action_context(action.id):
+            result = _test(session, connection, client, chosen_model)
+    close_action(session, action.id, "finished")
+    session.commit()
+    if source == "dialog":
+        return _dialog(
+            request,
+            connection.preset,
+            label=connection.label,
+            base_url=connection.base_url or "",
+            model=model,
+            result=result,
+            connection_id=connection_id,
+            needs_profile=_needs_profile(session),
+            suggest_roles=result.ok and _can_suggest_roles(session, connection_id),
+            refresh_list=result.ok,
+            action_id=action.id,
+        )
+    if request.headers.get("HX-Request") != "true":
+        return RedirectResponse("/connections", status_code=303)
+    lines = _connection_lines(
+        session, _titles(translator(request).gettext), current_test=result, connection_id=connection_id
+    )
+    return render(
         request,
-        connection.preset,
-        label=connection.label,
-        model=model,
+        "connections/_list.html",
+        lines=lines,
         result=result,
-        connection_id=connection_id,
-        needs_profile=_needs_profile(session),
-        refresh_list=result.ok,
+        result_connection_id=connection_id,
+        action_id=action.id,
     )
 
 
@@ -543,6 +592,9 @@ def _roles_page(
     client: httpx.Client | None = None,
 ) -> Response:
     working = _working_connections(session)
+    connections = list(
+        session.scalars(select(AIConnection).where(AIConnection.kind.in_(("api", "cli"))).order_by(AIConnection.id))
+    )
     titles = _titles(translator(request).gettext)
     role_rows = _role_rows(request, session, working, client) if rows is None and working else rows or []
     for row in role_rows:
@@ -570,6 +622,15 @@ def _roles_page(
         working=[
             {"id": row.id, "label": row.label, "title": titles[row.preset], "cost_class": row.cost_class}
             for row in working
+        ],
+        connections=[
+            {
+                "id": row.id,
+                "label": row.label,
+                "title": titles[row.preset],
+                "working": row.status == "working",
+            }
+            for row in connections
         ],
         rows=role_rows,
         errors=errors or {},

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/estimate_line.html" import estimate_slot %}
 {% from "components/model_notice.html" import model_notice as model_notice_block %}
 {% from "components/form_field.html" import form_field %}
 {% from "components/status_badge.html" import status_badge %}
@@ -13,6 +14,7 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   {{ form_field("period_start", _("From"), values.period_start, errors.get("period_start"), type="date", help="search_period") }}
   {{ form_field("period_end", _("To"), values.period_end, errors.get("period_end"), type="date", help="search_period") }}
+  {{ estimate_slot("period_search", event="change", ready="document.getElementById('period_start').value && document.getElementById('period_end').value", vals="js:{from: document.getElementById('period_start').value, to: document.getElementById('period_end').value}") }}
   <button type="submit"{% if model_notice %} disabled aria-describedby="model-notice"{% endif %}>{{ _("Rank papers") }}</button>
   <div data-submit-progress hidden>{{ terminal_progress(_("Rank papers")) }}</div>
 </form>

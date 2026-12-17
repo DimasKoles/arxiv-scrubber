@@ -1,3 +1,4 @@
+{% from "actions/failure.html" import failure_block %}
 {% from "components/banner.html" import banner %}
 {% from "components/polling_fragment.html" import polling_fragment %}
 {% from "components/limit_pause.html" import limit_pause with context %}
@@ -12,6 +13,7 @@
   {% for pause in limit_pauses %}{{ limit_pause(pause) }}{% endfor %}
   {% if retrying_job and not limit_pauses %}<p>{{ _("Last attempt failed: %(reason)s. Attempt %(attempt)s/%(maximum)s; next attempt %(when)s.", reason=retry_reason, attempt=retrying_job.attempts, maximum=retrying_job.max_attempts, when=retry_time) }}</p>{% endif %}
   {% elif review.status == "limit_reached" %}{{ banner("warning", _("Review limit reached; papers placed so far are shown below.") ~ ((" " ~ review.last_error) if review.last_error else "")) }}
-  {% elif review.status == "failed" %}{{ banner("error", review.last_error or _("The review failed.")) }}
+  {% elif review.status == "failed" %}{{ banner("error", failure_message) }}{% if action_failure %}{{ failure_block(action_failure, action_failure_reason) }}{% endif %}{% if review.error_detail %}<p>{{ _("Cause: %(cause)s", cause=review.error_detail) }}</p>{% endif %}
   {% else %}{{ terminal_progress(_("Review complete: %(judged)s judged, %(analysed)s deeply analysed", judged=progress.total, analysed=progress.analysed), percent=100) }}{% endif %}
+  {% if action_id is defined and action_id %}<p><a href="/actions/{{ action_id }}">{{ _("Show summary") }}</a></p>{% endif %}
 {% endcall %}

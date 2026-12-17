@@ -21,8 +21,8 @@
       <select id="{{ row.role }}_connection" name="{{ row.role }}_connection"
               hx-get="/connections/roles/{{ row.role }}/model" hx-trigger="change" hx-target="#{{ row.role }}-model-field" hx-swap="outerHTML"
               hx-include="this">
-        {% for connection in working %}
-        <option value="{{ connection.id }}"{% if connection.id == row.connection_id %} selected{% endif %}>{{ connection.label }} ({{ connection.title }})</option>
+        {% for connection in connections %}
+        <option value="{{ connection.id }}"{% if connection.id == row.connection_id %} selected{% endif %}{% if not connection.working %} disabled{% endif %}>{{ connection.label }} ({{ connection.title }}){% if not connection.working %} — {{ _("not working — check the connection") }}{% endif %}</option>
         {% endfor %}
       </select>
     </div>

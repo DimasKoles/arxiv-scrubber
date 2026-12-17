@@ -4,17 +4,24 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from arxiv_scrubber.adapters.embed import Embedder
-from arxiv_scrubber.adapters.llm.client import LimitReached, ModelOutputInvalid, PriceUnknown, ProviderUnavailable
+from arxiv_scrubber.adapters.llm.client import (
+    ChatModel,
+    LimitReached,
+    ModelOutputInvalid,
+    PriceUnknown,
+    ProviderUnavailable,
+)
 from arxiv_scrubber.adapters.llm.factory import ModelRoleUnavailable, model_for
-from arxiv_scrubber.adapters.store.models import Paper, Screening, Setting
+from arxiv_scrubber.adapters.store.models import Paper, Screening, Setting, SpendEntry
 from arxiv_scrubber.adapters.store.vectors import nearest
+from arxiv_scrubber.domain.composition import CompositionKind
 from arxiv_scrubber.domain.quotes import quote_found
 from arxiv_scrubber.services.budget import BudgetReached, paid_call
 from arxiv_scrubber.services.prompts import (
@@ -29,6 +36,26 @@ _MAX_PAPERS = 30
 _MAX_ANSWER_PAPERS = 5
 _MAX_TOKENS = 1800
 _TRANSLATION_MAX_TOKENS = 200
+# A question text, the paper reference and the per-paper wrapper added around every title and abstract.
+_QUESTION_CHARS = 500
+_PAPER_WRAPPER_CHARS = 40
+
+
+def estimate_question_micros(session: Session, llm: ChatModel, model: str, lang: str) -> int | None:
+    """Estimate the cost of one question: the answer call over the most similar papers, plus a translation for ru/uk."""
+    average = session.scalar(select(func.avg(func.length(Paper.title) + func.length(Paper.abstract)))) or 0
+    papers_chars = _MAX_PAPERS * (int(average) + _PAPER_WRAPPER_CHARS)
+    answer = llm.estimate_micros(
+        model=model, prompt_chars=len(answer_system(lang)) + _QUESTION_CHARS + papers_chars, max_tokens=_MAX_TOKENS
+    )
+    if answer is None or lang not in {"ru", "uk"}:
+        return answer
+    translation = llm.estimate_micros(
+        model=model,
+        prompt_chars=len(TRANSLATE_QUESTION_SYSTEM) + _QUESTION_CHARS,
+        max_tokens=_TRANSLATION_MAX_TOKENS,
+    )
+    return None if translation is None else answer + translation
 
 
 class AnswerPaper(BaseModel):
@@ -65,6 +92,18 @@ class AnswerCard:
 class Answer:
     cards: list[AnswerCard]
     considered: int
+    retrieval_query: str = ""
+    provenance: AnswerProvenance = field(default_factory=lambda: AnswerProvenance("", 0, 0, 0, 0, 0.0))
+
+
+@dataclass(frozen=True)
+class AnswerProvenance:
+    model: str
+    calls: int
+    cost_micros: int
+    input_tokens: int
+    output_tokens: int
+    duration_seconds: float
 
 
 @dataclass(frozen=True)
@@ -107,7 +146,10 @@ def ask(session: Session, embedder: Embedder, question: str, lang: str | None) -
     """Answer a valid question without retaining either its text or the model's reply."""
     started = time.monotonic()
     try:
-        return _ask(session, embedder, question, lang)
+        result = _ask(session, embedder, question, lang)
+        if isinstance(result, Answer):
+            return replace(result, provenance=replace(result.provenance, duration_seconds=time.monotonic() - started))
+        return result
     finally:
         _LOG.info("paper question completed", extra={"duration_seconds": time.monotonic() - started})
 
@@ -126,6 +168,7 @@ def _ask(session: Session, embedder: Embedder, question: str, lang: str | None) 
         raise RuntimeError("Settings have not been created.")
 
     retrieval_question = question
+    ledger_entries: list[SpendEntry] = []
     if lang in {"ru", "uk"}:
         try:
             translation = paid_call(
@@ -141,6 +184,8 @@ def _ask(session: Session, embedder: Embedder, question: str, lang: str | None) 
                 stage_cap_micros=settings.question_limit_micros,
                 connection_id=selection.connection.id,
                 cost_class=selection.connection.cost_class or "priced",
+                ledger_entries=ledger_entries,
+                composition=[(CompositionKind.QUESTION, 1, len(question))],
             )
         except (ProviderUnavailable, LimitReached, PriceUnknown) as error:
             _LOG.info("paper question translation failed", extra={"failure_class": type(error).__name__})
@@ -171,6 +216,15 @@ def _ask(session: Session, embedder: Embedder, question: str, lang: str | None) 
             stage_cap_micros=settings.question_limit_micros,
             connection_id=selection.connection.id,
             cost_class=selection.connection.cost_class or "priced",
+            ledger_entries=ledger_entries,
+            composition=[
+                (CompositionKind.QUESTION, 1, len(question)),
+                (
+                    CompositionKind.PAPER_CARD,
+                    len(papers),
+                    sum(len(paper.title) + len(paper.abstract) for paper in papers),
+                ),
+            ],
         )
     except (ProviderUnavailable, LimitReached, PriceUnknown) as error:
         return Failed(type(error).__name__)
@@ -178,7 +232,25 @@ def _ask(session: Session, embedder: Embedder, question: str, lang: str | None) 
         return QuestionRefused(outcome.which, outcome.spent, outcome.limit)
     if isinstance(outcome, ModelOutputInvalid):
         return Failed(type(outcome).__name__)
-    return Answer(_cards(session, outcome, refs), len(papers))
+    return Answer(
+        _cards(session, outcome, refs),
+        len(papers),
+        retrieval_question,
+        _provenance(ledger_entries),
+    )
+
+
+def _provenance(entries: list[SpendEntry]) -> AnswerProvenance:
+    """Summarize exactly the ledger entries produced by this in-memory question."""
+    models = " / ".join(dict.fromkeys(entry.model for entry in entries))
+    return AnswerProvenance(
+        models,
+        len(entries),
+        sum(entry.actual_micros or 0 for entry in entries),
+        sum(entry.input_tokens or 0 for entry in entries),
+        sum(entry.output_tokens or 0 for entry in entries),
+        0.0,
+    )
 
 
 def _papers_in_retrieval_order(session: Session, paper_ids: list[int]) -> list[Paper]:

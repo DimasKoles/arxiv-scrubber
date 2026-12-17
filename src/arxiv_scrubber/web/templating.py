@@ -11,6 +11,7 @@ from fastapi import Request, Response
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from starlette.templating import Jinja2Templates
 
+from arxiv_scrubber.domain.budget import micros_to_usd
 from arxiv_scrubber.i18n import (
     format_date,
     format_date_range,
@@ -74,6 +75,7 @@ def build_environment() -> Environment:
         quote_text=format_quote_text,
     )
     environment.globals["asset_url"] = STATIC_ASSET_URLS.__getitem__
+    environment.globals.setdefault("micros_to_usd", micros_to_usd)
     cast(Any, environment).install_null_translations(newstyle=True)
     return environment
 

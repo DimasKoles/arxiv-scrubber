@@ -191,7 +191,9 @@ def test_draft_and_import_fragments_are_translated(signed_in: TestClient) -> Non
     assert _unprefixed(detail.text) == []
     assert _unprefixed(signed_in.get("/drafts").text) == []
 
-    started = _post(signed_in, "/imports/new", "/imports", arxiv_ids="2401.00001")
+    started = _post(
+        signed_in, "/imports/new", "/imports", arxiv_ids="2401.00001", confirmed="1", confirmed_upper="unknown"
+    )
     status = signed_in.get(started.headers["location"], headers={"HX-Request": "true"})
     assert f"{MARK}Import running.»" in status.text
     assert _unprefixed(f"<main>{status.text}</main>") == []

@@ -7,11 +7,12 @@ import re
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from arxiv_scrubber.adapters.store.models import Job, Setting
+from arxiv_scrubber.adapters.store.models import Action, Announcement, AnnouncementPaper, Job, Paper, Setting
 
-from .web_helpers import csrf_from
+from .web_helpers import confirm_dialog, csrf_from, fixed_estimate, require_confirmation
 
 
 def test_schedule_page_shows_local_arxiv_times_and_browser_time_zone_prefill(signed_in: TestClient) -> None:
@@ -158,10 +159,35 @@ def test_schedule_rejects_duplicate_or_invalid_run_times(
 
 def test_run_now_moves_waiting_screen_jobs_up(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
     with sessions.begin() as session:
+        announcement = Announcement(
+            announce_date="2026-01-01",
+            category="cs.AI",
+            source="rss",
+            status="processing",
+            attempts=0,
+            last_error=None,
+            published_at=None,
+            ready_at=None,
+            created_at="2026-01-01T00:00:00Z",
+        )
+        paper = Paper(
+            arxiv_id="2601.00001",
+            latest_version=1,
+            title="A paper",
+            abstract="",
+            authors="[]",
+            categories="[]",
+            submitted_at=None,
+            created_at="2026-01-01T00:00:00Z",
+            updated_at="2026-01-01T00:00:00Z",
+        )
+        session.add_all((announcement, paper))
+        session.flush()
+        session.add(AnnouncementPaper(announcement_id=announcement.id, paper_id=paper.id, kind="new"))
         session.add(
             Job(
                 type="screen",
-                payload="{}",
+                payload=f'{{"announcement_id": {announcement.id}}}',
                 idempotency_key=None,
                 status="queued",
                 attempts=0,
@@ -176,13 +202,32 @@ def test_run_now_moves_waiting_screen_jobs_up(signed_in: TestClient, sessions: s
             )
         )
 
-    response = signed_in.post("/schedule/run-now", data={"csrf_token": csrf_from(signed_in, "/schedule")})
+    response = signed_in.post(
+        "/schedule/run-now",
+        data={"csrf_token": csrf_from(signed_in, "/schedule"), "confirmed": "1", "confirmed_upper": "unknown"},
+    )
 
     assert response.status_code == 200
-    assert "Run now started 1 waiting digest job." in response.text
+    assert "Run now started 1 announcement with 1 paper." in response.text
+    assert 'href="/status#running"' in response.text
     with sessions() as session:
         job = session.query(Job).one()
         assert job.next_run_at < "2030-01-01T00:00:00Z"
+        action = session.scalar(select(Action))
+        assert action is not None
+        assert (action.kind, action.trigger, job.action_id) == ("run_now", "button", action.id)
+
+
+def test_run_now_with_nothing_waiting_closes_its_action(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    signed_in.post(
+        "/schedule/run-now",
+        data={"csrf_token": csrf_from(signed_in, "/schedule"), "confirmed": "1", "confirmed_upper": "unknown"},
+    )
+
+    with sessions() as session:
+        action = session.scalar(select(Action))
+    assert action is not None
+    assert (action.kind, action.outcome, action.unit_count) == ("run_now", "finished", 0)
 
 
 def test_visitor_only_reaches_signin_for_schedule(account: TestClient) -> None:
@@ -204,3 +249,20 @@ def test_schedule_does_not_repeat_form_actions_as_progress_links(signed_in: Test
 
     assert response.status_code == 200
     assert 'class="progress-steps"' not in response.text
+
+
+def test_confirming_run_now_shows_what_started(
+    signed_in: TestClient, sessions: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("arxiv_scrubber.web.schedule.estimate", lambda *args, **kwargs: fixed_estimate(high=100))
+    require_confirmation(sessions)
+    asked = signed_in.post("/schedule/run-now", data={"csrf_token": csrf_from(signed_in, "/schedule")})
+    assert 'id="spend-confirmation"' in asked.text
+
+    confirmed = confirm_dialog(signed_in, asked.text, htmx=False)
+
+    assert confirmed.status_code == 200
+    assert 'id="spend-confirmation"' not in confirmed.text
+    with sessions() as session:
+        action = session.scalar(select(Action))
+    assert action is not None and action.kind == "run_now"

@@ -16,6 +16,7 @@ from arxiv_scrubber.config import load_config
 from arxiv_scrubber.eval.report import write_report
 from arxiv_scrubber.eval.runner import evaluate
 from arxiv_scrubber.eval.sample import SampleValidationError, load_sample
+from arxiv_scrubber.services.actions import action_context, close_action, open_action
 
 
 def run_evaluation(arguments: argparse.Namespace) -> int:
@@ -37,19 +38,23 @@ def run_evaluation(arguments: argparse.Namespace) -> int:
             embedder = None
             if arguments.stage == "screen":
                 embedder = SentenceTransformerEmbedder(settings.embedding_model, cache_dir=config.data_dir / "models")
-            report = evaluate(
-                session,
-                sample=sample,
-                models=models,
-                stage=arguments.stage,
-                llm=llm,
-                embedder=embedder,
-                budget_micros=budget_micros,
-                day=f"eval-{datetime.now(UTC).date().isoformat()}",
-                threshold=settings.analysis_threshold,
-                reader_model=settings.model_extract or None,
-                language=arguments.explanation_language,
-            )
+            action = open_action(session, "evaluation", "tool")
+            with action_context(action.id):
+                report = evaluate(
+                    session,
+                    sample=sample,
+                    models=models,
+                    stage=arguments.stage,
+                    llm=llm,
+                    embedder=embedder,
+                    budget_micros=budget_micros,
+                    day=f"eval-{datetime.now(UTC).date().isoformat()}",
+                    threshold=settings.analysis_threshold,
+                    reader_model=settings.model_extract or None,
+                    language=arguments.explanation_language,
+                )
+            close_action(session, action.id, "finished")
+            session.commit()
         markdown, json_path = write_report(report, arguments.out)
     except (SampleValidationError, RuntimeError, ValueError) as error:
         print(error, file=sys.stderr)

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/estimate_line.html" import estimate_slot %}
 {% block title %}{{ _("Ask about papers") }} · {{ "arxiv_scrubber" }}{% endblock %}
 {% block content %}
 <section class="page page-ask">
@@ -18,11 +19,15 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="question">{{ _("Your question") }}</label>
     <textarea id="question" name="question" minlength="3" maxlength="500" required>{{ question }}</textarea>
-    <p class="notice">{% trans provider=page_state.provider %}Your question and the abstracts of considered papers are sent to {{ provider }}.{% endtrans %}</p>
+    <p class="notice">{% trans provider=page_state.provider, model=page_state.model %}Your question and the abstracts of considered papers are sent to {{ provider }} using {{ model }}.{% endtrans %}</p>
+    {% if page_state.estimated_cost_micros is not none %}<p class="notice">{% trans cost=micros_to_usd(page_state.estimated_cost_micros)|format_usd_number %}Approximate cost of one question: {{ cost }} USD.{% endtrans %}</p>{% endif %}
+    {% if page_state.remaining_limit_micros is not none %}<p class="notice">{% trans remaining=micros_to_usd(page_state.remaining_limit_micros)|format_usd_number %}Remaining question limit today: {{ remaining }} USD.{% endtrans %}</p>{% endif %}
+    {{ estimate_slot("paper_question") }}
     <button id="ask-submit" type="submit">{{ _("Ask") }}</button>
-    <p id="ask-progress" class="htmx-indicator" role="status">{{ _("Preparing the answer…") }}</p>
+    <p id="ask-progress" class="htmx-indicator" role="status" data-start-text="{{ _("Preparing the answer: Translating the question into English → searching N papers → answering with model %(model)s", model=page_state.model) }}">{{ _("Preparing the answer: Translating the question into English → searching N papers → answering with model %(model)s", model=page_state.model) }} <span data-elapsed>{{ _("%(seconds)s s", seconds=0) }}</span></p>
   </form>
   <div id="ask-result">{% if result is not none %}{% include "ask_result.html" %}{% endif %}</div>
   {% endif %}
 </section>
+<script src="{{ asset_url('ask_progress.js') }}" defer></script>
 {% endblock %}

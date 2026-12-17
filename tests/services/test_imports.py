@@ -18,6 +18,7 @@ from arxiv_scrubber.adapters.llm.fake import FakeChatModel
 from arxiv_scrubber.adapters.store.db import make_engine, session_factory
 from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME, run_migrations
 from arxiv_scrubber.adapters.store.models import (
+    Action,
     Claim,
     Import,
     ImportItem,
@@ -91,6 +92,8 @@ def test_import_proposes_for_found_ids_names_unknown_and_adds_only_confirmed(tmp
     with _tx(sessions) as session:
         record = _run(session, llm)
         assert record.status == "ready"
+        action = session.scalars(select(Action).where(Action.kind == "import")).one()
+        assert action.unit_count == 3
         statuses = {i.arxiv_id: i.status for i in session.scalars(select(ImportItem))}
         assert statuses == {"2401.00001": "done", "2305.12345": "done", "9999.99999": "not_found"}
         proposals = list(session.scalars(select(Proposal).order_by(Proposal.id)))

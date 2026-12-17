@@ -1,0 +1,95 @@
+{% from "components/journal_rows.html" import action_name, journal_rows with context %}
+{% from "components/empty_state.html" import empty_state %}
+<div id="journal-body">
+<form method="get" action="/journal" class="form-card analytics-filters" hx-get="/journal" hx-target="#journal-body" hx-swap="outerHTML">
+  <input type="hidden" name="prev_from" value="{{ filters.start.isoformat() }}">
+  <input type="hidden" name="prev_to" value="{{ filters.end.isoformat() }}">
+  {% if filters.action_id %}<input type="hidden" name="action_id" value="{{ filters.action_id }}">{% endif %}
+  {% if filters.paper_id %}<input type="hidden" name="paper" value="{{ filters.paper_id }}">{% endif %}
+  {% if filters.connection_id %}<input type="hidden" name="connection" value="{{ filters.connection_id }}">{% endif %}
+  {% if filters.outcome %}<input type="hidden" name="outcome" value="{{ filters.outcome }}">{% endif %}
+  {% if filters.legacy %}<input type="hidden" name="legacy" value="1">{% endif %}
+  <div class="field{% if error %} field-error{% endif %}">
+    <div class="field-heading"><label for="journal-from">{{ _("From") }}</label></div>
+    <input id="journal-from" name="from" type="date" max="{{ today }}" value="{{ form_start }}"{% if error %} aria-invalid="true" aria-describedby="journal-error"{% endif %}>
+  </div>
+  <div class="field{% if error %} field-error{% endif %}">
+    <div class="field-heading"><label for="journal-to">{{ _("To") }}</label></div>
+    <input id="journal-to" name="to" type="date" value="{{ form_end }}">
+  </div>
+  <div class="field">
+    <div class="field-heading"><label for="journal-action">{{ _("Action") }}</label></div>
+    <select id="journal-action" name="action">
+      <option value="">{{ _("All actions") }}</option>
+      {% for kind in action_kinds %}<option value="{{ kind }}"{% if kind == filters.action_kind %} selected{% endif %}>{{ action_name(kind) }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <div class="field-heading"><label for="journal-model">{{ _("Model") }}</label></div>
+    <select id="journal-model" name="model">
+      <option value="">{{ _("All models") }}</option>
+      {% for model in models %}<option value="{{ model }}"{% if model == filters.model %} selected{% endif %}>{{ model }}</option>{% endfor %}
+    </select>
+  </div>
+  {% if error %}<p class="error-text" id="journal-error" role="alert">{{ error }}</p>{% endif %}
+  <button type="submit">{{ _("Apply") }}</button>
+  <a class="button-primary button-secondary" href="/journal/export?{{ export_query }}">{{ _("Export CSV") }}</a>
+</form>
+{% if export_error %}<p class="error-text" role="alert">{{ export_error }}</p>{% endif %}
+{% if narrowed %}<p class="journal-narrowed">{{ _("The journal is narrowed to one action, paper, connection, outcome or the older rows.") }} <a href="/journal?{{ clear_query }}">{{ _("Show everything in this period") }}</a></p>{% endif %}
+
+<div id="journal-rows" aria-live="polite">
+<section class="metric-grid" aria-label="{{ _('Totals') }}">
+  <p>{{ _("Money: %(amount)s USD", amount=money|format_usd_number) }}<small>{{ ngettext("%(count)s paid call", "%(count)s paid calls", totals.total.money_calls, count=totals.total.money_calls) }}</small></p>
+  <p>{{ _("Quota") }}: {{ ngettext("%(count)s call counted, not priced", "%(count)s calls counted, not priced", totals.total.quota_calls, count=totals.total.quota_calls) }}<small>{{ _("in %(input)s · out %(output)s tokens", input=totals.total.quota_input_tokens, output=totals.total.quota_output_tokens) }}</small></p>
+  <p>{{ ngettext("%(count)s call", "%(count)s calls", totals.total.calls, count=totals.total.calls) }}<small>{{ ngettext("%(count)s action", "%(count)s actions", totals.by_action | length, count=totals.by_action | length) }}</small></p>
+</section>
+{% if totals.by_action or totals.by_model or totals.by_day %}
+{% for title, group in [(_("By action"), totals.by_action), (_("By model"), totals.by_model), (_("By day"), totals.by_day)] %}
+<details class="journal-totals">
+  <summary>{{ title }}</summary>
+  <table class="journal-table journal-table-totals"><thead><tr><th scope="col">{{ title }}</th><th scope="col">{{ _("Calls") }}</th><th scope="col">{{ _("Money") }}</th><th scope="col">{{ _("Quota") }}</th></tr></thead>
+  <tbody>{% for key, part in group.items() %}<tr>
+    <td data-label="{{ title }}">{% if group is sameas totals.by_action %}{{ action_name(key) }}{% else %}{{ key }}{% endif %}</td>
+    <td data-label="{{ _('Calls') }}">{{ part.calls }}</td>
+    <td data-label="{{ _('Money') }}">{{ _("%(amount)s USD", amount=format_amount(part.money_micros)|format_usd_number) }}</td>
+    <td data-label="{{ _('Quota') }}">{{ ngettext("%(count)s call counted, not priced", "%(count)s calls counted, not priced", part.quota_calls, count=part.quota_calls) }}</td>
+  </tr>{% endfor %}</tbody></table>
+</details>
+{% endfor %}
+{% endif %}
+{% if totals.legacy_by_stage and not filters.legacy %}
+<details class="journal-legacy">
+  <summary>{{ _("Recorded before the journal") }}</summary>
+  <table class="journal-table journal-table-totals"><thead><tr><th scope="col">{{ _("Original stage") }}</th><th scope="col">{{ _("Calls") }}</th><th scope="col">{{ _("Money") }}</th><th scope="col">{{ _("Quota") }}</th></tr></thead>
+  <tbody>{% for stage, part in totals.legacy_by_stage.items() %}<tr>
+    <td data-label="{{ _('Original stage') }}">{{ stage }}</td>
+    <td data-label="{{ _('Calls') }}">{{ part.calls }}</td>
+    <td data-label="{{ _('Money') }}">{{ _("%(amount)s USD", amount=format_amount(part.money_micros)|format_usd_number) }}</td>
+    <td data-label="{{ _('Quota') }}">{{ ngettext("%(count)s call counted, not priced", "%(count)s calls counted, not priced", part.quota_calls, count=part.quota_calls) }}</td>
+  </tr>{% endfor %}</tbody></table>
+  <p><a href="/journal?{{ legacy_query }}">{{ _("Show these calls") }}</a></p>
+</details>
+{% endif %}
+
+{% if events %}
+<section class="journal-events" aria-label="{{ _('Job events') }}">
+  <h2>{{ _("Job events") }}</h2>
+  <ul>{% for time, event in events %}
+    <li>{{ time }} · {{ action_name(event.action_kind) }} · {{ {
+      "started": _("started"), "finished": _("finished"), "failed": _("failed"), "retried": _("retried"),
+      "paused": _("paused"), "resumed": _("resumed"), "interrupted": _("interrupted"),
+    }.get(event.kind, event.kind) }}{% if event.attempt %} <small>({{ _("attempt %(number)s", number=event.attempt) }})</small>{% endif %}</li>
+  {% endfor %}</ul>
+</section>
+{% endif %}
+
+{% if rows %}
+<p class="journal-zone"><small>{{ _("Times are shown in the time zone of your run schedule (%(zone)s).", zone=zone_label) }}</small></p>
+{{ journal_rows(rows) }}
+{% if older_query %}<p><a href="/journal?{{ older_query }}">{{ _("Older rows") }}</a></p>{% endif %}
+{% else %}
+{{ empty_state(_("Nothing ran in this period."), _("Show today"), "/journal") }}
+{% endif %}
+</div>
+</div>

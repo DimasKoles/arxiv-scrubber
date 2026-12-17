@@ -19,7 +19,9 @@ from arxiv_scrubber.adapters.llm.fake import FakeChatModel
 from arxiv_scrubber.adapters.store.db import make_engine, session_factory
 from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME, run_migrations
 from arxiv_scrubber.adapters.store.models import (
+    AnalysisRun,
     Announcement,
+    CallPaper,
     Claim,
     Job,
     Paper,
@@ -32,6 +34,7 @@ from arxiv_scrubber.adapters.store.models import (
     Verdict,
 )
 from arxiv_scrubber.config import AppConfig
+from arxiv_scrubber.services.actions import action_context, open_action
 from arxiv_scrubber.services.analyse import AnalysisReply, AnalysisUnavailable, ReviewAnalysisReply, analyse_paper
 from arxiv_scrubber.services.prompts import ANALYSE_SYSTEM
 from arxiv_scrubber.worker.registry import HANDLERS, Deps, JobPaused
@@ -149,7 +152,9 @@ def test_stores_one_verdict_per_claim_on_the_analysed_version(tmp_path: Path) ->
         ]
     )
     with _tx(sessions) as session:
-        _run(session, llm)
+        action = open_action(session, "analyse_now", "button", ("paper", 1), now=NOW)
+        with action_context(action.id):
+            _run(session, llm)
 
     with _tx(sessions) as session:
         rows = list(session.scalars(select(Verdict).order_by(Verdict.claim_id)))
@@ -167,6 +172,44 @@ def test_stores_one_verdict_per_claim_on_the_analysed_version(tmp_path: Path) ->
     call = llm.calls[0]
     assert call["model"] == "analyse-model" and call["max_tokens"] == 2000
     assert "claim_id=1: claim 0" in str(call["user"]) and "claim_id=3: claim 2" in str(call["user"])
+    with _tx(sessions) as session:
+        entry = session.scalar(select(SpendEntry))
+        assert entry is not None and entry.action_id == action.id
+        assert session.scalars(select(CallPaper.paper_version_id)).all() == [1]
+        run = session.scalar(select(AnalysisRun))
+        assert run is not None
+        assert (run.paper_version_id, run.action_id, run.model, run.text_source) == (
+            1,
+            action.id,
+            "analyse-model",
+            "html",
+        )
+        assert (run.connection_id, run.connection_label, run.created_at) == (None, None, "2026-01-02T06:00:00Z")
+
+
+def test_re_analysis_with_another_model_adds_a_second_run_and_keeps_the_first(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path, claims=1)
+    llm = FakeChatModel(
+        [({"verdicts": [_entry(1, "supports", SUPPORT_QUOTE)]}, USAGE)] * 2,
+        prices={"analyse-model": PRICE, "newer-model": PRICE},
+    )
+    with _tx(sessions) as session:
+        _run(session, llm)
+    with _tx(sessions) as session:
+        setting = session.get(Setting, 1)
+        assert setting is not None
+        setting.model_analyse = "newer-model"
+        analyse_paper(session, 1, screening_id=1, arxiv=FakeArxiv(), llm=llm, now=datetime(2026, 1, 3, tzinfo=UTC))
+
+    with _tx(sessions) as session:
+        runs = list(session.scalars(select(AnalysisRun).order_by(AnalysisRun.id)))
+        assert [(r.model, r.created_at) for r in runs] == [
+            ("analyse-model", "2026-01-02T06:00:00Z"),
+            ("newer-model", "2026-01-03T00:00:00Z"),
+        ]
+        current = list(session.scalars(select(Verdict).where(Verdict.stale_reason.is_(None))))
+        assert [(v.claim_id, v.model, v.created_at) for v in current] == [(1, "newer-model", "2026-01-03T00:00:00Z")]
+        assert session.scalars(select(Verdict)).all() == current
 
 
 def test_missing_quote_downgrades_to_unclear(tmp_path: Path) -> None:
@@ -366,7 +409,7 @@ def test_analyses_the_latest_version_and_reuses_stored_text(tmp_path: Path) -> N
     assert arxiv.calls == [("2601.00001", 2)]
     with _tx(sessions) as session:
         assert {r.paper_version_id for r in session.scalars(select(Verdict))} == {2}
-        assert len(list(session.scalars(select(Verdict).where(Verdict.claim_id == 1)))) == 2
+        assert session.scalars(select(Verdict.verdict).where(Verdict.claim_id == 1)).all() == ["unclear"]
 
 
 def test_long_text_is_truncated_in_the_middle(tmp_path: Path) -> None:

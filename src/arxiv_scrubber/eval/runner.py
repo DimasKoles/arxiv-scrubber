@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from arxiv_scrubber.adapters.embed import Embedder
 from arxiv_scrubber.adapters.llm.client import ChatModel, ModelOutputInvalid, PriceUnknown, ProviderUnavailable
 from arxiv_scrubber.adapters.store.models import SpendEntry
+from arxiv_scrubber.domain.composition import Composition, CompositionKind
 from arxiv_scrubber.domain.relevance import Group, place
 from arxiv_scrubber.domain.verdicts import enforce_evidence
 from arxiv_scrubber.eval.sample import RelevanceLabel, Sample, VerdictLabel
@@ -197,6 +198,7 @@ def _evaluate_screen(
                 max_tokens=SCREEN_MAX_TOKENS,
                 day=day,
                 budget_micros=budget_micros,
+                composition=_profile_composition(sample, [label]),
             )
         except ModelOutputInvalid:
             scores.append((label, 0, similarity, False))
@@ -272,6 +274,7 @@ def _evaluate_analysis(
                     max_tokens=EVIDENCE_MAX_TOKENS,
                     day=day,
                     budget_micros=budget_micros,
+                    composition=_analysis_composition(claims, text),
                 )
                 if isinstance(evidence, BudgetReached):
                     partial = True
@@ -294,6 +297,7 @@ def _evaluate_analysis(
                 max_tokens=ANALYSE_MAX_TOKENS,
                 day=day,
                 budget_micros=budget_micros,
+                composition=_analysis_composition(claims, text),
             )
         except ModelOutputInvalid:
             evaluated_items += 1
@@ -357,7 +361,9 @@ def _evaluate_judge(
     profile = sample.profile
     claims = [claim.text for claim in profile.claims]
 
-    def ask(numbered: list[tuple[int, str, str]]) -> dict[int, JudgedPaper] | BudgetReached | None:
+    def ask(
+        batch: Sequence[RelevanceLabel], numbered: list[tuple[int, str, str]]
+    ) -> dict[int, JudgedPaper] | BudgetReached | None:
         try:
             result = paid_call(
                 session,
@@ -371,6 +377,7 @@ def _evaluate_judge(
                 max_tokens=JUDGE_BASE_TOKENS + JUDGE_TOKENS_PER_PAPER * len(numbered),
                 day=day,
                 budget_micros=budget_micros,
+                composition=_profile_composition(sample, batch),
             )
         except ModelOutputInvalid:
             return None
@@ -386,7 +393,7 @@ def _evaluate_judge(
         batch = sample.relevance[start : start + JUDGE_BATCH_SIZE]
         numbered = [(number, label.title, label.abstract) for number, label in enumerate(batch, start=1)]
         try:
-            replies = ask(numbered)
+            replies = ask(batch, numbered)
         except (PriceUnknown, ProviderUnavailable):
             partial = True
             unavailable = True
@@ -399,7 +406,7 @@ def _evaluate_judge(
             replies = {}
             for number, label in enumerate(batch, start=1):
                 try:
-                    retry = ask([(number, label.title, label.abstract)])
+                    retry = ask([label], [(number, label.title, label.abstract)])
                 except (PriceUnknown, ProviderUnavailable):
                     partial = True
                     unavailable = True
@@ -452,6 +459,24 @@ def _screen_user(sample: Sample, label: RelevanceLabel) -> str:
         *(f"- {claim.text}" for claim in sample.profile.claims),
     ]
     return "\n".join(lines) + f"\n\nPaper title: {label.title}\nPaper abstract: {label.abstract}"
+
+
+def _profile_composition(sample: Sample, labels: Sequence[RelevanceLabel]) -> Composition:
+    """Kinds, counts and sizes of a screening or judgement request; labelled papers carry abstracts only."""
+    profile = sample.profile
+    return [
+        (CompositionKind.TOPIC, len(profile.topics), sum(len(topic) for topic in profile.topics)),
+        (CompositionKind.CLAIM, len(profile.claims), sum(len(claim.text) for claim in profile.claims)),
+        (CompositionKind.TITLE, len(labels), sum(len(label.title) for label in labels)),
+        (CompositionKind.ABSTRACT, len(labels), sum(len(label.abstract) for label in labels)),
+    ]
+
+
+def _analysis_composition(claims: list[tuple[int, str]], text: str) -> Composition:
+    return [
+        (CompositionKind.CLAIM, len(claims), sum(len(claim) for _, claim in claims)),
+        (CompositionKind.FULL_TEXT, 1, len(text)),
+    ]
 
 
 def _cost(session: Session, start_id: int, day: str, model: str) -> tuple[int, int]:

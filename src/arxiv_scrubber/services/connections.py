@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from time import monotonic
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -36,6 +37,7 @@ from arxiv_scrubber.adapters.store.models import (
     SpendEntry,
 )
 from arxiv_scrubber.cli_runner.client import CliRunnerClient
+from arxiv_scrubber.domain.composition import CompositionKind
 from arxiv_scrubber.domain.errors import ConnectionInvalid
 from arxiv_scrubber.domain.messages import Message
 from arxiv_scrubber.services.budget import BudgetReached, paid_call
@@ -51,6 +53,8 @@ NO_CREDIT = "connection.error.no_credit"
 FREE_LIMIT_USED = "connection.error.free_limit_used"
 MODEL_UNAVAILABLE = "connection.error.model_unavailable"
 NO_ANSWER = "connection.error.no_answer"
+RATE_LIMITED = "connection.error.rate_limited"
+PROVIDER_UNAVAILABLE = "connection.error.provider_unavailable"
 BAD_REPLY = "connection.error.bad_reply"
 NO_KNOWN_PRICE = "connection.error.no_known_price"
 BUDGET_REACHED = "connection.error.budget_reached"
@@ -76,6 +80,25 @@ class ProbeResult:
     error_model: str | None = None
     error_status: int | None = None
     # A bounded, redacted CLI message used only for an unavailable subscription model.
+    detail: str | None = None
+    # A previously working connection remains usable after a transient probe failure.
+    kept_working: bool = False
+    steps: tuple[ProbeStep, ...] = ()
+    elapsed_ms: int = 0
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cost_micros: int | None = None
+    checked_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class ProbeStep:
+    """A redacted, display-safe record of one connection-test request."""
+
+    method: str
+    url: str
+    latency_ms: int
+    status_code: int | None
     detail: str | None = None
 
 
@@ -175,13 +198,23 @@ def test(
         attempts=1,
     )
     chosen = model.strip() if model else None
+    started = monotonic()
+    steps: list[ProbeStep] = []
+    ledger: list[SpendEntry] = []
     tested_model: str | None = None
     reported_model: str | None = None
     role_models: dict[str, str] = {}
     error_model: str | None = None
     error_status: int | None = None
+    transient = False
     try:
-        models = llm.list_models()
+        listed_at = monotonic()
+        try:
+            models = llm.list_models()
+        except ProviderUnavailable as unavailable:
+            steps.append(_step(llm, "GET", "/models", listed_at, unavailable.status_code))
+            raise
+        steps.append(_step(llm, "GET", "/models", listed_at, 200, str(len(models))))
         probes: dict[str, tuple[str, str] | None] = {}
         for role in ROLES:
             default = preset.reading_model if role == "reading" else preset.judging_model
@@ -194,7 +227,7 @@ def test(
                 probe = probes.get(candidate)
                 if probe is None and candidate not in probes:
                     try:
-                        probe = _probe(session, connection, llm, models, candidate)
+                        probe = _probe(session, connection, llm, models, candidate, steps, ledger)
                     except ProviderUnavailable as unavailable:
                         if unavailable.status_code not in {404, 422}:
                             raise
@@ -213,10 +246,14 @@ def test(
         error = failure.key
     except LimitReached as limit:
         error = NO_CREDIT if limit.reason == "credit" else FREE_LIMIT_USED
+        error_status = limit.status_code
+        # A spent allowance comes back by itself; an empty balance does not.
+        transient = limit.reason != "credit"
     except ProviderUnavailable as unavailable:
         error = _classify(unavailable)
         error_model = tested_model if unavailable.status_code == 404 else None
-        error_status = unavailable.status_code if error_model is not None else None
+        error_status = unavailable.status_code
+        transient = _is_transient(unavailable.status_code)
     except PriceUnknown:
         error = NO_KNOWN_PRICE
     except ModelOutputInvalid:
@@ -224,18 +261,44 @@ def test(
         error = BAD_REPLY
     else:
         connection.cost_class = cost_class
+        connection.test_model = chosen or reported_model
         connection.status = "working"
         connection.last_error = None
         connection.unavailable_until = None
         connection.tested_at = utcnow_iso()
         _resume_paused_jobs(session, connection.id)
         session.commit()
-        return ProbeResult(ok=True, model=reported_model, role_models=role_models, cost_class=cost_class)
-    connection.status = "failing"
+        return ProbeResult(
+            ok=True,
+            model=reported_model,
+            role_models=role_models,
+            cost_class=cost_class,
+            steps=tuple(steps),
+            elapsed_ms=_elapsed_ms(started),
+            input_tokens=sum(entry.input_tokens or 0 for entry in ledger),
+            output_tokens=sum(entry.output_tokens or 0 for entry in ledger),
+            cost_micros=sum(entry.actual_micros or 0 for entry in ledger),
+            checked_at=datetime.now(UTC),
+        )
+    kept_working = connection.status == "working" and transient
+    if not kept_working:
+        connection.status = "failing"
     connection.last_error = error
+    if chosen is not None:
+        connection.test_model = chosen
     connection.tested_at = utcnow_iso()
     session.commit()
-    return ProbeResult(ok=False, error=error, error_model=error_model, error_status=error_status)
+    return ProbeResult(
+        ok=False,
+        error=error,
+        model=tested_model,
+        error_model=error_model,
+        error_status=error_status,
+        kept_working=kept_working,
+        steps=tuple(steps),
+        elapsed_ms=_elapsed_ms(started),
+        checked_at=datetime.now(UTC),
+    )
 
 
 def test_cli(session: Session, connection_id: int, *, runner: CliRunnerClient) -> ProbeResult:
@@ -251,7 +314,7 @@ def test_cli(session: Session, connection_id: int, *, runner: CliRunnerClient) -
         result = paid_call(
             session,
             CliChat(runner),
-            stage="extract",
+            stage="connection_test",
             model=model,
             job_id=None,
             system='Reply with the JSON object {"ok": true}.',
@@ -260,6 +323,8 @@ def test_cli(session: Session, connection_id: int, *, runner: CliRunnerClient) -
             max_tokens=_TEST_MAX_TOKENS,
             connection_id=connection.id,
             cost_class="subscription",
+            switch_on_refusal=False,
+            composition=[(CompositionKind.PROBE, 1, 4)],
         )
         if isinstance(result, (BudgetReached, ModelOutputInvalid)):
             raise _Failed(BAD_REPLY)
@@ -637,6 +702,8 @@ def _probe(
     llm: OpenAICompatibleChat,
     models: list[str],
     default_model: str | None,
+    steps: list[ProbeStep],
+    ledger: list[SpendEntry],
 ) -> tuple[str, str]:
     model = default_model or (models[0] if models else None)
     if model is None or model not in models:
@@ -645,30 +712,51 @@ def _probe(
     if price is None:
         raise _Failed(NO_KNOWN_PRICE)
     cost_class = "free" if price == (Decimal(0), Decimal(0)) else "priced"
-    # The ledger's stage list has no test stage; the test call is a reading-sized call, so it is ledgered as one.
-    result = paid_call(
-        session,
-        llm,
-        stage="extract",
-        model=model,
-        job_id=None,
-        system='Reply with the JSON object {"ok": true}.',
-        user="ping",
-        schema=_Ping,
-        max_tokens=_TEST_MAX_TOKENS,
-        connection_id=connection.id,
-        cost_class=cost_class,
-        switch_on_refusal=False,
-    )
+    probed_at = monotonic()
+    try:
+        result = paid_call(
+            session,
+            llm,
+            stage="connection_test",
+            model=model,
+            job_id=None,
+            system='Reply with the JSON object {"ok": true}.',
+            user="ping",
+            schema=_Ping,
+            max_tokens=_TEST_MAX_TOKENS,
+            connection_id=connection.id,
+            cost_class=cost_class,
+            switch_on_refusal=False,
+            ledger_entries=ledger,
+            composition=[(CompositionKind.PROBE, 1, 4)],
+        )
+    except ProviderUnavailable as unavailable:
+        steps.append(_step(llm, "POST", "/chat/completions", probed_at, unavailable.status_code, model))
+        raise
+    steps.append(_step(llm, "POST", "/chat/completions", probed_at, 200, model))
     if isinstance(result, BudgetReached):
         raise _Failed(BUDGET_REACHED)
     if isinstance(result, ModelOutputInvalid):
         raise _Failed(BAD_REPLY)
     # A free connection whose call reports a price settles as priced, and is then a priced connection (ADR-0019).
-    entry = session.scalars(
-        select(SpendEntry).where(SpendEntry.connection_id == connection.id).order_by(SpendEntry.id.desc()).limit(1)
-    ).one()
-    return model, entry.cost_class
+    if not ledger:
+        raise RuntimeError("Connection-test ledger entry is missing.")
+    return model, ledger[-1].cost_class
+
+
+def _step(
+    llm: OpenAICompatibleChat,
+    method: str,
+    path: str,
+    started: float,
+    status_code: int | None,
+    detail: str | None = None,
+) -> ProbeStep:
+    return ProbeStep(method, f"{llm.base_url.rstrip('/')}{path}", _elapsed_ms(started), status_code, detail)
+
+
+def _elapsed_ms(started: float) -> int:
+    return max(1, round((monotonic() - started) * 1000))
 
 
 def _classify(error: ProviderUnavailable) -> str:
@@ -680,4 +768,13 @@ def _classify(error: ProviderUnavailable) -> str:
         return BAD_KEY
     if error.status_code in {404, 422}:
         return MODEL_UNAVAILABLE
+    if error.status_code == 429:
+        return RATE_LIMITED
+    if error.status_code is not None and 500 <= error.status_code < 600:
+        return PROVIDER_UNAVAILABLE
     return NO_ANSWER
+
+
+def _is_transient(status_code: int | None) -> bool:
+    """A timeout or network failure (no status), a rate limit and a server error pass by themselves."""
+    return status_code is None or status_code == 429 or 500 <= status_code < 600

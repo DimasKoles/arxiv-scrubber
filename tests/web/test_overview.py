@@ -73,6 +73,17 @@ def test_card_shows_the_call_count_when_no_connection_costs_money(
     assert "0 model calls today" in page
 
 
+def test_overview_budget_meter_has_a_formatted_accessible_value(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _finish_onboarding(sessions)
+
+    page = signed_in.get("/overview").text
+
+    assert '<meter min="0"' in page
+    assert 'aria-valuetext="0.00 of 2.00 USD"' in page
+
+
 def test_card_lists_what_needs_attention(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
     _finish_onboarding(sessions)
     with sessions.begin() as session:

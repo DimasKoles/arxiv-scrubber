@@ -1,0 +1,31 @@
+{#- ProvenanceBlock: provenance has judged, analysed, analysis_unrecorded, earlier, spent, shared, batch_size, batches, quota_calls and journal_url (see web/papers.py). -#}
+{% macro text_label(source) -%}
+  {%- if source == "html" %}{{ _("full text (html)") }}{% elif source == "pdf" %}{{ _("full text (pdf)") }}{% elif source == "full_text" %}{{ _("full text") }}{% elif source == "abstract" %}{{ _("abstract") }}{% else %}{{ _("not recorded") }}{% endif -%}
+{%- endmacro %}
+{% macro model_label(model, connection) -%}
+  {%- if model is none %}{{ _("not recorded") }}{% elif connection %}{% trans model=model, connection=connection %}{{ model }} via {{ connection }}{% endtrans %}{% else %}{{ model }}{% endif -%}
+{%- endmacro %}
+{% macro provenance_block(provenance) %}
+<section class="paper-provenance" aria-labelledby="paper-provenance-heading">
+  <h2 id="paper-provenance-heading">{{ _("Where these results come from") }}</h2>
+  <dl>
+    <dt>{{ _("Judged") }}</dt>
+    <dd>{% if provenance.judged %}{{ provenance.judged.at }} · {{ model_label(provenance.judged.model, provenance.judged.connection) }} · {{ text_label(provenance.judged.text_source) }}{% else %}{{ _("not recorded") }}{% endif %}</dd>
+    <dt>{{ _("Analysed") }}</dt>
+    <dd>{% if provenance.analysed %}{{ provenance.analysed.at }} · {{ model_label(provenance.analysed.model, provenance.analysed.connection) }} · {{ text_label(provenance.analysed.text_source) }} · {% trans version=provenance.analysed.version %}version v{{ version }}{% endtrans %}{% elif provenance.analysis_unrecorded %}{{ _("not recorded") }}{% else %}{{ _("not analysed") }}{% endif %}</dd>
+    <dt>{{ _("Spent") }}</dt>
+    <dd>{% if provenance.spent is none and not provenance.quota_calls %}{{ _("not recorded") }}{% else %}
+      {%- if provenance.spent is not none %}{% trans amount=provenance.spent|format_usd_number %}{{ amount }} USD{% endtrans %}
+        {%- if provenance.shared %} ({% if provenance.batches == 1 %}{% trans amount=provenance.shared|format_usd_number, size=provenance.batch_size %}incl. {{ amount }} USD share of a batch of {{ size }}{% endtrans %}{% else %}{% trans amount=provenance.shared|format_usd_number, count=provenance.batches %}incl. {{ amount }} USD share of {{ count }} batches{% endtrans %}{% endif %}){% endif %}
+      {%- endif %}
+      {%- if provenance.spent is not none and provenance.quota_calls %} · {% endif %}
+      {%- if provenance.quota_calls %}{% trans count=provenance.quota_calls %}{{ count }} call on quota{% pluralize %}{{ count }} calls on quota{% endtrans %}{% endif %}
+    {%- endif %}</dd>
+    {% for run in provenance.earlier %}
+    <dt>{{ _("Earlier") }}</dt>
+    <dd>{{ run.at }} · {{ model_label(run.model, run.connection) }} · {% trans version=run.version %}v{{ version }}{% endtrans %}{% if run.cost is not none %} · {% trans amount=run.cost|format_usd_number %}{{ amount }} USD{% endtrans %}{% endif %}</dd>
+    {% endfor %}
+  </dl>
+  <p><a href="{{ provenance.journal_url }}">{{ _("Calls for this paper") }}</a></p>
+</section>
+{% endmacro %}

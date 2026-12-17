@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
-from arxiv_scrubber.adapters.store.models import Job, SigninAttempt
+from arxiv_scrubber.adapters.store.models import Job, JobEvent, SigninAttempt
 
 Handler = Callable[[Session, Job, "Deps"], None]
 
@@ -44,11 +44,13 @@ def handler(type: str) -> Callable[[Handler], Handler]:
 
 @handler("housekeeping")
 def housekeeping(session: Session, _: Job, deps: Deps) -> None:
-    """Remove expired sign-in attempts and completed job records."""
+    """Remove expired sign-in attempts, job events, and completed job records."""
     now = deps.clock().astimezone(UTC)
     signin_cutoff = (now - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     jobs_cutoff = (now - timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    events_cutoff = (now - timedelta(days=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
     session.execute(delete(SigninAttempt).where(SigninAttempt.attempted_at < signin_cutoff))
+    session.execute(delete(JobEvent).where(JobEvent.at < events_cutoff))
     session.execute(
         delete(Job).where(
             Job.status.in_(("done", "failed")),

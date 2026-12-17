@@ -9,4 +9,5 @@
     {% if search.last_error %}{{ banner("warning", search.last_error) }}{% endif %}
     <p>{% trans count=entries|length %}Search ready: {{ count }} paper ranked.{% pluralize %}Search ready: {{ count }} papers ranked.{% endtrans %}</p>
   {% endif %}
+  {% if action_id is defined and action_id %}<p><a href="/actions/{{ action_id }}">{{ _("Show summary") }}</a></p>{% endif %}
 {% endcall %}

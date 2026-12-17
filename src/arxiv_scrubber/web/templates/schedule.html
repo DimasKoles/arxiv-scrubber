@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/estimate_line.html" import estimate_slot, estimate_line with context %}
 {% from "components/terminal_progress.html" import terminal_progress %}
 {% from "components/field_help.html" import field_help %}
 {% block title %}{{ _("Run schedule — arxiv_scrubber") }}{% endblock %}
@@ -26,16 +27,19 @@
   </div>
   <button type="submit" class="button-primary">{{ _("Save schedule") }}</button>
 </form>
-<p id="next-run-preview" aria-live="polite" hx-get="/schedule/next-run" hx-include="#schedule-form" hx-trigger="change from:#schedule-form delay:300ms" hx-swap="innerHTML"></p>
+<div id="next-run-preview" aria-live="polite" hx-get="/schedule/next-run" hx-include="#schedule-form" hx-trigger="change from:#schedule-form delay:300ms" hx-swap="innerHTML"></div>
 
 <section>
   <h2>{{ _("Next planned run") }}</h2>
   <p>{{ next_run }}</p>
+  {{ estimate_line(next_run_estimate) }}
   <form method="post" action="/schedule/run-now" onsubmit="this.querySelector('[data-submit-progress]').hidden = false; this.querySelector('button[type=submit]').disabled = true;">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {{ estimate_slot("run_now") }}
     <button type="submit">{{ _("Run now") }}</button>
     <div data-submit-progress hidden>{{ terminal_progress(_("Run now")) }}</div>
   </form>
+  {% if run_now_count is not none %}<p><a href="/status#running">{{ _("Currently running") }}</a></p>{% endif %}
 </section>
 
 <section>

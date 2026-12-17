@@ -1,0 +1,16 @@
+{% from "components/estimate_line.html" import estimate_line with context %}
+<section id="spend-confirmation" class="popup spend-confirmation" role="dialog" aria-modal="true" aria-labelledby="spend-confirmation-title">
+  <h2 id="spend-confirmation-title" tabindex="-1">{% if estimate.high_micros is none %}{{ _("The price is not known yet") }}{% else %}{{ _("This may cost up to %(amount)s USD", amount=micros_to_usd(estimate.high_micros)|format_usd_number) }}{% endif %}</h2>
+  {{ estimate_line(estimate) }}
+  {% if changed %}<p>{{ _("The estimate changed since you confirmed") }}</p>{% endif %}
+  <p>{% trans threshold=micros_to_usd(estimate.budget_left_micros if estimate.budget_left_micros is not none and estimate.budget_left_micros < (estimate.high_micros or 0) else 0)|format_usd_number %}Review your spending threshold in Settings before continuing.{% endtrans %} <a href="/settings">{{ _("Change") }}</a></p>
+  <form method="post" action="{{ action }}"{% if htmx %} hx-post="{{ action }}" hx-target="#spend-confirmation" hx-swap="outerHTML"{% if indicator %} hx-indicator="{{ indicator }}"{% endif %} hx-disabled-elt="find button"{% endif %}>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="confirmed" value="1">
+    <input type="hidden" name="confirmed_upper" value="{{ 'unknown' if estimate.high_micros is none else estimate.high_micros }}">
+    <input type="hidden" name="confirmed_shortfall" value="{{ '1' if estimate.shortfall else '0' }}">
+    {% for name, value in fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    <button class="button-secondary" type="button" onclick="this.closest('.spend-confirmation').remove()">{{ _("Cancel") }}</button>
+    <button type="submit">{{ _("Confirm and start") }}</button>
+  </form>
+</section>

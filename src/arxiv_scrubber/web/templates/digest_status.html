@@ -3,7 +3,12 @@
 {% from "components/polling_fragment.html" import polling_fragment %}
 {% call polling_fragment("digest-status", "/digest/" ~ announce_date, state == "processing", "page-digest") %}
   {% if state == "processing" %}
-    {{ banner("info", _("Today's announcement is being processed. Screened papers and their relevance will appear here when it is ready.")) }}
+    {{ banner("info", _("Announcement for %(date)s is being processed.", date=announce_date_label)) }}
+    <ul>
+    {% for announcement in processing_announcements %}
+      <li>{% trans count=announcement.total, category=announcement.category, judged=announcement.judged %}{{ category }}: {{ judged }} of {{ count }} paper judged{% pluralize %}{{ category }}: {{ judged }} of {{ count }} papers judged{% endtrans %}</li>
+    {% endfor %}
+    </ul>
   {% elif state == "paused" %}
     {% if paused.reason == "model_unavailable" %}
       {% set message %}{{ _("The model for evaluating papers is not connected.") }} <a href="/connections">{{ _("Connect it on the Connections page.") }}</a>{% endset %}

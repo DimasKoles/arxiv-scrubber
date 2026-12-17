@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Activity journal") }} · {{ "arxiv_scrubber" }}{% endblock %}
+{% block content %}
+<section class="page page-journal">
+<h1>{{ _("Activity journal") }}</h1>
+{% include "journal_body.html" %}
+<script src="{{ asset_url('journal.js') }}" defer></script>
+</section>
+{% endblock %}

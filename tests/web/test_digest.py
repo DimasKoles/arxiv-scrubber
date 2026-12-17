@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from arxiv_scrubber.adapters.store.models import (
     Announcement,
+    AnnouncementPaper,
     Claim,
     Feedback,
     Job,
@@ -157,11 +158,35 @@ def test_digest_shows_processing_and_unavailable_and_no_announcement_states(
     no_announcement = signed_in.get("/digest/2026-11-27")
     absent_day = signed_in.get("/digest/2026-11-28")
 
-    assert "Today's announcement is being processed" in processing.text
+    assert "Announcement for" in processing.text
     assert 'id="digest-status"' in processing.text
     assert "arXiv unavailable, will retry" in unavailable.text
     assert "No announcement today" in no_announcement.text
     assert "No announcement today" in absent_day.text
+
+
+def test_digest_keeps_ready_categories_visible_while_another_category_is_processing(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    with sessions.begin() as session:
+        ready = _announcement("2026-11-25", "quant-ph")
+        processing = _announcement("2026-11-25", "astro-ph.CO", "processing")
+        ready_paper, processing_paper = _paper(1), _paper(2)
+        session.add_all((ready, processing, ready_paper, processing_paper))
+        session.flush()
+        session.add_all(
+            (
+                AnnouncementPaper(announcement_id=ready.id, paper_id=ready_paper.id, kind="new"),
+                AnnouncementPaper(announcement_id=processing.id, paper_id=processing_paper.id, kind="new"),
+                _screening(ready_paper.id, ready.id, score=88, similarity=0.7, status="scored"),
+            )
+        )
+
+    response = signed_in.get("/digest/2026-11-25")
+
+    assert "Paper 1" in response.text
+    assert "astro-ph.CO: 0 of 1 paper judged" in response.text
+    assert 'id="digest-status"' in response.text
 
 
 @pytest.mark.usefixtures("compiled_catalogs")
@@ -202,7 +227,7 @@ def test_digest_explains_a_paused_day_and_links_to_status(
     response = signed_in.get("/digest/2026-11-25")
 
     assert "Paused: the model limit was reached; continues:" in response.text
-    assert "Today's announcement is being processed" not in response.text
+    assert "Announcement for" not in response.text
     assert 'href="/status"' in response.text
 
 
@@ -726,7 +751,9 @@ def test_digest_card_of_a_failed_analysis_shows_the_reason_and_retries(
     assert f'hx-post="/papers/{paper_id}/reanalyse"' in page.text
 
     token = csrf_from(signed_in, "/digest/2026-11-27")
-    queued = signed_in.post(f"/papers/{paper_id}/reanalyse", data={"csrf_token": token})
+    queued = signed_in.post(
+        f"/papers/{paper_id}/reanalyse", data={"csrf_token": token, "confirmed": "1", "confirmed_upper": "unknown"}
+    )
 
     assert queued.status_code == 200 and "Analysis queued" in queued.text
     with sessions() as session:

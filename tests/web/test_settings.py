@@ -125,6 +125,13 @@ def test_page_shows_todays_spend_against_budget(signed_in: TestClient, sessions:
     assert "today 0.41 of 2.00 USD" in signed_in.get("/settings").text
 
 
+def test_budget_meter_has_a_formatted_accessible_value_outside_the_heading(signed_in: TestClient) -> None:
+    page = signed_in.get("/settings").text
+
+    assert "<h1>Settings</h1>" in page
+    assert "<meter" in page and 'aria-valuetext="today 0.00 of 2.00 USD"' in page
+
+
 def test_page_shows_todays_paper_question_spend_against_limit(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
@@ -170,6 +177,25 @@ def test_budget_hint_uses_the_shared_locale_number_formatter(signed_in: TestClie
 
     assert "0,00" in text
     assert "2,00" in text
+
+
+def test_budget_hint_keeps_nonzero_micro_spend_visible(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as session:
+        session.add(
+            SpendEntry(
+                day=datetime.now(UTC).date().isoformat(),
+                stage="answer",
+                job_id=None,
+                model="m",
+                reserved_micros=2118,
+                actual_micros=2118,
+                status="settled",
+                created_at="2026-11-29T00:00:00Z",
+                settled_at="2026-11-29T00:00:01Z",
+            )
+        )
+
+    assert "Paper questions today: 0.0021 of 0.20 USD" in signed_in.get("/settings").text
 
 
 def test_free_only_connections_show_request_count_in_the_budget_hint(
@@ -286,6 +312,52 @@ def test_lowering_budget_below_an_unchanged_question_limit_is_allowed(
     assert response.status_code == 200
     settings = _settings(sessions)
     assert (settings.daily_budget_micros, settings.question_limit_micros) == (500_000, 1_000_000)
+
+
+def test_confirmation_threshold_defaults_to_a_quarter_of_the_daily_budget(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    page = signed_in.get("/settings").text
+
+    assert 'name="confirm_threshold"' in page
+    assert 'value="0.5"' in page
+    assert "0 = always ask" in page
+
+    response = signed_in.post("/settings", data=_form(signed_in, confirm_threshold=""))
+
+    assert response.status_code == 200
+    assert _settings(sessions).confirm_threshold_micros is None
+
+
+@pytest.mark.parametrize(
+    ("value", "stored"),
+    [("0", 0), ("1.234567", 1_234_567)],
+)
+def test_confirmation_threshold_saves_zero_and_positive_amounts(
+    signed_in: TestClient, sessions: sessionmaker[Session], value: str, stored: int
+) -> None:
+    response = signed_in.post("/settings", data=_form(signed_in, confirm_threshold=value))
+
+    assert response.status_code == 200
+    assert _settings(sessions).confirm_threshold_micros == stored
+
+
+@pytest.mark.parametrize("value", ["-0.01", "not an amount"])
+def test_invalid_confirmation_threshold_keeps_the_previous_value(
+    signed_in: TestClient, sessions: sessionmaker[Session], value: str
+) -> None:
+    assert signed_in.post("/settings", data=_form(signed_in, confirm_threshold="0.75")).status_code == 200
+    before = _settings(sessions)
+
+    response = signed_in.post("/settings", data=_form(signed_in, confirm_threshold=value))
+
+    assert response.status_code == 422
+    assert 'id="confirm_threshold-error"' in response.text
+    assert "zero or a positive amount" in response.text
+    assert 'name="confirm_threshold" type="text" value="0.75"' in response.text
+    after = _settings(sessions)
+    assert after.confirm_threshold_micros == before.confirm_threshold_micros == 750_000
+    assert after.updated_at == before.updated_at
 
 
 def test_save_requires_csrf_token(signed_in: TestClient) -> None:

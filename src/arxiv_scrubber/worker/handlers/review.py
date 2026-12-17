@@ -13,7 +13,6 @@ from arxiv_scrubber.adapters.arxiv import ArxivUnavailable
 from arxiv_scrubber.adapters.llm.client import LimitReached, SignInExpired
 from arxiv_scrubber.adapters.store.models import Job
 from arxiv_scrubber.services.review import (
-    STOPPED,
     WAITING_FOR_ARXIV,
     fail_review,
     limit_review,
@@ -83,9 +82,17 @@ def _guarded(session: Session, job: Job, deps: Deps, review_id: int, work: Calla
     except Exception as error:
         session.rollback()
         _LOG.warning("review step failed", extra={"job": job.id, "error_class": type(error).__name__})
-        message = WAITING_FOR_ARXIV if isinstance(error, ArxivUnavailable) else STOPPED
+        message = WAITING_FOR_ARXIV if isinstance(error, ArxivUnavailable) else "review.stopped"
+        detail = _error_detail(error)
         if job.attempts < job.max_attempts:
-            note_error(session, review_id, message)
+            note_error(session, review_id, message, detail)
             session.commit()
             raise
-        fail_review(session, review_id, message, now=deps.clock())
+        fail_review(session, review_id, message, detail, now=deps.clock())
+
+
+def _error_detail(error: Exception) -> str:
+    """Keep an operator-useful, non-secret failure class and HTTP status on the review."""
+    response = getattr(error, "response", None)
+    status = getattr(response, "status_code", None)
+    return f"{type(error).__name__} ({status})" if isinstance(status, int) else type(error).__name__

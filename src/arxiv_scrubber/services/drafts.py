@@ -26,8 +26,10 @@ from arxiv_scrubber.adapters.llm.presets import PRESETS
 from arxiv_scrubber.adapters.store.jobs import enqueue
 from arxiv_scrubber.adapters.store.models import AIConnection, Draft, DraftConsent, Proposal, RoleBinding, Setting
 from arxiv_scrubber.adapters.text.extract import UnreadableDocument, pdf_to_text
+from arxiv_scrubber.domain.composition import CompositionKind
 from arxiv_scrubber.domain.errors import DraftInvalid
 from arxiv_scrubber.domain.messages import Message
+from arxiv_scrubber.services.actions import action_context, open_action
 from arxiv_scrubber.services.budget import BudgetReached, paid_call
 from arxiv_scrubber.services.claims import add_claim
 from arxiv_scrubber.services.profile import add_methods, profile_methods
@@ -145,7 +147,9 @@ def give_consent(session: Session, draft_id: int, *, now: datetime) -> Draft:
         draft.consent_at = _iso(now)
     if draft.status == "stored":
         draft.status, draft.error = "queued", None
-        enqueue(session, "extract_draft", {"draft_id": draft.id}, idempotency_key=f"extract:{draft.id}", run_at=now)
+        action = open_action(session, "draft_extraction", "button", ("draft", draft.id), unit_count=1, now=now)
+        with action_context(action.id):
+            enqueue(session, "extract_draft", {"draft_id": draft.id}, idempotency_key=f"extract:{draft.id}", run_at=now)
     return draft
 
 
@@ -190,6 +194,7 @@ def extract_draft(session: Session, draft_id: int, *, llm: Any, job_id: int | No
             connection_id=selection.connection.id if selection is not None else None,
             cost_class=(selection.connection.cost_class if selection is not None else None) or "priced",
             draft_id=draft_id,
+            composition=[(CompositionKind.DRAFT_PART, 1, len(text))],
         )
     except (PriceUnknown, ProviderUnavailable) as error:
         raise DraftUnavailable("extraction model unavailable") from error

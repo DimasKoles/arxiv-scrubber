@@ -182,6 +182,83 @@ def test_retrying_jobs_never_render_the_stored_error(signed_in: TestClient, sess
     assert "sk-secret-key" not in text
 
 
+def test_status_lists_active_digest_work_with_category_attempt_and_elapsed_time(
+    signed_in: TestClient, sessions: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz: object | None = None) -> datetime:
+            return datetime(2026, 11, 27, 22, 12, tzinfo=UTC)
+
+    with sessions.begin() as session:
+        announcement = _announcement("astro-ph.CO", "2026-11-27", "processing")
+        session.add(announcement)
+        session.flush()
+        job = _job("running", None, "2026-11-27T22:00:00Z", job_type="screen")
+        job.payload = json.dumps({"announcement_id": announcement.id})
+        job.attempts = 1
+        job.locked_at = "2026-11-27T22:00:00Z"
+        job.finished_at = None
+        session.add(job)
+
+    monkeypatch.setattr(status, "datetime", FixedDatetime)
+    text = signed_in.get("/status").text
+
+    assert "Running now" in text
+    assert "screen" in text
+    assert "astro-ph.CO on November 27, 2026" in text
+    assert "attempt 1" in text
+    assert "12 min" in text
+
+
+def _active_status(
+    signed_in: TestClient, monkeypatch: pytest.MonkeyPatch, *rows: object, sessions: sessionmaker[Session]
+) -> str:
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz: object | None = None) -> datetime:
+            return datetime(2026, 11, 27, 22, 12, tzinfo=UTC)
+
+    _add(sessions, *rows)
+    monkeypatch.setattr(status, "datetime", FixedDatetime)
+    return signed_in.get("/status").text
+
+
+def _running(job_type: str, locked_at: str) -> Job:
+    job = _job("running", None, locked_at, job_type=job_type)
+    job.attempts, job.locked_at, job.finished_at = 1, locked_at, None
+    return job
+
+
+def test_a_queued_job_waiting_for_its_slot_is_not_listed_as_running(
+    signed_in: TestClient, sessions: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waiting = _job("queued", None, "2026-11-27T21:00:00Z", job_type="screen")
+    waiting.next_run_at, waiting.attempts, waiting.finished_at = "2026-11-28T07:00:00Z", 0, None
+
+    text = _active_status(signed_in, monkeypatch, waiting, sessions=sessions)
+
+    assert "Running now" not in text
+
+
+def test_a_long_job_with_recent_spend_is_not_marked_interrupted(
+    signed_in: TestClient, sessions: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    long_running = _running("screen", "2026-11-27T21:40:00Z")
+    quiet = _running("analyse_paper", "2026-11-27T21:40:00Z")
+    with sessions.begin() as session:
+        session.add_all([long_running, quiet])
+        session.flush()
+        progress = _spend("2026-11-27T22:10:00Z")
+        progress.job_id = long_running.id
+        session.add(progress)
+
+    text = _active_status(signed_in, monkeypatch, sessions=sessions)
+
+    assert text.count("seems interrupted") == 1
+    assert "analyse paper" in text.split("seems interrupted")[0].rsplit("<li>", 1)[1]
+
+
 def test_shows_latest_announcement_per_category_with_delay(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
@@ -548,6 +625,18 @@ def test_shows_the_next_run_time_and_a_run_that_started_late(
     assert "Ran late: run due" in text
     assert "2026-01-05T05:30:00Z" not in text
     assert "2026-01-06T05:30:00Z" not in text
+
+
+def test_status_deduplicates_late_runs_for_the_same_schedule_slot(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _add(
+        sessions,
+        _screen_run("2026-01-05T05:30:00Z", "2026-01-05T09:00:00Z"),
+        _screen_run("2026-01-05T05:30:00Z", "2026-01-05T09:05:00Z"),
+    )
+
+    assert signed_in.get("/status").text.count("Ran late:") == 1
 
 
 def test_status_page_lists_each_paused_job_with_its_reason_and_waiting_papers(

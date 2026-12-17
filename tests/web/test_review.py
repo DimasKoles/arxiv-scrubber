@@ -19,6 +19,7 @@ from arxiv_scrubber.adapters.store.models import (
     RoleBinding,
     Screening,
     Setting,
+    SpendEntry,
     Verdict,
 )
 
@@ -197,7 +198,7 @@ def test_start_estimate_and_confirmation_require_a_valid_period_and_limit(
     )
 
     assert "12 papers" in estimate.text
-    assert "$1.00–$2.00" in estimate.text
+    assert "1.00–2.00 USD" in estimate.text
     assert missing_limit.status_code == 422
     assert "one-off review limit is required" in missing_limit.text
     assert confirmed.status_code == 303
@@ -551,6 +552,93 @@ def test_review_ended_at_a_provider_limit_shows_the_reason(
     assert "Review limit reached" in page and "analysis model sign-in expired" in page
 
 
+def test_failed_review_shows_a_localized_failure_with_its_recorded_cause_and_retry(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    review_id = _review_fixture(sessions)
+    with sessions.begin() as session:
+        review = session.get(Review, review_id)
+        assert review is not None
+        review.status = "failed"
+        review.last_error = "review.stopped"
+        review.error_detail = "HTTPStatusError (503)"
+
+    page = signed_in.get(f"/review/{review_id}").text
+
+    assert "The review stopped because of an error." in page
+    assert "HTTPStatusError (503)" in page
+    assert f'action="/review/{review_id}/rerun"' in page
+
+
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [
+        ("The review stopped because of an error.", "The review stopped because of an error."),
+        ("Waiting for arXiv.", "Waiting for arXiv."),
+    ],
+)
+def test_failed_review_rows_written_before_the_message_keys_still_show_the_localized_text(
+    signed_in: TestClient, sessions: sessionmaker[Session], stored: str, shown: str
+) -> None:
+    review_id = _review_fixture(sessions)
+    with sessions.begin() as session:
+        review = session.get(Review, review_id)
+        assert review is not None
+        review.status, review.last_error = "failed", stored
+
+    assert shown in signed_in.get(f"/review/{review_id}", headers={"Accept-Language": "en"}).text
+
+
+def test_retry_of_a_failed_review_starts_a_new_estimate(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    _ready_for_review(sessions)
+    review_id = _review_fixture(sessions)
+    with sessions.begin() as session:
+        review = session.get(Review, review_id)
+        assert review is not None
+        review.status = "failed"
+
+    retried = signed_in.post(
+        f"/review/{review_id}/rerun",
+        data={"csrf_token": csrf_from(signed_in, f"/review/{review_id}")},
+        follow_redirects=False,
+    )
+
+    assert (retried.status_code, retried.text) == (303, "")
+    with sessions() as session:
+        created = session.scalars(select(Review).where(Review.id != review_id)).all()
+    assert [(item.status, item.period_start, item.period_end) for item in created] == [
+        ("estimating", "2026-01-01", "2026-01-31")
+    ]
+    assert retried.headers["location"] == f"/review/{created[0].id}"
+
+
+def test_start_page_lists_previous_reviews_with_period_status_papers_and_spend(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    review_id = _review_fixture(sessions)
+    with sessions.begin() as session:
+        session.add(
+            SpendEntry(
+                day="2026-01-01",
+                stage="judge",
+                job_id=None,
+                review_id=review_id,
+                model="m",
+                reserved_micros=0,
+                actual_micros=230000,
+                status="settled",
+                created_at=STAMP,
+                settled_at=STAMP,
+            )
+        )
+
+    page = signed_in.get("/review/start").text
+
+    assert "Previous reviews" in page
+    assert "1–31 January 2026" in page
+    assert "Done" in page and "3 papers" in page and "0.23 USD" in page
+
+
 def test_running_review_shows_that_its_last_attempt_is_retrying(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
@@ -719,7 +807,7 @@ def test_free_only_estimate_hides_cost_and_confirms_with_the_safety_cap(
     assert "Free key: no money is charged" in summary
     assert "About 10 calls for Paper judging through My free key" in summary
     assert "$" not in summary
-    assert "<details>" in page.text and "Safety limit: $0.19" in page.text
+    assert "<details>" in page.text and "Safety limit: 0.19 USD" in page.text
     assert 'name="limit"' in page.text and 'value="0.19"' in page.text and " required" not in page.text
     # 80 papers: 10 judge calls at 400 micros per paper, 4 analyses at 10 000; ceil(1.3 * 72 000) doubled is 0.19
     assert confirmed.status_code == 303

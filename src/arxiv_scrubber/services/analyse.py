@@ -20,9 +20,20 @@ from arxiv_scrubber.adapters.llm.client import (
     SignInExpired,
 )
 from arxiv_scrubber.adapters.llm.factory import ModelRoleUnavailable, ModelSelection, model_for
-from arxiv_scrubber.adapters.store.models import Claim, Paper, PaperText, PaperVersion, Screening, Setting
+from arxiv_scrubber.adapters.store.models import (
+    AIConnection,
+    AnalysisRun,
+    Claim,
+    Paper,
+    PaperText,
+    PaperVersion,
+    Screening,
+    Setting,
+)
 from arxiv_scrubber.adapters.store.models import Verdict as VerdictRow
+from arxiv_scrubber.domain.composition import Composition, CompositionKind
 from arxiv_scrubber.domain.verdicts import Verdict, enforce_evidence
+from arxiv_scrubber.services.actions import current_action
 from arxiv_scrubber.services.budget import BudgetReached, paid_call
 from arxiv_scrubber.services.prompts import (
     ANALYSE_REVIEW_SYSTEM,
@@ -197,6 +208,7 @@ def analyse_paper(
                 job_id,
                 review_id,
                 language=language,
+                paper_versions=[version.id],
             )
         elif reader is None and split_active(settings):
             outcome = _ask_split(
@@ -212,6 +224,7 @@ def analyse_paper(
                 llm=llm,
                 settings=settings,
                 language=language,
+                paper_versions=[version.id],
             )
         if outcome is None:
             outcome = _ask(
@@ -225,6 +238,8 @@ def analyse_paper(
                 connection_id=decision.connection.id if decision is not None else None,
                 cost_class=decision.connection.cost_class if decision is not None else "priced",
                 language=language,
+                composition=_composition(claims, text),
+                paper_versions=[version.id],
             )
         if isinstance(outcome, BudgetReached):
             _set_status(screening, "screened_only_budget" if review_id is None else "not_analysed_limit", timestamp)
@@ -233,6 +248,13 @@ def analyse_paper(
             _set_status(screening, "analysis_failed", timestamp, failure=f"reply_{outcome.reason}")
             return
         _store(session, version.id, claims, outcome, text, paper.abstract, decision_model, timestamp)
+        _record_run(
+            session,
+            version.id,
+            decision_model,
+            decision.connection.id if decision is not None else None,
+            timestamp,
+        )
     _set_status(screening, "analysed", timestamp)
     _LOG.info("paper analysed", extra={"paper_version": version.id, "claim_count": len(claims)})
 
@@ -300,6 +322,8 @@ def _ask(
     connection_id: int | None = None,
     cost_class: str | None = None,
     language: str | None = None,
+    composition: Composition | None = None,
+    paper_versions: list[int] | None = None,
 ) -> AnalysisReply | BudgetReached | ReplyRejected:
     return _call(
         session,
@@ -313,6 +337,8 @@ def _ask(
         review_id=review_id,
         connection_id=connection_id,
         cost_class=cost_class,
+        composition=composition,
+        paper_versions=paper_versions,
     )
 
 
@@ -329,6 +355,8 @@ def _call[T: BaseModel](
     review_id: int | None,
     connection_id: int | None = None,
     cost_class: str | None = None,
+    composition: Composition | None = None,
+    paper_versions: list[int] | None = None,
 ) -> T | BudgetReached | ReplyRejected:
     """One paid analysis-stage call; ``ReplyRejected`` when the model's reply does not match the schema."""
     try:
@@ -345,6 +373,8 @@ def _call[T: BaseModel](
             review_id=review_id,
             connection_id=connection_id,
             cost_class=cost_class or "priced",
+            composition=composition,
+            paper_versions=paper_versions,
         )
     except PriceUnknown as error:
         raise AnalysisUnavailable(str(error), retryable=False) from error
@@ -380,6 +410,7 @@ def _ask_split(
     llm: Any | None = None,
     settings: Setting | None = None,
     language: str | None = None,
+    paper_versions: list[int] | None = None,
 ) -> AnalysisReply | BudgetReached | ReplyRejected | None:
     """Read the paper with the cheap model, then decide with the analysis model.
 
@@ -409,6 +440,11 @@ def _ask_split(
         review_id=review_id,
         connection_id=reader.connection.id if reader is not None else None,
         cost_class=reader.connection.cost_class if reader is not None else "priced",
+        composition=[
+            (CompositionKind.CLAIM, len(claims), sum(len(claim) for _, claim in claims)),
+            (CompositionKind.FULL_TEXT, 1, len(text)),
+        ],
+        paper_versions=paper_versions,
     )
     if isinstance(evidence, ReplyRejected):
         _LOG.warning("evidence reply rejected, falling back to one step", extra={"reason": evidence.reason})
@@ -427,7 +463,21 @@ def _ask_split(
         review_id=review_id,
         connection_id=decision.connection.id if decision is not None else None,
         cost_class=decision.connection.cost_class if decision is not None else "priced",
+        composition=[
+            (CompositionKind.CLAIM, len(claims), sum(len(claim) for _, claim in claims)),
+            (CompositionKind.TITLE, 1, len(title)),
+            (CompositionKind.ABSTRACT, 1, len(abstract)),
+        ],
+        paper_versions=paper_versions,
     )
+
+
+def _composition(claims: list[tuple[int, str]], text: str) -> Composition:
+    """Describe the researcher and paper inputs without retaining their text."""
+    return [
+        (CompositionKind.CLAIM, len(claims), sum(len(claim) for _, claim in claims)),
+        (CompositionKind.FULL_TEXT, 1, len(text)),
+    ]
 
 
 def _store(
@@ -443,6 +493,14 @@ def _store(
     replied: dict[int, ClaimVerdict] = {}
     for item in reply.verdicts:
         replied.setdefault(item.claim_id, item)
+    current = {
+        row.claim_id: row
+        for row in session.scalars(
+            select(VerdictRow)
+            .where(VerdictRow.paper_version_id == version_id, VerdictRow.stale_reason.is_(None))
+            .order_by(VerdictRow.id)
+        )
+    }
     for claim_id, _ in claims:
         found = replied.get(claim_id)
         if found is None:
@@ -450,18 +508,42 @@ def _store(
         else:
             verdict, quote = enforce_evidence(found.verdict, found.quote, text, abstract)
             explanation = found.explanation
-        session.add(
-            VerdictRow(
-                paper_version_id=version_id,
-                claim_id=claim_id,
-                verdict=verdict.value,
-                quote=quote,
-                explanation=explanation,
-                model=model,
-                stale_reason=None,
-                created_at=timestamp,
+        row = current.get(claim_id)
+        if row is None:
+            session.add(
+                VerdictRow(
+                    paper_version_id=version_id,
+                    claim_id=claim_id,
+                    verdict=verdict.value,
+                    quote=quote,
+                    explanation=explanation,
+                    model=model,
+                    stale_reason=None,
+                    created_at=timestamp,
+                )
             )
+        else:
+            # Re-analysis replaces the current verdict in place; the earlier analysis stays in analysis_runs.
+            row.verdict, row.quote, row.explanation = verdict.value, quote, explanation
+            row.model, row.created_at = model, timestamp
+    session.flush()
+
+
+def _record_run(session: Session, version_id: int, model: str, connection_id: int | None, timestamp: str) -> None:
+    """Add the history line of this analysis; earlier lines stay, the latest one is the current analysis."""
+    connection = session.get(AIConnection, connection_id) if connection_id is not None else None
+    stored = session.get(PaperText, version_id)
+    session.add(
+        AnalysisRun(
+            paper_version_id=version_id,
+            action_id=current_action.get(),
+            model=model,
+            connection_id=connection_id,
+            connection_label=connection.label if connection is not None else None,
+            text_source=stored.source if stored is not None else None,
+            created_at=timestamp,
         )
+    )
     session.flush()
 
 

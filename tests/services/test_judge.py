@@ -18,6 +18,8 @@ from arxiv_scrubber.adapters.llm.fake import FakeChatModel
 from arxiv_scrubber.adapters.store.db import make_engine, session_factory
 from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME, run_migrations
 from arxiv_scrubber.adapters.store.models import (
+    AIConnection,
+    CallPaper,
     Claim,
     Judgement,
     Paper,
@@ -31,6 +33,7 @@ from arxiv_scrubber.adapters.store.models import (
 )
 from arxiv_scrubber.config import AppConfig
 from arxiv_scrubber.domain.relevance import Group, Relation, place
+from arxiv_scrubber.services.actions import action_context, open_action
 from arxiv_scrubber.services.judge import JudgeResult, judge
 from arxiv_scrubber.services.prompts import JUDGE_PROMPT_VERSION, JUDGE_SYSTEM, judge_user
 
@@ -163,7 +166,9 @@ def test_one_batch_judges_every_paper_and_stores_the_judgements(tmp_path: Path) 
         )
     )
     with _tx(sessions) as session:
-        results = _judge(session, llm)
+        action = open_action(session, "digest_run", "schedule", ("announcement", 1), now=NOW)
+        with action_context(action.id):
+            results = _judge(session, llm)
 
     assert len(llm.calls) == 1
     assert [r.relation for r in results] == [
@@ -182,7 +187,66 @@ def test_one_batch_judges_every_paper_and_stores_the_judgements(tmp_path: Path) 
     with _tx(sessions) as session:
         assert session.scalar(select(func.count()).select_from(Judgement)) == 3
         entries = list(session.scalars(select(SpendEntry)))
-        assert [(e.stage, e.status, e.review_id) for e in entries] == [("judge", "settled", None)]
+        assert [(e.stage, e.status, e.review_id, e.action_id) for e in entries] == [
+            ("judge", "settled", None, action.id)
+        ]
+        assert entries[0].composition == '[["abstract",3,30]]'
+        paper_version_ids = session.scalars(
+            select(CallPaper.paper_version_id).order_by(CallPaper.paper_version_id)
+        ).all()
+        assert paper_version_ids == [1, 2, 3]
+
+
+def test_judgements_record_the_model_connection_and_action(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path, papers=2)
+    llm = _model(_reply(_entry(1), _entry(2)))
+    with _tx(sessions) as session:
+        session.add(
+            AIConnection(
+                id=1,
+                kind="api",
+                preset="compatible",
+                label="Main",
+                cost_class="priced",
+                status="working",
+                created_at=STAMP,
+            )
+        )
+        action = open_action(session, "digest_run", "schedule", ("announcement", 1), now=NOW)
+        papers = list(session.scalars(select(Paper).order_by(Paper.id)))
+        with action_context(action.id):
+            judge(
+                session,
+                llm,
+                papers,
+                model="judge-model",
+                now=NOW,
+                full_text=FakeArxiv().fetch_full_text,
+                connection_id=1,
+            )
+
+    with _tx(sessions) as session:
+        rows = list(session.scalars(select(Judgement)))
+        assert [(r.model, r.connection_id, r.connection_label, r.action_id) for r in rows] == [
+            ("judge-model", 1, "Main", action.id)
+        ] * 2
+        connection = session.get(AIConnection, 1)
+        assert connection is not None
+        session.delete(connection)
+    with _tx(sessions) as session:
+        rows = list(session.scalars(select(Judgement)))
+        assert [(r.model, r.connection_id, r.connection_label) for r in rows] == [("judge-model", None, "Main")] * 2
+
+
+def test_a_judgement_without_a_connection_or_action_records_only_the_model(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path, papers=1)
+    with _tx(sessions) as session:
+        _judge(session, _model(_reply(_entry(1))))
+
+    with _tx(sessions) as session:
+        row = session.scalar(select(Judgement))
+        assert row is not None
+        assert (row.model, row.connection_id, row.connection_label, row.action_id) == ("judge-model", None, None, None)
 
 
 def test_an_out_of_order_batch_reply_is_matched_to_papers_by_id(tmp_path: Path) -> None:

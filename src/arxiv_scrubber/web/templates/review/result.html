@@ -5,10 +5,10 @@
 <section class="page page-review">
 <h1>{{ _("Initial review") }}: <span class="date-range">{{ review.period_start|format_date_range(review.period_end) }}</span></h1>
 {% include "review/status.html" %}
-{% if review.status in ("done", "limit_reached") %}
+{% if review.status in ("done", "limit_reached", "failed") %}
 <form method="post" action="/review/{{ review.id }}/rerun">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <button type="submit">{{ _("Rerun this review") }}</button>
+  <button type="submit">{{ _("Repeat") if review.status == "failed" else _("Rerun this review") }}</button>
 </form>
 {% endif %}
 {% if highlights %}

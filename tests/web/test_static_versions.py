@@ -10,6 +10,15 @@ from fastapi.testclient import TestClient
 from arxiv_scrubber.web.templating import static_asset_url
 
 
+def test_dialog_focus_script_handles_connection_and_spend_dialogs(signed_in: TestClient) -> None:
+    script = signed_in.get("/static/dialog_focus.js").text
+
+    assert 'target.id === "popup" || target.id === "popup-box"' in script
+    assert 'getElementById("connection-dialog")' in script
+    assert 'getElementById("popup-title")' in script
+    assert 'querySelector(".spend-confirmation")' in script
+
+
 def test_own_scripts_and_styles_are_content_hashed(signed_in: TestClient) -> None:
     page = signed_in.get("/profile").text
 

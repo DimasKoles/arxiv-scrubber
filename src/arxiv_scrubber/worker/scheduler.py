@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
@@ -9,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from arxiv_scrubber.adapters.store.jobs import enqueue
 from arxiv_scrubber.adapters.store.models import Job, Setting
+from arxiv_scrubber.services.actions import open_action
 from arxiv_scrubber.services.schedule import latest_run_time, run_slot_key
 
 
@@ -30,6 +32,25 @@ def tick(session: Session, now: datetime) -> None:
             f"runpoll:{run_slot_key(settings, run_time)}",
             run_time - timedelta(seconds=1),
         )
+    _open_digest_actions(session, current)
+
+
+def _open_digest_actions(session: Session, now: datetime) -> None:
+    """Attribute each due scheduled announcement job to its own digest action."""
+    jobs = session.scalars(
+        select(Job).where(
+            Job.type == "screen",
+            Job.status == "queued",
+            Job.next_run_at <= now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            Job.action_id.is_(None),
+        )
+    )
+    for job in jobs:
+        announcement_id = json.loads(job.payload).get("announcement_id")
+        if isinstance(announcement_id, int):
+            job.action_id = open_action(
+                session, "digest_run", "schedule", ("announcement", announcement_id), now=now
+            ).id
 
 
 def _enqueue_once(session: Session, type: str, idempotency_key: str, run_at: datetime) -> None:

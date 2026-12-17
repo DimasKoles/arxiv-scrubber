@@ -13,8 +13,10 @@ from arxiv_scrubber.adapters.llm.client import OpenAICompatibleChat
 from arxiv_scrubber.adapters.store.db import make_engine, session_factory
 from arxiv_scrubber.adapters.store.jobs import claim_next, complete, enqueue
 from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME, run_migrations
-from arxiv_scrubber.adapters.store.models import Job, Setting, SigninAttempt
+from arxiv_scrubber.adapters.store.models import Action, Job, JobEvent, Setting, SigninAttempt, SpendEntry
 from arxiv_scrubber.config import AppConfig
+from arxiv_scrubber.services.actions import current_action, open_action
+from arxiv_scrubber.services.budget import committed_micros, reserve
 from arxiv_scrubber.worker import main
 from arxiv_scrubber.worker.registry import HANDLERS, Deps, housekeeping
 from arxiv_scrubber.worker.scheduler import tick
@@ -66,6 +68,56 @@ def test_housekeeping_removes_expired_rows(tmp_path: Path) -> None:
         stale.finished_at = "2025-12-02T12:14:59Z"
         current.status = "done"
         current.finished_at = "2025-12-03T12:15:00Z"
+        action = open_action(session, "period_search", "button", ("search", 1), now=NOW)
+        old_action = open_action(session, "period_search", "button", ("search", 2), now=NOW - timedelta(days=91))
+        session.add(
+            SpendEntry(
+                day="2025-10-02",
+                stage="search",
+                job_id=None,
+                review_id=None,
+                connection_id=None,
+                action_id=old_action.id,
+                attempt_kind=None,
+                provider_url=None,
+                connection_label=None,
+                duration_ms=None,
+                outcome="ok",
+                provider_status=None,
+                composition=None,
+                model="model",
+                cost_class="priced",
+                reserved_micros=1,
+                actual_micros=1,
+                input_tokens=None,
+                output_tokens=None,
+                status="settled",
+                created_at="2025-10-02T12:15:00Z",
+                settled_at="2025-10-02T12:15:00Z",
+            )
+        )
+        session.add_all(
+            [
+                JobEvent(
+                    action_id=action.id,
+                    job_id=None,
+                    job_type="search",
+                    kind="finished",
+                    reason_key=None,
+                    attempt=1,
+                    at="2025-10-03T12:14:59Z",
+                ),
+                JobEvent(
+                    action_id=action.id,
+                    job_id=None,
+                    job_type="search",
+                    kind="finished",
+                    reason_key=None,
+                    attempt=1,
+                    at="2025-10-03T12:15:00Z",
+                ),
+            ]
+        )
         job = enqueue(session, "housekeeping", {}, run_at=NOW)
         assert job is not None
         housekeeping(session, job, Deps(arxiv=None, llm=None, embedder=None, clock=lambda: NOW))
@@ -73,6 +125,9 @@ def test_housekeeping_removes_expired_rows(tmp_path: Path) -> None:
     with sessions() as session:
         assert session.scalars(select(SigninAttempt.id)).all() == [2]
         assert session.scalars(select(Job.id).order_by(Job.id)).all() == [current.id, job.id]
+        assert session.scalars(select(JobEvent.at).order_by(JobEvent.id)).all() == ["2025-10-03T12:15:00Z"]
+        assert session.get(Action, old_action.id) is not None
+        assert session.scalar(select(SpendEntry.id)) is not None
 
 
 def test_worker_fails_unknown_job_type_and_stops_after_current_job(tmp_path: Path, monkeypatch: object) -> None:
@@ -165,6 +220,149 @@ def test_worker_lets_handlers_commit_mid_job(tmp_path: Path, monkeypatch: object
         assert finished.status == "done"
         assert finished.last_error is None
         assert session.scalars(select(SigninAttempt.id).order_by(SigninAttempt.id)).all() == [7, 8]
+
+
+def test_worker_sets_action_context_and_closes_action_after_its_last_job(tmp_path: Path, monkeypatch: object) -> None:
+    config = AppConfig(data_dir=tmp_path)
+    sessions = _sessions(tmp_path)
+    with sessions.begin() as session:
+        action = open_action(session, "period_search", "button", ("search", 1), now=NOW)
+        job = enqueue(session, "search", {}, run_at=NOW - timedelta(hours=1))
+        assert job is not None
+        job.action_id = action.id
+    seen: list[int | None] = []
+
+    def probe(_: Session, __: Job, ___: Deps) -> None:
+        seen.append(current_action.get())
+
+    monkeypatch.setattr(main, "_utcnow", lambda: NOW)  # type: ignore[attr-defined]
+    monkeypatch.setitem(HANDLERS, "search", probe)  # type: ignore[attr-defined]
+    main.run(config, once=True)
+
+    with sessions() as session:
+        finished = session.get(Action, action.id)
+    assert seen == [action.id]
+    assert finished is not None
+    assert (finished.outcome, finished.finished_at) == ("finished", "2026-01-01T12:15:00Z")
+
+
+def test_worker_leaves_an_action_open_when_a_sibling_job_fails(tmp_path: Path, monkeypatch: object) -> None:
+    config = AppConfig(data_dir=tmp_path)
+    sessions = _sessions(tmp_path)
+    with sessions.begin() as session:
+        action = open_action(session, "period_search", "button", ("search", 1), now=NOW)
+        failed_job = enqueue(session, "search", {}, run_at=NOW - timedelta(hours=2))
+        sibling = enqueue(session, "search", {}, run_at=NOW - timedelta(hours=1))
+        assert failed_job is not None and sibling is not None
+        failed_job.action_id = sibling.action_id = action.id
+        failed_job.max_attempts = 1
+
+    def fails(_: Session, __: Job, ___: Deps) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(main, "_utcnow", lambda: NOW)  # type: ignore[attr-defined]
+    monkeypatch.setitem(HANDLERS, "search", fails)  # type: ignore[attr-defined]
+    main.run(config, once=True)
+
+    with sessions() as session:
+        action = session.get(Action, action.id)
+        queued = session.get(Job, sibling.id)
+    assert action is not None
+    assert (action.finished_at, action.outcome) == (None, None)
+    assert queued is not None
+    assert queued.status == "queued"
+
+
+def test_worker_closes_action_as_failed_when_an_earlier_sibling_failed(tmp_path: Path, monkeypatch: object) -> None:
+    config = AppConfig(data_dir=tmp_path)
+    sessions = _sessions(tmp_path)
+    with sessions.begin() as session:
+        action = open_action(session, "period_search", "button", ("search", 1), now=NOW)
+        failed_job = enqueue(session, "search", {}, run_at=NOW - timedelta(hours=2))
+        finished_job = enqueue(session, "search", {}, run_at=NOW - timedelta(hours=1))
+        assert failed_job is not None and finished_job is not None
+        failed_job.action_id = finished_job.action_id = action.id
+        failed_job.max_attempts = 1
+
+    def fails(_: Session, __: Job, ___: Deps) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(main, "_utcnow", lambda: NOW)  # type: ignore[attr-defined]
+    monkeypatch.setitem(HANDLERS, "search", fails)  # type: ignore[attr-defined]
+    main.run(config, once=True)
+    monkeypatch.setitem(HANDLERS, "search", lambda _session, _job, _deps: None)  # type: ignore[attr-defined]
+    main.run(config, once=True)
+
+    with sessions() as session:
+        closed = session.get(Action, action.id)
+    assert closed is not None
+    assert (closed.outcome, closed.finished_at) == ("failed", "2026-01-01T12:15:00Z")
+
+
+def test_worker_start_reclaims_interrupted_job_and_releases_its_reservation(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    config = AppConfig(data_dir=tmp_path)
+    sessions = _sessions(tmp_path)
+    with sessions.begin() as session:
+        session.add(_settings(run_times='["05:30"]'))
+        job = enqueue(session, "search", {}, run_at=NOW - timedelta(minutes=1))
+        assert job is not None
+        assert claim_next(session, NOW - timedelta(minutes=1)) is job
+        entry = reserve(
+            session,
+            day="2026-01-01",
+            stage="judge",
+            model="model",
+            estimate_micros=25,
+            job_id=job.id,
+        )
+        assert isinstance(entry, SpendEntry)
+
+    monkeypatch.setattr(main, "_utcnow", lambda: NOW)  # type: ignore[attr-defined]
+    monkeypatch.setattr(main, "tick", lambda *_: None)  # type: ignore[attr-defined]
+    monkeypatch.setitem(HANDLERS, "search", lambda *_: None)  # type: ignore[attr-defined]
+    main.run(config, once=True)
+
+    with sessions() as session:
+        recovered = session.get(Job, job.id)
+        released = session.get(SpendEntry, entry.id)
+        assert recovered is not None and released is not None
+        assert (recovered.status, recovered.attempts) == ("done", 2)
+        assert released.status == "released"
+        assert committed_micros(session, "2026-01-01") == 0
+
+
+def test_worker_start_reclaims_job_interrupted_in_the_same_second(tmp_path: Path, monkeypatch: object) -> None:
+    config = AppConfig(data_dir=tmp_path)
+    sessions = _sessions(tmp_path)
+    with sessions.begin() as session:
+        session.add(_settings(run_times='["05:30"]'))
+        job = enqueue(session, "search", {}, run_at=NOW)
+        assert job is not None
+        assert claim_next(session, NOW) is job
+        entry = reserve(
+            session,
+            day="2026-01-01",
+            stage="judge",
+            model="model",
+            estimate_micros=25,
+            job_id=job.id,
+        )
+        assert isinstance(entry, SpendEntry)
+
+    monkeypatch.setattr(main, "_utcnow", lambda: NOW)  # type: ignore[attr-defined]
+    monkeypatch.setattr(main, "tick", lambda *_: None)  # type: ignore[attr-defined]
+    monkeypatch.setitem(HANDLERS, "search", lambda *_: None)  # type: ignore[attr-defined]
+    main.run(config, once=True)
+
+    with sessions() as session:
+        recovered = session.get(Job, job.id)
+        released = session.get(SpendEntry, entry.id)
+        assert recovered is not None and released is not None
+        assert (recovered.status, recovered.attempts) == ("done", 2)
+        assert released.status == "released"
+        assert committed_micros(session, "2026-01-01") == 0
 
 
 def test_worker_rolls_back_uncommitted_work_of_a_failed_job(tmp_path: Path, monkeypatch: object) -> None:

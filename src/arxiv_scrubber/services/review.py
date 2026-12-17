@@ -33,7 +33,6 @@ from arxiv_scrubber.adapters.store.models import (
     RoleBinding,
     Screening,
     Setting,
-    SpendEntry,
 )
 from arxiv_scrubber.adapters.store.models import Verdict as VerdictRow
 from arxiv_scrubber.adapters.store.vectors import all_vectors
@@ -43,14 +42,20 @@ from arxiv_scrubber.domain.quotes import quote_found
 from arxiv_scrubber.domain.relevance import Group, Relation, needs_analysis, order_key, place
 from arxiv_scrubber.domain.review import ReviewStatus, can_transition, validate_limit, validate_period
 from arxiv_scrubber.domain.verdicts import Verdict
+from arxiv_scrubber.services.actions import action_context, open_action
 from arxiv_scrubber.services.analyse import (
     AnalysisUnavailable,
     analyse_paper,
     mark_analysis_failed,
-    split_active,
     verdicts_reusable,
 )
 from arxiv_scrubber.services.budget import free_call_count
+from arxiv_scrubber.services.estimates import (
+    ESTIMATE_HIGH,
+    estimate,
+    reading_is_split,
+    review_expected_micros,
+)
 from arxiv_scrubber.services.judge import JUDGE_BATCH_SIZE, JudgeResult, judge, stored_judgement
 from arxiv_scrubber.services.profile import fingerprint
 from arxiv_scrubber.services.ranking import max_cosine
@@ -62,17 +67,12 @@ _LOG = logging.getLogger("arxiv_scrubber")
 PREFILTER_PER_CATEGORY = 300
 JUDGE_CHUNK = 200
 ANALYSE_CHUNK = 10
-DEFAULT_JUDGE_MICROS = 400
-DEFAULT_ANALYSE_MICROS = 10_000
-_JUDGE_HISTORY = 200
-_ANALYSE_HISTORY = 50
 _ANALYSED_SHARE = 0.05
-_ESTIMATE_LOW = 0.8
-_ESTIMATE_HIGH = 1.3
 _MICROS_PER_USD = 1_000_000
 _MICROS_PER_CENT = 10_000
 _ACTIVE = (ReviewStatus.ESTIMATING.value, ReviewStatus.AWAITING_CONFIRMATION.value, ReviewStatus.RUNNING.value)
 _FINISHED = (ReviewStatus.DONE.value, ReviewStatus.LIMIT_REACHED.value)
+_RERUNNABLE = (*_FINISHED, ReviewStatus.FAILED.value)
 WAITING_FOR_ARXIV = "Waiting for arXiv."
 STOPPED = "The review stopped because of an error."
 
@@ -125,16 +125,22 @@ def start_estimate(session: Session, start: date, end: date, *, now: datetime) -
     )
     session.add(review)
     session.flush()
-    enqueue(
-        session, "review_estimate", {"review_id": review.id}, idempotency_key=f"review_estimate:{review.id}", run_at=now
-    )
+    action = open_action(session, "initial_review", "button", ("review", review.id), now=now)
+    with action_context(action.id):
+        enqueue(
+            session,
+            "review_estimate",
+            {"review_id": review.id},
+            idempotency_key=f"review_estimate:{review.id}",
+            run_at=now,
+        )
     return review
 
 
 def rerun(session: Session, review_id: int, *, now: datetime) -> Review:
-    """Start a new review of the period of a finished one; the new list replaces the old one when it is done."""
+    """Start a new review of the period of a finished or failed one; the new list replaces the old one when done."""
     previous = _review(session, review_id)
-    if previous.status not in _FINISHED:
+    if previous.status not in _RERUNNABLE:
         raise ReviewInvalid(Message("review.finished_only"))
     return start_estimate(
         session, date.fromisoformat(previous.period_start), date.fromisoformat(previous.period_end), now=now
@@ -143,7 +149,6 @@ def rerun(session: Session, review_id: int, *, now: datetime) -> Review:
 
 def run_estimate(session: Session, review_id: int, *, source: ArxivSource, now: datetime) -> None:
     """Count the period's papers per category and store the paper count and the cost range."""
-    del now
     review = _review(session, review_id)
     if review.status != ReviewStatus.ESTIMATING.value:
         return
@@ -152,16 +157,11 @@ def run_estimate(session: Session, review_id: int, *, source: ArxivSource, now: 
     total = sum(source.count_period(category, start, end) for category in subscribed)
     total += sum(min(source.count_period(category, start, end), PREFILTER_PER_CATEGORY) for category in method)
     judged, analyses = _expected_work(session, review, total)
-    judge_priced = _is_priced(session, "judge")
-    reader_priced, decision_priced = _is_priced(session, "extract"), _is_priced(session, "analyse")
-    parts = 2 if _split(session) else 1
-    priced_parts = int(decision_priced) + (int(reader_priced) if parts == 2 else 0)
-    expected = (judged * _judge_micros(session) if judge_priced else 0) + analyses * _analyse_micros(
-        session, priced_parts, parts
-    )
+    cost = estimate(session, "initial_review", now=now, units=total, judged=judged, analyses=analyses)
     review.estimate_papers = total
-    review.estimate_low_micros = math.floor(_ESTIMATE_LOW * expected)
-    review.estimate_high_micros = math.ceil(_ESTIMATE_HIGH * expected)
+    # The review confirms against its own one-off limit, so an unknown backup price shows no extra money here.
+    review.estimate_low_micros = cost.low_micros or 0
+    review.estimate_high_micros = cost.high_micros or 0
     review.last_error = None
     _move(review, ReviewStatus.AWAITING_CONFIRMATION)
 
@@ -181,7 +181,7 @@ def estimate_calls(session: Session, review: Review) -> list[CallEstimate]:
                 _connection_id(session, "judge"),
             )
         )
-    stages = [("reading papers for analysis", "extract")] if _split(session) else []
+    stages = [("reading papers for analysis", "extract")] if reading_is_split(session) else []
     for work, stage in [("analysis", "analyse"), *stages]:
         if not _is_priced(session, stage):
             calls.append(CallEstimate(work, _label(session, stage), analyses, _connection_id(session, stage)))
@@ -210,7 +210,7 @@ def free_limit_warnings(session: Session, review: Review, *, day: str) -> list[F
 def uses_only_free_connections(session: Session) -> bool:
     """Whether every connection the current review can call is confirmed free."""
     stages = ["screen", "analyse"]
-    if _split(session):
+    if reading_is_split(session):
         stages.append("extract")
     connections = [_bound_connection(session, stage) for stage in stages]
     return bool(connections) and all(
@@ -221,7 +221,7 @@ def uses_only_free_connections(session: Session) -> bool:
 def uses_guarded_free_keys(session: Session) -> bool:
     """Whether every connection the review can call is free or a free-tier key counted as priced as a safety limit."""
     stages = ["screen", "analyse"]
-    if _split(session):
+    if reading_is_split(session):
         stages.append("extract")
     connections = [_bound_connection(session, stage) for stage in stages]
     return bool(connections) and all(
@@ -239,9 +239,10 @@ def free_limit_usd(session: Session, review: Review) -> Decimal | None:
     if review.estimate_papers is None or not uses_only_free_connections(session):
         return None
     judged, analyses = _expected_work(session, review, review.estimate_papers)
-    parts = 2 if _split(session) else 1
-    expected = judged * _judge_micros(session) + analyses * _analyse_micros(session, parts, parts)
-    high_micros = math.ceil(_ESTIMATE_HIGH * expected)
+    expected = review_expected_micros(
+        session, judged, analyses, judge_priced=True, reader_priced=True, decision_priced=True
+    )
+    high_micros = math.ceil(ESTIMATE_HIGH * expected)
     cents = max(1, math.ceil(2 * high_micros / _MICROS_PER_CENT))
     return Decimal(cents) / 100
 
@@ -264,13 +265,17 @@ def confirm(session: Session, review_id: int, limit_usd: Decimal | None, *, now:
     review.started_at = _iso(now)
     _move(review, ReviewStatus.RUNNING)
     subscribed, method = _categories(session)
-    enqueue(
-        session,
-        "review_run",
-        {"review_id": review.id, "categories": [*subscribed, *method], "step": 0},
-        idempotency_key=f"review_run:{review.id}:0",
-        run_at=now,
+    action = open_action(
+        session, "initial_review", "button", ("review", review.id), unit_count=review.estimate_papers, now=now
     )
+    with action_context(action.id):
+        enqueue(
+            session,
+            "review_run",
+            {"review_id": review.id, "categories": [*subscribed, *method], "step": 0},
+            idempotency_key=f"review_run:{review.id}:0",
+            run_at=now,
+        )
     return review
 
 
@@ -321,15 +326,16 @@ def run_review(
     )
 
 
-def note_error(session: Session, review_id: int, message: str) -> None:
+def note_error(session: Session, review_id: int, message: str, detail: str | None = None) -> None:
     """Show why a running review is waiting."""
-    _review(session, review_id).last_error = message
+    review = _review(session, review_id)
+    review.last_error, review.error_detail = message, detail
 
 
-def fail_review(session: Session, review_id: int, message: str, *, now: datetime) -> None:
+def fail_review(session: Session, review_id: int, message: str, detail: str | None = None, *, now: datetime) -> None:
     """Give up on a running or estimating review."""
     review = _review(session, review_id)
-    review.last_error = message
+    review.last_error, review.error_detail = message, detail
     review.finished_at = _iso(now)
     review.status = ReviewStatus.FAILED.value
 
@@ -540,47 +546,6 @@ def _connection_id(session: Session, stage: str) -> int | None:
 def _label(session: Session, stage: str) -> str:
     connection = _bound_connection(session, stage)
     return connection.label if connection is not None else ""
-
-
-def _split(session: Session) -> bool:
-    _, reader = binding_for(session, "extract")
-    _, decision = binding_for(session, "analyse")
-    if reader is not None or decision is not None:
-        return reader is not None and decision is not None and reader.model != decision.model
-    settings = session.get(Setting, 1)
-    return settings is not None and split_active(settings)
-
-
-def _judge_micros(session: Session) -> float:
-    """The mean settled cost of one judged paper; ledger entries are per call of ``JUDGE_BATCH_SIZE`` papers."""
-    mean = _mean_settled(session, "judge", _JUDGE_HISTORY)
-    return DEFAULT_JUDGE_MICROS if mean is None else mean / JUDGE_BATCH_SIZE
-
-
-def _analyse_micros(session: Session, priced_parts: int, parts: int) -> float:
-    """The mean settled cost of one analysed paper; with the split each paper settles two entries.
-
-    Only the parts of the analysis that go through priced connections cost money.
-    """
-    history = parts * _ANALYSE_HISTORY
-    mean = _mean_settled(session, "analyse", history)
-    per_paper = DEFAULT_ANALYSE_MICROS if mean is None else mean * parts
-    return per_paper * priced_parts / parts
-
-
-def _mean_settled(session: Session, stage: str, last: int) -> float | None:
-    costs = session.scalars(
-        select(SpendEntry.actual_micros)
-        .where(
-            SpendEntry.stage == stage,
-            SpendEntry.status == "settled",
-            SpendEntry.actual_micros.is_not(None),
-            SpendEntry.cost_class == "priced",
-        )
-        .order_by(SpendEntry.id.desc())
-        .limit(last)
-    ).all()
-    return sum(costs) / len(costs) if costs else None  # type: ignore[arg-type]
 
 
 def _list_category(

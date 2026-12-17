@@ -1,3 +1,4 @@
+{% from "components/estimate_line.html" import estimate_slot %}
 {% from "components/banner.html" import banner %}
 {% from "components/consent.html" import consent_checkbox %}
 {% from "components/field_help.html" import field_help %}
@@ -17,6 +18,7 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="confirm" value="yes">
       {% if errors.get("consent") %}<p class="error-text">{{ errors["consent"] }}</p>{% endif %}
+      {{ estimate_slot("draft_extraction", "?draft_id=" ~ draft.id) }}
       <button type="submit">{{ _("Send this draft to %(recipient)s", recipient=recipient) }}</button>
     </form>
   {% elif draft.status == "unreadable" %}
@@ -55,4 +57,5 @@
   {% else %}
     <p>{{ _("Status: %(status)s", status=status_label(draft.status)) }}</p>
   {% endif %}
+{% if action_id is defined and action_id and not consent_needed %}<p><a href="/actions/{{ action_id }}">{{ _("Show summary") }}</a></p>{% endif %}
 {% endcall %}

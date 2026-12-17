@@ -45,13 +45,13 @@ def run_slot_key(settings: ScheduleSettings, instant: datetime) -> str:
     return instant.astimezone(ZoneInfo(settings.time_zone)).strftime("%Y-%m-%dT%H:%M")
 
 
-def run_now(session: Session, now: datetime | None = None) -> int:
+def run_now(session: Session, now: datetime | None = None, *, action_id: int | None = None) -> int:
     """Let every waiting ``screen`` job start at once and return how many were moved up."""
     stamp = _iso(now or datetime.now(UTC))
     result = session.execute(
         update(Job)
         .where(Job.type == "screen", Job.status == "queued", Job.next_run_at > stamp)
-        .values(next_run_at=stamp)
+        .values(next_run_at=stamp, action_id=action_id)
     )
     return cast(int, result.rowcount)  # type: ignore[attr-defined]
 

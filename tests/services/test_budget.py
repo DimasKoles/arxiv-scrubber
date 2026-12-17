@@ -23,8 +23,21 @@ from arxiv_scrubber.adapters.llm.client import (
 from arxiv_scrubber.adapters.llm.fake import FakeChatModel
 from arxiv_scrubber.adapters.store.db import make_engine, session_factory
 from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME, run_migrations
-from arxiv_scrubber.adapters.store.models import AIConnection, Review, RoleBinding, RoleSwitch, Setting, SpendEntry
+from arxiv_scrubber.adapters.store.models import (
+    AIConnection,
+    CallPaper,
+    Job,
+    Paper,
+    PaperVersion,
+    Review,
+    RoleBinding,
+    RoleSwitch,
+    Setting,
+    SpendEntry,
+)
 from arxiv_scrubber.config import AppConfig
+from arxiv_scrubber.domain.composition import serialize_composition
+from arxiv_scrubber.services.actions import action_context, open_action
 from arxiv_scrubber.services.budget import BudgetReached, committed_micros, paid_call, release, reserve, settle
 
 
@@ -314,6 +327,181 @@ def test_paid_call_settles_actual_cost(tmp_path: Path) -> None:
     assert (entry.status, entry.reserved_micros, entry.actual_micros) == ("settled", 50, 40)
 
 
+def test_paid_call_records_safe_journal_columns_and_paper_links(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path, budget=100)
+    llm = FakeChatModel([({"value": "ok"}, Usage(1, 1, 40))], prices={"model": 50})
+    llm.base_url = "https://user:password@provider.test/v1?api_key=redacted"  # type: ignore[attr-defined]
+    with sessions() as session:
+        session.add(
+            AIConnection(
+                id=1,
+                kind="api",
+                preset="compatible",
+                label="Primary",
+                cost_class="priced",
+                status="working",
+                created_at="now",
+            )
+        )
+        session.add_all(
+            [
+                Paper(
+                    id=1,
+                    arxiv_id="paper-one",
+                    latest_version=1,
+                    title="Title",
+                    abstract="Abstract",
+                    authors='["Author"]',
+                    categories='["cs.AI"]',
+                    submitted_at=None,
+                    created_at="now",
+                    updated_at="now",
+                ),
+                Paper(
+                    id=2,
+                    arxiv_id="paper-two",
+                    latest_version=1,
+                    title="Title",
+                    abstract="Abstract",
+                    authors='["Author"]',
+                    categories='["cs.AI"]',
+                    submitted_at=None,
+                    created_at="now",
+                    updated_at="now",
+                ),
+                PaperVersion(id=11, paper_id=1, version=1, created_at="now"),
+                PaperVersion(id=12, paper_id=2, version=1, created_at="now"),
+            ]
+        )
+        action = open_action(session, "analyse_now", "button")
+        with action_context(action.id):
+            assert _paid(
+                session,
+                llm,
+                connection_id=1,
+                composition=[("abstract", 2, 120), ("full_text", 1, 2_000)],
+                paper_versions=[11, 12],
+            ) == Result(value="ok")
+        session.commit()
+
+    with sessions() as session:
+        entry = session.scalar(select(SpendEntry))
+        links = list(session.scalars(select(CallPaper).order_by(CallPaper.paper_version_id)))
+    assert entry is not None
+    assert (
+        entry.action_id,
+        entry.attempt_kind,
+        entry.provider_url,
+        entry.connection_label,
+        entry.composition,
+        entry.outcome,
+        entry.duration_ms is not None,
+    ) == (
+        action.id,
+        "first",
+        "https://provider.test/v1",
+        "Primary",
+        '[["abstract",2,120],["full_text",1,2000]]',
+        "ok",
+        True,
+    )
+    assert [(link.spend_entry_id, link.paper_version_id) for link in links] == [(entry.id, 11), (entry.id, 12)]
+
+
+def test_unknown_composition_kind_is_rejected() -> None:
+    with pytest.raises(ValueError, match="unknown composition kind"):
+        serialize_composition([("prompt_text", 1, 5)])
+
+
+def test_paid_call_marks_a_retried_job_attempt(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path, budget=100)
+    llm = FakeChatModel([({"value": "ok"}, Usage(1, 1, 40))], prices={"model": 50})
+    with sessions() as session:
+        job = Job(
+            type="analyse_paper",
+            payload="{}",
+            status="running",
+            attempts=2,
+            max_attempts=5,
+            next_run_at="now",
+            created_at="now",
+        )
+        session.add(job)
+        session.flush()
+        assert _paid(session, llm, job_id=job.id) == Result(value="ok")
+
+    with sessions() as session:
+        entry = session.scalar(select(SpendEntry))
+    assert entry is not None and entry.attempt_kind == "retry"
+
+
+def test_reported_cost_is_recorded_as_reported_and_reserved_amount_as_estimate(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path, budget=100)
+    with sessions() as session:
+        llm = FakeChatModel([({"value": "ok"}, Usage(1, 1, 40))], prices={"model": 50})
+        assert _paid(session, llm) == Result(value="ok")
+
+    def timeout_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/models":
+            return httpx.Response(
+                200, json={"data": [{"id": "model", "pricing": {"prompt": "0", "completion": "0.000005"}}]}
+            )
+        raise httpx.ReadTimeout("slow", request=request)
+
+    with sessions() as session, pytest.raises(ProviderUnavailable):
+        _paid(session, _mock_chat(timeout_handler))
+
+    with sessions() as session:
+        entries = session.scalars(select(SpendEntry).order_by(SpendEntry.id)).all()
+    assert [(entry.actual_micros, entry.cost_source) for entry in entries] == [(40, "reported"), (50, "estimate")]
+
+
+def test_free_connection_call_that_the_provider_billed_stays_priced(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path, budget=100)
+    llm = FakeChatModel([({"value": "ok"}, Usage(1, 1, 25))], prices={"model": 50})
+    with sessions() as session:
+        session.add(
+            AIConnection(
+                id=1,
+                kind="api",
+                preset="compatible",
+                label="Free",
+                cost_class="free",
+                status="working",
+                created_at="now",
+            )
+        )
+        assert _paid(session, llm, connection_id=1, cost_class="free") == Result(value="ok")
+
+    with sessions() as session:
+        entry = session.scalar(select(SpendEntry))
+    assert entry is not None
+    assert (entry.cost_class, entry.actual_micros, entry.cost_source) == ("priced", 25, "reported")
+
+
+def test_provider_error_body_is_never_stored(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path, budget=100)
+    leaked = "confidential claim text"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/models":
+            return httpx.Response(
+                200, json={"data": [{"id": "model", "pricing": {"prompt": "0", "completion": "0.000005"}}]}
+            )
+        return httpx.Response(400, json={"error": {"message": f"bad request: {leaked}"}})
+
+    with sessions() as session, pytest.raises(ProviderUnavailable) as raised:
+        _paid(session, _mock_chat(handler))
+
+    assert leaked not in str(raised.value)
+    with sessions() as session:
+        entry = session.scalar(select(SpendEntry))
+    assert entry is not None
+    assert (entry.outcome, entry.provider_status) == ("provider_error", 400)
+    stored = " ".join(str(getattr(entry, column.name)) for column in SpendEntry.__table__.columns)
+    assert leaked not in stored
+
+
 def test_paid_call_refuses_an_unpriced_model_before_calling_it(tmp_path: Path) -> None:
     sessions = _sessions(tmp_path, budget=100)
     llm = FakeChatModel([({"value": "unused"}, Usage(1, 1, 10))], prices={})
@@ -429,7 +617,10 @@ def test_quota_switches_to_backup_and_ledgers_the_backup(tmp_path: Path, monkeyp
         entries = list(session.scalars(select(SpendEntry).order_by(SpendEntry.id)))
 
     assert result == Result(value="ok")
-    assert [(entry.connection_id, entry.status) for entry in entries] == [(1, "released"), (2, "settled")]
+    assert [(entry.connection_id, entry.status, entry.attempt_kind, entry.outcome) for entry in entries] == [
+        (1, "released", "first", "refused"),
+        (2, "settled", "switch", "ok"),
+    ]
     assert entries[0].actual_micros is None and entries[1].actual_micros == 20
 
 
@@ -782,7 +973,10 @@ def test_repair_gets_a_second_reservation_and_settles_both_calls(tmp_path: Path)
     assert llm.calls[1]["repair_of"] == "bad"
     with sessions() as session:
         entries = session.scalars(select(SpendEntry).order_by(SpendEntry.id)).all()
-    assert [(entry.status, entry.actual_micros) for entry in entries] == [("settled", 50), ("settled", 30)]
+    assert [(entry.status, entry.actual_micros, entry.attempt_kind, entry.outcome) for entry in entries] == [
+        ("settled", 50, "first", "invalid_reply"),
+        ("settled", 30, "repair", "ok"),
+    ]
 
 
 def test_concurrent_reservations_cannot_both_exceed_budget(tmp_path: Path) -> None:

@@ -6,4 +6,5 @@
   {% elif status_running %}
     <p>{{ _("Analysis queued / running") }}</p>
   {% endif %}
+  {% if action_id is defined and action_id %}<p><a href="/actions/{{ action_id }}">{{ _("Show summary") }}</a></p>{% endif %}
 {% endcall %}

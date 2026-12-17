@@ -49,6 +49,10 @@ def _parse_budget(raw: str) -> Decimal | None:
     return amount
 
 
+def _format_amount(micros: int) -> str:
+    return format(micros_to_usd(micros), "f").rstrip("0").rstrip(".") or "0"
+
+
 def _validate(request: Request, settings: Setting, values: dict[str, str]) -> tuple[dict[str, str], dict[str, object]]:
     """Return field errors and the parsed column values."""
     _ = translator(request).gettext
@@ -72,14 +76,29 @@ def _validate(request: Request, settings: Setting, values: dict[str, str]) -> tu
             errors["question_limit_usd"] = _("Enter a question limit in USD from zero to the daily budget.")
         else:
             parsed["question_limit_micros"] = question_limit_micros
+    threshold_raw = values["confirm_threshold"].strip()
+    if not threshold_raw:
+        parsed["confirm_threshold_micros"] = None
+    else:
+        threshold = _parse_budget(threshold_raw)
+        if threshold is None:
+            errors["confirm_threshold"] = _(
+                "The threshold must be zero or a positive amount; zero means every paid action asks for confirmation."
+            )
+        else:
+            parsed["confirm_threshold_micros"] = usd_to_micros(threshold)
     parsed["explanations_follow_ui"] = 1 if values["explanations_follow_ui"] else 0
     return errors, parsed
 
 
 def _form_values(settings: Setting) -> dict[str, str]:
+    threshold_micros = settings.confirm_threshold_micros
     return {
         "daily_budget_usd": f"{micros_to_usd(settings.daily_budget_micros):.2f}",
         "question_limit_usd": f"{micros_to_usd(settings.question_limit_micros):.2f}",
+        "confirm_threshold": _format_amount(
+            threshold_micros if threshold_micros is not None else settings.daily_budget_micros // 4
+        ),
         "explanations_follow_ui": "on" if settings.explanations_follow_ui else "",
     }
 
@@ -103,10 +122,10 @@ def _page(
         flash=[("info", translator(request).gettext("Settings saved."))] if saved else [],
         values=values,
         errors=errors,
-        spent_usd=f"{micros_to_usd(committed_micros(session, today)):.2f}",
-        budget_usd=f"{micros_to_usd(settings.daily_budget_micros):.2f}",
-        question_spent_usd=f"{micros_to_usd(committed_micros(session, today, stage='answer')):.2f}",
-        question_limit_usd=f"{micros_to_usd(settings.question_limit_micros):.2f}",
+        spent_usd=micros_to_usd(committed_micros(session, today)),
+        budget_usd=micros_to_usd(settings.daily_budget_micros),
+        question_spent_usd=micros_to_usd(committed_micros(session, today, stage="answer")),
+        question_limit_usd=micros_to_usd(settings.question_limit_micros),
         free_only=uses_only_free_connections(session),
         free_requests=free_call_count(session, today),
     )
@@ -125,6 +144,7 @@ def save_settings(
     session: Annotated[Session, Depends(get_session)],
     daily_budget_usd: Annotated[str, Form()] = "",
     question_limit_usd: Annotated[str, Form()] = "",
+    confirm_threshold: Annotated[str, Form()] = "",
     explanations_follow_ui: Annotated[str, Form()] = "",
 ) -> Response:
     """Validate and save the budget settings."""
@@ -132,10 +152,13 @@ def save_settings(
     values = {
         "daily_budget_usd": daily_budget_usd,
         "question_limit_usd": question_limit_usd,
+        "confirm_threshold": confirm_threshold,
         "explanations_follow_ui": "on" if explanations_follow_ui else "",
     }
     errors, parsed = _validate(request, settings, values)
     if errors:
+        if "confirm_threshold" in errors:
+            values["confirm_threshold"] = _form_values(settings)["confirm_threshold"]
         return _page(request, session, settings, values, errors, status_code=422)
     for column, value in parsed.items():
         setattr(settings, column, value)

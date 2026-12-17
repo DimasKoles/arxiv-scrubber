@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 import threading
@@ -11,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol, TypeVar
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, urlunsplit
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -141,6 +142,36 @@ class _PriceCache:
 # is never part of the key or the value.
 _PRICE_CACHES: dict[str, _PriceCache] = {}
 _PRICE_CACHES_LOCK = threading.Lock()
+_PRICE_WRITER: Callable[[str, dict[str, tuple[Decimal, Decimal]]], None] | None = None
+
+
+def normalized_base_url(base_url: str) -> str:
+    """Return a credential- and query-free provider endpoint key."""
+    parsed = urlsplit(base_url)
+    host = parsed.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    if parsed.port is not None:
+        host = f"{host}:{parsed.port}"
+    return urlunsplit((parsed.scheme, host, parsed.path.rstrip("/"), "", ""))
+
+
+def set_price_writer(writer: Callable[[str, dict[str, tuple[Decimal, Decimal]]], None] | None) -> None:
+    """Inject the process' durable price-list writer at application startup."""
+    global _PRICE_WRITER
+    _PRICE_WRITER = writer
+
+
+def cached_price(base_url: str, model: str, preset: Preset | None = None) -> tuple[Decimal, Decimal] | None:
+    """Return the (prompt, completion) price per token already known to this process; never asks the provider."""
+    if preset is not None and preset.price_source == "table":
+        return preset.prices.get(model)
+    hostname = urlparse(base_url).hostname
+    if hostname is not None and (hostname in {"localhost", "127.0.0.1", "::1"} or "." not in hostname):
+        return Decimal(0), Decimal(0)
+    with _PRICE_CACHES_LOCK:
+        cache = _PRICE_CACHES.get(normalized_base_url(base_url))
+        return cache.prices.get(model.removeprefix("models/")) if cache is not None else None
 
 
 class ChatModel(Protocol):
@@ -174,7 +205,7 @@ class OpenAICompatibleChat:
         timeout: float = _DEFAULT_TIMEOUT_SECONDS,
         attempts: int = _MAX_ATTEMPTS,
     ) -> None:
-        self._base_url = base_url.rstrip("/")
+        self._base_url = normalized_base_url(base_url)
         self._sleep = sleep
         self._api_key = api_key
         self._preset = preset
@@ -191,6 +222,11 @@ class OpenAICompatibleChat:
         prompt_price, completion_price = price
         prompt_tokens = math.ceil(prompt_chars / 4)
         return _micros(prompt_tokens * prompt_price + max_tokens * completion_price)
+
+    @property
+    def base_url(self) -> str:
+        """The credential-free endpoint address, safe to show in a connection-test log."""
+        return self._base_url
 
     def complete_json(
         self,
@@ -292,6 +328,12 @@ class OpenAICompatibleChat:
             if not cache.fresh():
                 cache.prices = self._load_prices()
                 cache.loaded_at = time.monotonic()
+                if _PRICE_WRITER is not None:
+                    try:
+                        _PRICE_WRITER(self._base_url, cache.prices)
+                    except Exception:
+                        # The price cache is an estimate aid; persistence must not fail a model call or leak details.
+                        logging.getLogger(__name__).warning("provider price list persistence failed")
             return cache.prices.get(model.removeprefix("models/"))
 
     def _load_prices(self) -> dict[str, tuple[Decimal, Decimal]]:

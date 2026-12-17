@@ -153,6 +153,16 @@ def test_date_range_filter_uses_a_single_locale_aware_range() -> None:
     assert rendered == "9–10 декабря 2026"
 
 
+def test_small_amounts_keep_four_decimals_in_every_locale() -> None:
+    from arxiv_scrubber.web.templating import build_environment
+
+    template = build_environment().from_string("{{ value|format_money }}")
+
+    assert template.render(value="0.0021", lang="en") == "$0.0021"
+    assert "0,0021" in template.render(value="0.0021", lang="ru")
+    assert template.render(value="0.5", lang="en") == "$0.50"
+
+
 @pytest.mark.parametrize("lang", ["uk", "ru"])
 def test_babel_uses_three_plural_forms_for_supported_slavic_languages(lang: str) -> None:
     from babel import Locale

@@ -19,6 +19,7 @@ from arxiv_scrubber.adapters.llm.fake import FakeChatModel
 from arxiv_scrubber.adapters.store.db import make_engine, session_factory
 from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME, run_migrations
 from arxiv_scrubber.adapters.store.models import (
+    Action,
     Job,
     Judgement,
     Paper,
@@ -29,6 +30,7 @@ from arxiv_scrubber.adapters.store.models import (
     Setting,
 )
 from arxiv_scrubber.config import AppConfig
+from arxiv_scrubber.services.actions import action_context
 from arxiv_scrubber.services.profile import fingerprint
 from arxiv_scrubber.services.search import run_search, start_search
 from arxiv_scrubber.worker.registry import HANDLERS, Deps
@@ -134,7 +136,11 @@ def test_search_job_persists_period_papers_then_scores_the_top_candidates(tmp_pa
         search = start_search(session, date(2026, 1, 1), date(2026, 4, 1), now=NOW)
         search_job = session.scalar(select(Job).where(Job.type == "search"))
         assert search_job is not None
-        run_search(session, search.id, source=_Source(), now=NOW)
+        action = session.scalars(select(Action).where(Action.kind == "period_search")).one()
+        assert action.unit_count is None
+        with action_context(search_job.action_id):
+            run_search(session, search.id, source=_Source(), now=NOW)
+        assert action.unit_count == 2
         screen_job = session.scalar(select(Job).where(Job.idempotency_key == f"screen:search:{search.id}"))
         assert screen_job is not None
         deps = Deps(arxiv=None, llm=llm, embedder=FakeEmbedder(), clock=lambda: NOW)

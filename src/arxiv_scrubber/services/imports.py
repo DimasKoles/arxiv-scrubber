@@ -27,8 +27,10 @@ from arxiv_scrubber.adapters.store.models import (
     Setting,
 )
 from arxiv_scrubber.domain.arxiv_ids import parse_arxiv_id, split_ids
+from arxiv_scrubber.domain.composition import CompositionKind
 from arxiv_scrubber.domain.errors import ClaimInvalid, ImportInvalid, InvalidArxivId
 from arxiv_scrubber.domain.messages import Message
+from arxiv_scrubber.services.actions import action_context, open_action
 from arxiv_scrubber.services.budget import BudgetReached, paid_call
 from arxiv_scrubber.services.profile import add_methods, profile_changed, profile_methods
 from arxiv_scrubber.services.prompts import PAPER_EXTRACT_SYSTEM
@@ -66,7 +68,9 @@ def start_import(session: Session, text: str, *, now: datetime) -> Import:
     session.add(created)
     session.flush()
     session.add_all(ImportItem(import_id=created.id, arxiv_id=arxiv_id, status="pending") for arxiv_id in ids)
-    enqueue(session, "import_papers", {"import_id": created.id}, idempotency_key=f"import:{created.id}", run_at=now)
+    action = open_action(session, "import", "button", ("import", created.id), unit_count=len(ids), now=now)
+    with action_context(action.id):
+        enqueue(session, "import_papers", {"import_id": created.id}, idempotency_key=f"import:{created.id}", run_at=now)
     return created
 
 
@@ -169,6 +173,10 @@ def _propose(
                 max_tokens=_EXTRACT_MAX_TOKENS,
                 connection_id=connection_id,
                 cost_class=cost_class or "priced",
+                composition=[
+                    (CompositionKind.TITLE, 1, len(paper.title)),
+                    (CompositionKind.ABSTRACT, 1, len(paper.abstract)),
+                ],
             )
         except PriceUnknown:
             return "The price of the extraction model is unknown."

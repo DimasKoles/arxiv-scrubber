@@ -71,13 +71,15 @@
 {%- endif %}
 {% endmacro %}
 
-{% macro error(key) %}
+{% macro error(key, status=none) %}
 {%- if key == "connection.error.bad_key" %}{{ _("The provider did not accept this key. Copy it again from the key page, make sure nothing is cut off, and test again.") }}
 {%- elif key == "connection.error.no_credit" %}{{ _("The account has no credit left. Add credit on the provider’s billing page, then press Test again.") }}
 {%- elif key == "connection.error.free_limit_used" %}{{ _("The free limit is used up for now. Wait until it resets (usually within a day), or pick another option.") }}
 {%- elif key == "connection.error.model_unavailable" %}{{ _("The provider does not offer the model this option needs, or the address is wrong. Check the address, or pick another option.") }}
 {%- elif key == "connection.error.gemini_api_disabled" %}{{ _("The key’s project does not have the Gemini API enabled. Enable it for this project in Google AI Studio, then test again.") }}
 {%- elif key == "connection.error.no_answer" %}{{ _("The provider did not answer in time. Check your internet connection and the address, then press Test again.") }}
+{%- elif key == "connection.error.rate_limited" %}{{ _("The provider is rate limiting requests. Try again later.") }}
+{%- elif key == "connection.error.provider_unavailable" %}{{ _("The provider is temporarily unavailable (HTTP %(status)s). Try again later.", status=status) }}
 {%- elif key == "connection.error.bad_reply" %}{{ _("The model answered in a form the app cannot use. Pick another option or another model.") }}
 {%- elif key == "connection.error.no_known_price" %}{{ _("The app cannot tell what this provider charges, so it cannot keep your budget safe. Pick another option.") }}
 {%- elif key == "connection.error.budget_reached" %}{{ _("Today’s budget is already used up, so the test call was not made. Raise the budget in Settings or test again tomorrow.") }}

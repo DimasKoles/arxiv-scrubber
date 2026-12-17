@@ -129,17 +129,28 @@ To answer, the program sends your question and the titles and abstracts of up to
 
 For paid connections, the daily **Question limit** on **Settings** reserves part of the daily spending budget for paper questions. Set it between 0 and the daily spending budget; **Settings** also shows today's question spend. If the limit or the overall daily budget is used up, questions wait until you increase the relevant limit or the next day begins. Questions through free or subscription connections are not charged.
 
-## 14. Language, budget and settings
+## 14. What was run and what it cost
+
+The program records every model call it makes, so a silent stall or a lost cause never hides what happened to your papers and money.
+
+* **Activity journal.** Open **Activity journal** in the top menu. It lists the calls of a period, newest first: the time in your run-schedule time zone, the action, what it concerned, the connection and model, the provider address, a description of what was sent (kinds and sizes, never the text itself), tokens, the cost with where the figure comes from, and the duration and outcome. Key job events (started, retried, paused, resumed, interrupted) are listed under the calls. Narrow the list by period, action, model, connection or outcome. The totals above the list keep **Money** (paid calls) apart from **Quota** (free and subscription calls, which are counted but not priced). Calls made before the journal existed are grouped as **Recorded before the journal**. Call rows are kept for good; job events are kept for 90 days.
+* **Action summary.** After an action finishes or fails, its page shows the calls, retries, repaired replies and switches to a backup connection, tokens, money (reported by the provider and estimated) and quota. If it failed, the summary names the failing step, the connection and model, the provider status if there was one, and the reason in plain words. Rows of the journal and results of searches, questions and drafts link to it.
+* **Where these results come from.** Every paper page has this block: when and with which model and connection the paper was judged and analysed, which text was read (abstract or full text), how much was spent on it, and earlier analyses. **Calls for this paper** opens the journal for that paper.
+* **Estimates.** Next to every button that may spend money the program shows an estimated range in USD with its basis: your recent actions or the price list. Free and subscription work shows no money. The scheduled run never asks for confirmation; the spending budget caps it.
+* **Confirmation threshold.** On **Settings**, **Confirm before spending more than (USD)** sets the amount above which a paid action asks first. Until you save a value it is a quarter of the daily spending budget. Zero means every paid action asks; a negative or non-numeric value is rejected and the previous threshold stays. The question **This may cost up to … USD** also appears when the money left in the budget or limit the action draws from is smaller than the upper estimate. Press **Confirm and start** to go on. If the estimate changed since you looked, the program says so and asks again. The budget, the question limit and the one-off review limit still stop the real spending.
+* **Export.** Set the period and any filters, then select **Export CSV** on the journal page. The export uses the filters currently shown; column names and labels follow the interface language. Only one export runs at a time.
+
+## 15. Language, budget and settings
 
 In the top menu choose **Language** and pick Русский, Українська or English. On the **Settings** page set the daily spending budget for paid connections, **Top candidates** and **Threshold**. The spend counter is the program's own bookkeeping, not the provider's bill. Even a free Gemini key is counted against the safety limit in case billing is enabled in the Google project. Keys and models are on the **Connections** page. The run schedule is on the **Schedule** page.
 
-## 15. Updating, backup and restore
+## 16. Updating, backup and restore
 
 Download and extract the new release into a separate folder. Stop the old folder with `docker compose down`, then in the new folder run `docker compose up -d --build`. Your data is kept in a separate Docker volume, and the program makes an automatic copy before updating the database.
 
 If you installed the v0.1.0 archive, first move the old data volume following the separate instructions "Migrate a v0.1.0 archive installation" in [operations.md](../operations.md). For short instructions on manual backup and restore, also open [operations.md](../operations.md). Stop the program before restoring.
 
-## 16. If something does not work
+## 17. If something does not work
 
 * Port 8000 is busy: close the other program that uses it, or stop the previous copy of arxiv_scrubber with `docker compose down` in its folder and start this one again.
 * Docker is not running: open Docker Desktop, wait until it is ready, then repeat the start command.
@@ -147,6 +158,6 @@ If you installed the v0.1.0 archive, first move the old data volume following th
 * Open the **Status** page: it shows the latest announcements, waiting papers, the next run, spend, and retrying and failed jobs. Spend is the program's own bookkeeping, not the provider's bill; a free Gemini key is also counted against the safety limit in case billing is enabled in the Google project.
 * To send a support log, in the program folder run `docker compose logs --tail 200` and attach the result. The logs contain no keys or paper texts.
 
-## 17. Privacy
+## 18. Privacy
 
 The program and its database run on your computer. It contacts only arXiv and the model provider you chose. The provider's own data-handling rules apply; read the warning for the free Gemini key in the program especially carefully.

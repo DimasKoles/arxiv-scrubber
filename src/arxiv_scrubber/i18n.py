@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import calendar
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -126,16 +127,27 @@ def format_number(context: Any, value: Any) -> str:
     return format_decimal(value, locale=_locale(context))
 
 
+def format_usd(value: Any, language: str) -> str:
+    """The one USD format: cents from one cent up; sub-cent amounts keep four decimals, six if four read zero."""
+    amount = Decimal(str(value))
+    pattern = "#,##0.00"
+    if Decimal(0) < abs(amount) < Decimal("0.01"):
+        pattern = "#,##0.0000" if abs(amount).quantize(Decimal("0.0001")) > 0 else "#,##0.000000"
+    return format_decimal(amount, format=pattern, locale=language if is_supported(language) else "en")
+
+
 @pass_context
 def format_usd_number(context: Any, value: Any) -> str:
-    """Format a USD amount with two locale-aware decimal places for paired budget values."""
-    return format_decimal(value, format="# ,##0.00".replace(" ", ""), locale=_locale(context))
+    """Template filter for ``format_usd`` in the interface language."""
+    return format_usd(value, _locale(context))
 
 
 @pass_context
 def format_money(context: Any, value: Any) -> str:
     """Format a USD amount using the interface locale."""
-    return format_currency(value, "USD", locale=_locale(context))
+    amount = Decimal(str(value))
+    pattern = "¤#,##0.0000" if Decimal(0) < abs(amount) < Decimal("0.01") else None
+    return format_currency(amount, "USD", format=pattern, currency_digits=pattern is None, locale=_locale(context))
 
 
 @pass_context

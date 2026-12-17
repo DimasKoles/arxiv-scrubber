@@ -23,6 +23,7 @@ from arxiv_scrubber.adapters.store.db import make_engine, session_factory
 from arxiv_scrubber.adapters.store.jobs import claim_next, complete
 from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME, run_migrations
 from arxiv_scrubber.adapters.store.models import (
+    Action,
     AIConnection,
     Claim,
     Feedback,
@@ -40,6 +41,7 @@ from arxiv_scrubber.adapters.store.models import (
 from arxiv_scrubber.cli_runner.client import RunnerError
 from arxiv_scrubber.config import AppConfig
 from arxiv_scrubber.domain.errors import ReviewInvalid
+from arxiv_scrubber.services import estimates as estimates_service
 from arxiv_scrubber.services import review as review_service
 from arxiv_scrubber.services.analyse import AnalysisUnavailable, analyse_paper
 from arxiv_scrubber.services.budget import committed_micros
@@ -398,6 +400,10 @@ def test_confirm_needs_a_valid_limit_and_stores_it(tmp_path: Path) -> None:
         review = confirm(session, review_id, Decimal("2.50"), now=NOW)
         assert (review.status, review.limit_micros) == ("running", 2_500_000)
         assert review.profile_fingerprint
+        run_action = session.scalars(select(Action).where(Action.kind == "initial_review").order_by(Action.id)).all()[
+            -1
+        ]
+        assert run_action.unit_count == review.estimate_papers and run_action.unit_count
         payload = json.loads(session.scalars(select(Job.payload).where(Job.type == "review_run")).one())
         assert payload["categories"] == ["cs.LG", "stat.ME"]
     with sessions.begin() as session, pytest.raises(ReviewInvalid):
@@ -1010,8 +1016,8 @@ def test_confirm_sets_the_safety_cap_for_a_free_only_review_and_still_requires_a
 def test_free_only_review_with_the_safety_cap_stops_at_it_when_its_calls_become_priced(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(review_service, "DEFAULT_JUDGE_MICROS", 1)
-    monkeypatch.setattr(review_service, "DEFAULT_ANALYSE_MICROS", 1)
+    monkeypatch.setattr(estimates_service, "DEFAULT_JUDGE_MICROS", 1)
+    monkeypatch.setattr(estimates_service, "DEFAULT_ANALYSE_MICROS", 1)
     sessions = _sessions(tmp_path)
     source, judgements = _direct_papers(24)
     started_as: list[tuple[str, int]] = []

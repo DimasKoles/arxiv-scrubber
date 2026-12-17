@@ -1,0 +1,68 @@
+{% from "components/cost_amount.html" import cost_amount with context %}
+{#- action_name: the worded name of an action kind. -#}
+{% macro action_name(kind) %}{{ {
+  "digest_run": _("Digest run"),
+  "analyse_now": _("Analyse now"),
+  "run_now": _("Run now"),
+  "evaluation": _("Evaluation"),
+  "initial_review": _("Initial review"),
+  "period_search": _("Search by period"),
+  "import": _("Import"),
+  "draft_extraction": _("Draft extraction"),
+  "paper_question": _("Paper question"),
+  "connection_test": _("Connection test"),
+}.get(kind, kind) }}{% endmacro %}
+
+{% macro journal_object(item) %}
+{% set row = item.row %}{% set object = item.object %}
+{% if row.papers %}
+  {% if row.papers | length == 1 %}
+  {% set paper = row.papers[0] %}<a href="/papers/{{ paper.paper_id }}">{{ paper.arxiv_id }}</a> {{ paper.title }}
+  {% else %}
+  <details><summary>{{ ngettext("%(count)s paper", "%(count)s papers", row.papers | length, count=row.papers | length) }}</summary>
+    <ul>{% for paper in row.papers %}<li><a href="/papers/{{ paper.paper_id }}">{{ paper.arxiv_id }}</a> {{ paper.title }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+{% elif object and object.paper %}<a href="/papers/{{ object.paper.paper_id }}">{{ object.paper.arxiv_id }}</a> {{ object.paper.title }}
+{% elif object and object.kind == "question" %}{{ _("Question asked %(time)s", time=item.object_time) }}
+{% elif object and object.kind == "draft" %}{{ _("Draft %(number)s", number=object.number) }}
+{% elif object and object.kind == "review" %}{{ _("Initial review %(start)s – %(end)s", start=object.start, end=object.end) }}
+{% elif object and object.kind == "search" %}{{ _("Search %(start)s – %(end)s", start=object.start, end=object.end) }}
+{% elif object and object.kind == "connection" and object.text %}{{ _("Connection %(name)s", name=object.text) }}
+{% elif object and object.kind == "announcement" and object.text %}{{ _("Announcement %(date)s", date=object.text) }}
+{% elif object and object.kind == "import" and object.number %}{{ _("Import %(number)s", number=object.number) }}
+{% else %}—{% endif %}
+{% endmacro %}
+
+{#- journal_rows: one row per model call; below 720 px each row is a stacked entry. -#}
+{% macro journal_rows(rows) %}
+{% set composition_names = {
+  "abstract": _("abstract"), "full_text": _("full text"), "title": _("title"), "claim": _("claim"), "topic": _("topic"),
+  "draft_part": _("draft part"), "question": _("question"), "paper_card": _("paper card"), "probe": _("probe"),
+} %}
+{% set attempt_names = {"retry": _("retry"), "repair": _("repaired reply"), "switch": _("switch to another model")} %}
+<div class="table-scroll">
+<table class="journal-table">
+  <thead><tr>
+    <th scope="col">{{ _("Time") }}</th><th scope="col">{{ _("Action") }}</th><th scope="col">{{ _("Concerns") }}</th>
+    <th scope="col">{{ _("Connection and model") }}</th><th scope="col">{{ _("Provider address") }}</th><th scope="col">{{ _("Sent") }}</th>
+    <th scope="col">{{ _("Tokens") }}</th><th scope="col">{{ _("Cost") }}</th><th scope="col">{{ _("Duration and outcome") }}</th>
+  </tr></thead>
+  <tbody>
+  {% for item in rows %}{% set row = item.row %}
+  <tr>
+    <td data-label="{{ _('Time') }}">{{ item.time }}</td>
+    <td data-label="{{ _('Action') }}">{% if row.action_kind %}{% if row.action_id %}<a href="/actions/{{ row.action_id }}">{{ action_name(row.action_kind) }}</a>{% else %}{{ action_name(row.action_kind) }}{% endif %}{% else %}{{ _("Recorded before the journal") }} · {{ row.stage }}{% endif %}{% if row.attempt_kind in attempt_names %} <small>({{ attempt_names[row.attempt_kind] }})</small>{% endif %}</td>
+    <td data-label="{{ _('Concerns') }}">{{ journal_object(item) }}</td>
+    <td data-label="{{ _('Connection and model') }}">{{ row.connection_label or "—" }} · {{ row.model }}</td>
+    <td data-label="{{ _('Provider address') }}">{{ item.address or "—" }}</td>
+    <td data-label="{{ _('Sent') }}">{% if row.composition %}{% for kind, count, chars in row.composition %}{{ _("%(kind)s ×%(count)s, %(chars)s characters", kind=composition_names.get(kind, kind), count=count, chars=chars) }}{% if not loop.last %}; {% endif %}{% endfor %}{% else %}{{ _("not recorded") }}{% endif %}</td>
+    <td data-label="{{ _('Tokens') }}">{% if row.input_tokens is not none %}{{ _("in %(count)s", count=row.input_tokens) }}{% else %}{{ _("in —") }}{% endif %} · {% if row.output_tokens is not none %}{{ _("out %(count)s", count=row.output_tokens) }}{% else %}{{ _("out —") }}{% endif %}</td>
+    <td data-label="{{ _('Cost') }}">{{ cost_amount(item.amount, row.cost_source.value) }}</td>
+    <td data-label="{{ _('Duration and outcome') }}">{% if row.duration_ms is not none %}{{ _("%(seconds)s s", seconds="%.1f"|format(row.duration_ms / 1000)) }}{% else %}—{% endif %} · {{ row.outcome or "—" }}{% if row.provider_status and row.outcome != "ok" %} <small>({{ _("provider status %(status)s", status=row.provider_status) }})</small>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endmacro %}

@@ -1,0 +1,45 @@
+{% from "actions/failure.html" import failure_block %}
+{% from "components/banner.html" import banner %}
+{% from "components/polling_fragment.html" import polling_fragment %}
+{% from "components/terminal_progress.html" import terminal_progress %}
+{% set kinds = {"analyse_now": _("Analysis of one paper"), "import": _("Import of your papers"), "draft_extraction": _("Draft reading"), "run_now": _("Run now"), "initial_review": _("Initial review"), "paper_question": _("Paper question"), "period_search": _("Period search"), "connection_test": _("Connection test"), "digest_run": _("Digest run"), "evaluation": _("Evaluation run")} %}
+{% set outcomes = {"finished": _("Finished"), "stopped": _("Stopped"), "failed": _("Failed"), "interrupted": _("Interrupted")} %}
+{% call polling_fragment("action-status", "/actions/" ~ action.id ~ "/status", running, "page-action") %}
+<section class="action-summary" id="action-summary" aria-label="{{ _("Action summary") }}">
+  <h2>{{ kinds.get(action.kind, action.kind) }} · {{ action.started_at|format_datetime("medium") }}</h2>
+  {% if running %}
+    {{ terminal_progress(_("Running since %(time)s", time=action.started_at|format_datetime("HH:mm z"))) }}
+    {% if action.paused_until %}{{ banner("warning", _("Paused; work continues at %(when)s.", when=action.paused_until|format_datetime("HH:mm z"))) }}{% endif %}
+  {% else %}
+    <p><strong>{{ outcomes.get(action.outcome, action.outcome) }}</strong> {{ action.finished_at|format_datetime("HH:mm z") }}{% if action.duration_seconds is not none %} ({% if action.duration_seconds < 60 %}{{ _("%(seconds)s s", seconds=action.duration_seconds) }}{% else %}{{ _("%(minutes)s min %(seconds)s s", minutes=action.duration_seconds // 60, seconds=action.duration_seconds % 60) }}{% endif %}){% endif %}</p>
+  {% endif %}
+  {% if action.interrupted_at %}
+    {{ banner("info", _("Interrupted at %(at)s, resumed %(resumed)s; a call cut off by the restart may have been billed by the provider and is not in the total.", at=action.interrupted_at|format_datetime("HH:mm z"), resumed=action.resumed_at|format_datetime("HH:mm z") if action.resumed_at else _("not yet"))) }}
+  {% endif %}
+  {% if action.outcome == "stopped" %}
+    {{ banner("warning", _("The action stopped: %(reason)s", reason=reason_text)) }}
+  {% elif action.outcome == "failed" %}
+    {% if action.failure %}
+    {{ failure_block(action.failure, failure_reason_text) }}
+    {% else %}
+    {{ banner("error", reason_text if reason_text else _("The action failed.")) }}
+    {% endif %}
+  {% endif %}
+  {% if next_step_text %}<p>{{ next_step_text }}</p>{% endif %}
+  <div class="metric-grid">
+    <p>{{ _("Calls") }}: {{ action.calls }}
+      <small>{{ _("%(retries)s retries, %(repairs)s repaired replies, %(switches)s switches to a backup connection", retries=action.retries, repairs=action.repairs, switches=action.switches) }}</small></p>
+    <p>{{ _("Tokens") }}: {{ _("in %(tokens_in)s / out %(tokens_out)s", tokens_in=action.tokens_in|format_number, tokens_out=action.tokens_out|format_number) }}</p>
+    <p>{{ _("Money") }}: {{ _("%(amount)s USD", amount=money|format_usd_number) }}
+      <small>{% if estimate_money %}{{ _("reported %(reported)s · estimate %(estimate)s", reported=_("%(amount)s USD", amount=reported_money|format_usd_number), estimate=_("%(amount)s USD", amount=estimate_money|format_usd_number)) }}{% else %}{{ _("reported %(reported)s", reported=_("%(amount)s USD", amount=reported_money|format_usd_number)) }}{% endif %}</small></p>
+    <p>{{ _("Quota") }}: {{ ngettext("%(count)s call counted, not priced", "%(count)s calls counted, not priced", action.quota_calls, count=action.quota_calls) }}</p>
+  </div>
+  {% if action.models %}
+  <p>{{ _("Connections and models") }}:</p>
+  <ul>
+    {% for connection, model in action.models %}<li>{{ model }} · {{ connection or _("not recorded") }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+  <p><a class="button" href="{{ journal_link }}">{{ _("Open these calls in the journal") }}</a></p>
+</section>
+{% endcall %}

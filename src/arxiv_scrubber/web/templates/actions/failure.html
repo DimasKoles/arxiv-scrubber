@@ -1,0 +1,13 @@
+{#- Failure cause of an action: step, connection, model, provider status and a plain reason. -#}
+{% macro failure_block(failure, reason_text) %}
+{% set steps = {"judge": _("judging papers"), "analyse": _("deep analysis"), "answer": _("answering the question"), "extract": _("reading the text"), "connection_test": _("connection test"), "eval": _("evaluation")} %}
+<div class="job-error banner banner-error" role="alert">
+  <p><strong>{{ reason_text }}</strong></p>
+  <ul>
+    <li>{{ _("Step: %(step)s", step=steps.get(failure.step, failure.step)) }}</li>
+    <li>{{ _("Connection: %(connection)s", connection=failure.connection or _("not recorded")) }}</li>
+    <li>{{ _("Model: %(model)s", model=failure.model) }}</li>
+    {% if failure.provider_status %}<li>{{ _("Provider status: %(status)s", status=failure.provider_status) }}</li>{% endif %}
+  </ul>
+</div>
+{% endmacro %}

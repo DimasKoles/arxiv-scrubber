@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/estimate_line.html" import estimate_slot with context %}
 {% from "components/banner.html" import banner %}
 {% from "components/empty_state.html" import empty_state %}
 {% from "components/status_badge.html" import status_badge %}
@@ -6,6 +7,7 @@
 {% from "components/verdict_card.html" import verdict_card %}
 {% from "components/feedback_buttons.html" import feedback_buttons %}
 {% from "components/score.html" import score %}
+{% from "components/provenance_block.html" import provenance_block with context %}
 {% block title %}{{ paper.title | math_text }} · {{ "arxiv_scrubber" }}{% endblock %}
 {% block content %}
 <section class="page page-paper">
@@ -36,6 +38,7 @@
 {% if paper.screening_status in ("ranked", "scored", "screened_only_budget", "ranked_only_budget", "analysis_failed") or verdicts|selectattr("stale_reason")|list %}
   <form method="post" action="/papers/{{ paper.id }}/reanalyse" hx-post="/papers/{{ paper.id }}/reanalyse" hx-target="#analysis-status" hx-swap="outerHTML">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {{ estimate_slot("analyse_now", "?paper_id=" ~ paper.id) }}
     <button type="submit">{% if paper.screening_status == "analysis_failed" %}{{ _("Try again") }}{% elif paper.screening_status in ("ranked", "scored", "screened_only_budget", "ranked_only_budget") %}{{ _("Analyse now") }}{% else %}{{ _("Analyse again") }}{% endif %}</button>
   </form>
 {% endif %}
@@ -45,5 +48,6 @@
 {% elif paper.screening_status == "analysed" %}
   {{ empty_state(_("This paper does not touch any of your claims")) }}
 {% endif %}
+{{ provenance_block(provenance) }}
 </section>
 {% endblock %}

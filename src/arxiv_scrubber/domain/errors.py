@@ -53,5 +53,9 @@ class ReviewInvalid(DomainError):
     """Raised when an initial review cannot be started or advanced."""
 
 
+class JournalInvalid(DomainError):
+    """Raised when a journal filter is not a usable period."""
+
+
 class ConnectionInvalid(DomainError):
     """Raised when an AI connection cannot be created or deleted."""

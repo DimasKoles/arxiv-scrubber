@@ -11,13 +11,16 @@ from sqlalchemy import insert
 from sqlalchemy.orm import Session
 
 from arxiv_scrubber.adapters.store.models import (
+    Action,
     Announcement,
+    CallPaper,
     Claim,
     Feedback,
     Paper,
     PaperVersion,
     ProfileCategory,
     Screening,
+    SpendEntry,
     Verdict,
 )
 
@@ -29,6 +32,7 @@ CLAIMS = 6
 METHODS = ("Bayesian inference", "N-body simulation", "Weak lensing", "Neural emulators")
 VERDICTS = ("supports", "contradicts", "extends", "unclear", "unrelated")
 CHUNK = 10_000
+JOURNAL_CALLS = 250_000
 
 
 @dataclass(frozen=True)
@@ -40,6 +44,7 @@ class Dataset:
     papers: int
     screenings: int
     claim_ids: tuple[int, ...]
+    journal_calls: int
 
 
 def _announce_days(today: date) -> list[date]:
@@ -58,7 +63,7 @@ def _bulk(session: Session, model: type, rows: list[dict[str, object]]) -> None:
 
 
 def generate(session: Session, today: date, *, seed: int = 7) -> Dataset:
-    """Write about 250 announce days of screened papers, claims and verdicts into an initialised database."""
+    """Write a year of screenings plus 250,000 linked model calls into an initialised database."""
     rng = random.Random(seed)  # noqa: S311
     days = _announce_days(today)
     for category in CATEGORIES:
@@ -160,5 +165,54 @@ def generate(session: Session, today: date, *, seed: int = 7) -> Dataset:
         if rng.random() < 0.02
     ]
     _bulk(session, Feedback, disputed)
+    journal_days = [today - timedelta(days=offset) for offset in range(365, -1, -1)]
+    actions = [
+        {
+            "id": number + 1,
+            "kind": "digest_run" if number % 2 else "analyse_now",
+            "trigger": "schedule",
+            "started_at": f"{day.isoformat()}T00:00:00Z",
+        }
+        for number, day in enumerate(journal_days)
+    ]
+    _bulk(session, Action, actions)
+    calls: list[dict[str, object]] = []
+    links: list[dict[str, object]] = []
+    for number in range(JOURNAL_CALLS):
+        day = journal_days[number % len(journal_days)]
+        entry_id = number + 1
+        calls.append(
+            {
+                "id": entry_id,
+                "day": day.isoformat(),
+                "stage": "judge",
+                "connection_id": 1,
+                "action_id": number % len(journal_days) + 1,
+                "provider_url": "https://api.example.test/v1/chat/completions",
+                "connection_label": "api.example.test",
+                "duration_ms": 500,
+                "outcome": "ok",
+                "composition": '[["abstract",1,1000]]',
+                "model": f"fake-model-{number % 3 + 1}",
+                "cost_class": "priced",
+                "cost_source": "reported",
+                "reserved_micros": 2_000,
+                "actual_micros": 1_500,
+                "input_tokens": 500,
+                "output_tokens": 100,
+                "status": "settled",
+                "created_at": f"{day.isoformat()}T{number % 24:02d}:{number % 60:02d}:00Z",
+            }
+        )
+        links.append({"spend_entry_id": entry_id, "paper_version_id": paper_ids[number % len(paper_ids)]})
+    _bulk(session, SpendEntry, calls)
+    _bulk(session, CallPaper, links)
     session.commit()
-    return Dataset(days[0], days[-1], len(papers), len(screenings), tuple(claim.id for claim in claims))
+    return Dataset(
+        journal_days[0],
+        journal_days[-1],
+        len(papers),
+        len(screenings),
+        tuple(claim.id for claim in claims),
+        JOURNAL_CALLS,
+    )

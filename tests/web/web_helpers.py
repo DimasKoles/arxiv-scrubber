@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from re import search
+from re import DOTALL, findall, search
 
 from fastapi.testclient import TestClient
+from httpx import Response
 from sqlalchemy.orm import Session, sessionmaker
 
-from arxiv_scrubber.adapters.store.models import AIConnection, RoleBinding
+from arxiv_scrubber.adapters.store.models import AIConnection, RoleBinding, Setting
+from arxiv_scrubber.services.estimates import Estimate
 
 PASSWORD = "correct horse battery"  # noqa: S105
 
@@ -57,3 +59,43 @@ def add_working_connection(sessions: sessionmaker[Session]) -> None:
                 RoleBinding(role="judging", connection_id=connection.id, model="judge", evaluated=1),
             ]
         )
+
+
+def confirm_dialog(client: TestClient, dialog: str, *, htmx: bool) -> Response:
+    """Submit the spend-confirmation dialog the way the browser would: its action and hidden fields."""
+    form = search(r'<form method="post" action="([^"]+)"([^>]*)>(.*?)</form>', dialog, DOTALL)
+    assert form is not None
+    action, attrs, body = form.groups()
+    if htmx:
+        assert f'hx-post="{action}"' in attrs
+        assert 'hx-target="#spend-confirmation"' in attrs and 'hx-swap="outerHTML"' in attrs
+    else:
+        assert "hx-" not in attrs
+    data = dict(findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)">', body))
+    return client.post(action, data=data, headers={"HX-Request": "true"} if htmx else {})
+
+
+def require_confirmation(sessions: sessionmaker[Session]) -> None:
+    """Make every paid start ask for confirmation first."""
+    add_working_connection(sessions)
+    with sessions.begin() as session:
+        settings = session.get(Setting, 1)
+        assert settings is not None
+        settings.confirm_threshold_micros = 0
+
+
+def fixed_estimate(*, high: int | None, always: bool = False, left: int | None = None) -> Estimate:
+    return Estimate(
+        "import",
+        1,
+        "identifiers",
+        (),
+        0 if high is not None else None,
+        high,
+        "price_list",
+        "daily",
+        left,
+        False,
+        None,
+        always,
+    )

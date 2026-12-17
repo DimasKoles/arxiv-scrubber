@@ -14,6 +14,11 @@
 {% elif result_kind == "Failed" %}
 <section class="banner banner-warning" role="status">{{ failure }}</section>
 {% elif result_kind == "Answer" %}
+  <section class="notice" aria-label="{{ _("Answer provenance") }}">
+    <p>{% trans query=result.retrieval_query %}Translated query used for retrieval: {{ query }}{% endtrans %}</p>
+    <p>{% trans count=result.considered %}{{ count }} stored paper was considered because the retrieval limit is 30.{% pluralize %}{{ count }} stored papers were considered because the retrieval limit is 30.{% endtrans %}</p>
+    <p>{% trans model=result.provenance.model, calls=result.provenance.calls, input=result.provenance.input_tokens|format_number, output=result.provenance.output_tokens|format_number, cost=micros_to_usd(result.provenance.cost_micros)|format_usd_number, duration=result.provenance.duration_seconds|round(1) %}Model: {{ model }}. Calls: {{ calls }}. Input/output tokens: {{ input }} / {{ output }}. Cost: {{ cost }} USD. Duration: {{ duration }} s.{% endtrans %}</p>
+  </section>
   {% if result.cards %}
   <p>{% trans count=result.considered %}{{ count }} stored paper was considered.{% pluralize %}{{ count }} stored papers were considered.{% endtrans %}</p>
   <div class="paper-list">
@@ -31,3 +36,4 @@
   <section class="banner" role="status">{{ _("No stored paper answers this question. Try rephrasing it or fetch more papers on the Papers by period page.") }}</section>
   {% endif %}
 {% endif %}
+{% if action_id and result_kind in ("Answer", "Failed") %}<p><a href="/actions/{{ action_id }}">{{ _("Show summary") }}</a></p>{% endif %}

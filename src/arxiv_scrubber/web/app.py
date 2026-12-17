@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from decimal import Decimal
 from threading import Thread
 
 from fastapi import Depends, FastAPI, Request, Response
@@ -15,12 +16,15 @@ from starlette.staticfiles import StaticFiles
 
 from arxiv_scrubber.adapters.arxiv.taxonomy import fetch_taxonomy_page
 from arxiv_scrubber.adapters.embed import LazyEmbedder
+from arxiv_scrubber.adapters.llm.client import set_price_writer
 from arxiv_scrubber.adapters.store.db import make_engine, session_factory
 from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME, run_migrations
 from arxiv_scrubber.adapters.store.models import Setting
+from arxiv_scrubber.adapters.store.provider_prices import save as save_provider_prices
 from arxiv_scrubber.config import AppConfig, load_config
 from arxiv_scrubber.services import ask as ask_service
 from arxiv_scrubber.web import (
+    actions,
     ask,
     auth,
     categories,
@@ -28,9 +32,11 @@ from arxiv_scrubber.web import (
     connections,
     digest,
     drafts,
+    estimates,
     feedback,
     i18n_routes,
     imports,
+    journal,
     overview,
     papers,
     profile,
@@ -103,6 +109,7 @@ def create_app(config: AppConfig, *, session_factory: sessionmaker[Session] | No
     )
     app.state.config = config
     app.state.session_factory = session_factory
+    set_price_writer(lambda base_url, prices: _save_prices(session_factory, base_url, prices))
     app.state.taxonomy_fetcher = fetch_taxonomy_page
     app.state.ask_embedder = LazyEmbedder(config.data_dir / "models")
 
@@ -141,6 +148,8 @@ def create_app(config: AppConfig, *, session_factory: sessionmaker[Session] | No
     app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
     app.include_router(auth.router)
     app.include_router(ask.router)
+    app.include_router(actions.router)
+    app.include_router(estimates.router)
     app.include_router(profile.router)
     app.include_router(categories.router)
     app.include_router(review.router)
@@ -156,6 +165,7 @@ def create_app(config: AppConfig, *, session_factory: sessionmaker[Session] | No
     app.include_router(status.router)
     app.include_router(digest.router)
     app.include_router(overview.router)
+    app.include_router(journal.router)
     app.include_router(papers.router)
     app.include_router(feedback.router)
 
@@ -173,6 +183,11 @@ def create_app(config: AppConfig, *, session_factory: sessionmaker[Session] | No
 
 def _make_session_factory(config: AppConfig) -> sessionmaker[Session]:
     return session_factory(make_engine(config.data_dir / DATABASE_FILENAME))
+
+
+def _save_prices(sessions: sessionmaker[Session], base_url: str, prices: dict[str, tuple[Decimal, Decimal]]) -> None:
+    with sessions.begin() as session:
+        save_provider_prices(session, base_url, prices)
 
 
 def create_app_from_environment() -> FastAPI:

@@ -39,6 +39,7 @@ class Setting(Base):
     time_zone: Mapped[str] = mapped_column(Text, server_default="UTC")
     explanations_follow_ui: Mapped[int] = mapped_column(Integer, server_default="0")
     categories_synced_at: Mapped[str | None] = mapped_column(Text)
+    confirm_threshold_micros: Mapped[int | None] = mapped_column(Integer)
     updated_at: Mapped[str] = mapped_column(Text)
 
 
@@ -53,6 +54,7 @@ class AIConnection(Base):
     cost_class: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text)
     last_error: Mapped[str | None] = mapped_column(Text)
+    test_model: Mapped[str | None] = mapped_column(Text)
     tested_at: Mapped[str | None] = mapped_column(Text)
     unavailable_until: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[str] = mapped_column(Text)
@@ -83,6 +85,15 @@ class RoleSwitch(Base):
     to_connection_id: Mapped[int | None] = mapped_column(ForeignKey("ai_connections.id"))
     reason: Mapped[str] = mapped_column(Text)
     at: Mapped[str] = mapped_column(Text)
+
+
+class ProviderPrice(Base):
+    """The last provider price list shared by web and worker processes."""
+
+    __tablename__ = "provider_prices"
+    base_url: Mapped[str] = mapped_column(Text, primary_key=True)
+    prices: Mapped[str] = mapped_column(Text)
+    fetched_at: Mapped[str] = mapped_column(Text)
 
 
 class SigninAttempt(Base):
@@ -208,6 +219,7 @@ class Review(Base):
     limit_micros: Mapped[int | None] = mapped_column(Integer)
     profile_fingerprint: Mapped[str | None] = mapped_column(Text)
     last_error: Mapped[str | None] = mapped_column(Text)
+    error_detail: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[str] = mapped_column(Text)
     started_at: Mapped[str | None] = mapped_column(Text)
     finished_at: Mapped[str | None] = mapped_column(Text)
@@ -249,6 +261,10 @@ class Judgement(Base):
     reason: Mapped[str] = mapped_column(Text)
     matched_method: Mapped[str | None] = mapped_column(Text)
     full_text_read: Mapped[int] = mapped_column(Integer)
+    model: Mapped[str | None] = mapped_column(Text)
+    connection_id: Mapped[int | None] = mapped_column(ForeignKey("ai_connections.id"))
+    connection_label: Mapped[str | None] = mapped_column(Text)
+    action_id: Mapped[int | None] = mapped_column(ForeignKey("actions.id"))
     created_at: Mapped[str] = mapped_column(Text)
 
 
@@ -344,6 +360,7 @@ class Job(Base):
     last_error: Mapped[str | None] = mapped_column(Text)
     paused_reason: Mapped[str | None] = mapped_column(Text)
     scheduled_for: Mapped[str | None] = mapped_column(Text)
+    action_id: Mapped[int | None] = mapped_column(ForeignKey("actions.id"))
     created_at: Mapped[str] = mapped_column(Text)
     finished_at: Mapped[str | None] = mapped_column(Text)
 
@@ -356,8 +373,17 @@ class SpendEntry(Base):
     job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id"))
     review_id: Mapped[int | None] = mapped_column(ForeignKey("reviews.id"))
     connection_id: Mapped[int | None] = mapped_column(ForeignKey("ai_connections.id"))
+    action_id: Mapped[int | None] = mapped_column(ForeignKey("actions.id"))
+    attempt_kind: Mapped[str | None] = mapped_column(Text)
+    provider_url: Mapped[str | None] = mapped_column(Text)
+    connection_label: Mapped[str | None] = mapped_column(Text)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    outcome: Mapped[str | None] = mapped_column(Text)
+    provider_status: Mapped[int | None] = mapped_column(Integer)
+    composition: Mapped[str | None] = mapped_column(Text)
     model: Mapped[str] = mapped_column(Text)
     cost_class: Mapped[str] = mapped_column(Text, server_default="priced")
+    cost_source: Mapped[str | None] = mapped_column(Text)
     reserved_micros: Mapped[int] = mapped_column(Integer)
     actual_micros: Mapped[int | None] = mapped_column(Integer)
     input_tokens: Mapped[int | None] = mapped_column(Integer)
@@ -365,3 +391,48 @@ class SpendEntry(Base):
     status: Mapped[str] = mapped_column(Text)
     created_at: Mapped[str] = mapped_column(Text)
     settled_at: Mapped[str | None] = mapped_column(Text)
+
+
+class Action(Base):
+    __tablename__ = "actions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(Text)
+    trigger: Mapped[str] = mapped_column(Text)
+    object_kind: Mapped[str | None] = mapped_column(Text)
+    object_id: Mapped[int | None] = mapped_column(Integer)
+    started_at: Mapped[str] = mapped_column(Text)
+    finished_at: Mapped[str | None] = mapped_column(Text)
+    outcome: Mapped[str | None] = mapped_column(Text)
+    reason_key: Mapped[str | None] = mapped_column(Text)
+    next_step_key: Mapped[str | None] = mapped_column(Text)
+    unit_count: Mapped[int | None] = mapped_column(Integer)
+
+
+class JobEvent(Base):
+    __tablename__ = "job_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    action_id: Mapped[int] = mapped_column(ForeignKey("actions.id"))
+    job_id: Mapped[int | None] = mapped_column(Integer)
+    job_type: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(Text)
+    reason_key: Mapped[str | None] = mapped_column(Text)
+    attempt: Mapped[int | None] = mapped_column(Integer)
+    at: Mapped[str] = mapped_column(Text)
+
+
+class CallPaper(Base):
+    __tablename__ = "call_papers"
+    spend_entry_id: Mapped[int] = mapped_column(ForeignKey("spend_entries.id"), primary_key=True)
+    paper_version_id: Mapped[int] = mapped_column(ForeignKey("paper_versions.id"), primary_key=True)
+
+
+class AnalysisRun(Base):
+    __tablename__ = "analysis_runs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    paper_version_id: Mapped[int] = mapped_column(ForeignKey("paper_versions.id"))
+    action_id: Mapped[int | None] = mapped_column(ForeignKey("actions.id"))
+    model: Mapped[str] = mapped_column(Text)
+    connection_id: Mapped[int | None] = mapped_column(ForeignKey("ai_connections.id"))
+    connection_label: Mapped[str | None] = mapped_column(Text)
+    text_source: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(Text)

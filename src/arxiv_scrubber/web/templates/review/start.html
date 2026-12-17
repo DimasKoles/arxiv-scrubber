@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/estimate_line.html" import estimate_slot %}
 {% from "components/model_notice.html" import model_notice as model_notice_block %}
 {% from "components/form_field.html" import form_field %}
 {% from "components/terminal_progress.html" import terminal_progress %}
@@ -13,8 +14,18 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   {{ form_field("period_start", _("From"), values.period_start, errors.get("period_start"), type="date", help="review_period") }}
   {{ form_field("period_end", _("To"), values.period_end, errors.get("period_end"), type="date", help="review_period") }}
+  {{ estimate_slot("initial_review", event="change", ready="document.getElementById('period_start').value && document.getElementById('period_end').value", vals="js:{from: document.getElementById('period_start').value, to: document.getElementById('period_end').value}") }}
   <button type="submit"{% if model_notice %} disabled aria-describedby="model-notice"{% endif %}>{{ _("Estimate review") }}</button>
   <div data-submit-progress hidden>{{ terminal_progress(_("Calculating the paper count and cost estimate.")) }}</div>
 </form>
+{% if previous_reviews %}
+<section aria-labelledby="previous-reviews-title">
+  <h2 id="previous-reviews-title">{{ _("Previous reviews") }}</h2>
+  {% set status_labels = {"estimating": _("Estimating"), "awaiting_confirmation": _("Awaiting confirmation"), "running": _("Running"), "done": _("Done"), "limit_reached": _("Limit reached"), "failed": _("Failed")} %}
+  <ul>{% for review in previous_reviews %}
+    <li><a href="/review/{{ review.id }}">{{ review.period_start|format_date_range(review.period_end) }}</a> · {{ status_labels.get(review.status, review.status) }} · {% trans count=review.papers %}{{ count }} paper{% pluralize %}{{ count }} papers{% endtrans %} · {{ _("%(spent)s USD spent", spent=review.spent_usd|format_usd_number) }}</li>
+  {% endfor %}</ul>
+</section>
+{% endif %}
 </section>
 {% endblock %}

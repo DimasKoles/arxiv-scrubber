@@ -16,7 +16,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME
-from arxiv_scrubber.adapters.store.models import AIConnection, RoleBackup, RoleBinding, SpendEntry
+from arxiv_scrubber.adapters.store.models import Action, AIConnection, RoleBackup, RoleBinding, SpendEntry
 from arxiv_scrubber.cli_runner.client import DeviceCode
 from arxiv_scrubber.config import AppConfig
 from arxiv_scrubber.web.connections import CARD_ORDER, cli_runner_client, provider_client
@@ -343,7 +343,9 @@ def test_chatgpt_connection_can_be_retested_from_its_saved_connection(
     [connection] = _connections(sessions)
 
     response = signed_in.post(
-        f"/connections/{connection.id}/test", data={"csrf_token": csrf_from(signed_in, "/connections")}
+        f"/connections/{connection.id}/test",
+        data={"csrf_token": csrf_from(signed_in, "/connections")},
+        headers={"HX-Request": "true"},
     )
 
     assert "It works. The model gpt-5.6-terra answered." in response.text
@@ -536,6 +538,74 @@ def test_gemini_retest_keeps_the_chosen_model(signed_in: TestClient) -> None:
     assert '<input type="hidden" name="model" value="gemini-3.6-flash">' in text
 
 
+def test_list_retest_uses_the_reading_role_model_and_renders_inline_failure(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in)
+    [connection] = _connections(sessions)
+    with sessions.begin() as session:
+        binding = session.get(RoleBinding, "reading")
+        assert binding is not None
+        binding.model = TERRA
+    _use(signed_in, _provider(chat=lambda _: httpx.Response(503, text=RAW)))
+
+    response = signed_in.post(
+        f"/connections/{connection.id}/test",
+        data={"csrf_token": csrf_from(signed_in, "/connections")},
+        headers={"HX-Request": "true"},
+    )
+
+    assert response.status_code == 200
+    assert f'id="connection-result-{connection.id}"' in response.text
+    assert "temporarily unavailable (HTTP 503)" in response.text
+    assert "The connection remains in use." in response.text
+    assert TERRA in response.text
+    assert 'action="/connections"' not in response.text
+    assert _connections(sessions)[0].status == "working"
+
+
+def test_list_retest_renders_the_actual_5xx_status(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in)
+    [connection] = _connections(sessions)
+    _use(signed_in, _provider(chat=lambda _: httpx.Response(502, text=RAW)))
+
+    response = signed_in.post(
+        f"/connections/{connection.id}/test",
+        data={"csrf_token": csrf_from(signed_in, "/connections")},
+        headers={"HX-Request": "true"},
+    )
+
+    assert response.status_code == 200
+    assert "temporarily unavailable (HTTP 502)" in response.text
+
+
+def test_connection_test_log_shows_safe_steps_and_ledger_totals(signed_in: TestClient) -> None:
+    _use(signed_in, _provider())
+
+    text = _add(signed_in).text
+
+    assert "https://openrouter.ai/api/v1/models" in text
+    assert "https://openrouter.ai/api/v1/chat/completions" in text
+    assert HAIKU in text
+    assert "18 / 6" in text  # the reading and the judging model each get one probe
+    assert "USD" in text
+    assert "ms" in text
+    assert KEY not in text
+
+
+def test_connection_test_log_keeps_failed_http_status(signed_in: TestClient) -> None:
+    _use(signed_in, _provider(chat=lambda _: httpx.Response(503, text=RAW)))
+
+    text = _add(signed_in).text
+
+    assert "https://openrouter.ai/api/v1/models" in text
+    assert "https://openrouter.ai/api/v1/chat/completions" in text
+    assert "HTTP 503" in text
+    assert KEY not in text
+
+
 def test_gemini_rejects_a_model_outside_its_candidates(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
     _use(signed_in, _provider(models=[{"id": "models/gemini-3.8-flash"}]))
 
@@ -610,7 +680,7 @@ def test_gemini_role_choices_fall_back_to_the_priced_table_when_listing_fails(
             _provider(models=[{"id": "other/model", "pricing": {"prompt": "1", "completion": "1"}}]),
             "does not offer the model",
         ),
-        (_provider(chat=lambda _: httpx.Response(503, text=RAW)), "did not answer in time"),
+        (_provider(chat=lambda _: httpx.Response(503, text=RAW)), "temporarily unavailable"),
     ],
 )
 def test_each_failure_is_named_with_a_next_step_and_is_not_saved_as_working(
@@ -654,7 +724,9 @@ def test_a_failing_connection_can_be_tested_again_and_deleted(
     _use(signed_in, _provider())
     token = csrf_from(signed_in, "/connections")
 
-    again = signed_in.post(f"/connections/{connection.id}/test", data={"csrf_token": token})
+    again = signed_in.post(
+        f"/connections/{connection.id}/test", data={"csrf_token": token}, headers={"HX-Request": "true"}
+    )
     assert "It works." in again.text
     assert _connections(sessions)[0].status == "working"
 
@@ -896,7 +968,7 @@ def test_openrouter_role_choices_use_the_public_text_catalog_without_sending_the
     assert "Acme &lt;reader&gt;" in page and "Text &lt;b&gt;only&lt;/b&gt;" in page
     assert "Image model" not in page
     assert "1.0000 USD input / 2.0000 USD output per million tokens" in page
-    assert "≈ 0.0120 USD per paper read" in page
+    assert "≈ 0.0120 USD per paper assessment" in page
     assert public_requests[-1].headers.get("authorization") is None
 
     response = signed_in.post(
@@ -1059,6 +1131,21 @@ def test_roles_cannot_be_bound_to_a_failing_connection_or_an_empty_model(
     assert _bindings(sessions) == before
 
 
+def test_roles_show_a_failing_connection_as_a_disabled_explained_option(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in, label="Working")
+    _use(signed_in, _provider(list_status=401))
+    _add(signed_in, label="Failing")
+    _, failing = _connections(sessions)
+
+    page = signed_in.get("/connections/roles").text
+
+    assert f'<option value="{failing.id}" disabled>Failing' in page
+    assert "not working — check the connection" in page
+
+
 def test_the_analysis_row_appears_only_when_kept_and_can_be_removed(
     signed_in: TestClient, sessions: sessionmaker[Session]
 ) -> None:
@@ -1168,3 +1255,48 @@ def test_an_invalid_role_row_saves_none_of_the_roles(signed_in: TestClient, sess
 
     assert response.status_code == 422
     assert _bindings(sessions) == before
+
+
+def test_dialog_retest_returns_the_dialog_with_the_test_log(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(signed_in, _provider(list_status=401))
+    _add(signed_in)
+    [connection] = _connections(sessions)
+    _use(signed_in, _provider())
+
+    response = signed_in.post(
+        f"/connections/{connection.id}/test",
+        data={"csrf_token": csrf_from(signed_in, "/connections"), "source": "dialog"},
+        headers={"HX-Request": "true"},
+    )
+
+    assert response.status_code == 200
+    assert "It works." in response.text
+    assert 'id="test-result"' in response.text
+    assert "https://openrouter.ai/api/v1/models" in response.text
+    assert 'id="connections-list"' not in response.text
+    assert _connections(sessions)[0].status == "working"
+
+
+def test_list_retest_returns_the_list_and_a_plain_post_redirects(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    _use(signed_in, _provider())
+    _add(signed_in)
+    [connection] = _connections(sessions)
+    data = {"csrf_token": csrf_from(signed_in, "/connections")}
+
+    fragment = signed_in.post(f"/connections/{connection.id}/test", data=data, headers={"HX-Request": "true"})
+    plain = signed_in.post(f"/connections/{connection.id}/test", data=data, follow_redirects=False)
+
+    assert fragment.status_code == 200
+    assert fragment.text.count('id="connections-list"') == 1
+    assert 'id="test-result"' not in fragment.text
+    with sessions() as session:
+        action_id = session.scalars(
+            select(Action.id).where(Action.kind == "connection_test").order_by(Action.id)
+        ).first()
+    assert f'<a href="/actions/{action_id}">Show summary</a>' in fragment.text
+    assert plain.status_code == 303
+    assert plain.headers["location"] == "/connections"

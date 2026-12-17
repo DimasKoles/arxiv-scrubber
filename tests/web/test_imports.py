@@ -22,7 +22,15 @@ NOW = datetime(2026, 4, 2, 12, 0, tzinfo=UTC)
 
 
 def _start(client: TestClient, ids: str = "2401.00001 2305.12345 9999.99999") -> object:
-    return client.post("/imports", data={"csrf_token": csrf_from(client, "/imports/new"), "arxiv_ids": ids})
+    return client.post(
+        "/imports",
+        data={
+            "csrf_token": csrf_from(client, "/imports/new"),
+            "arxiv_ids": ids,
+            "confirmed": "1",
+            "confirmed_upper": "unknown",
+        },
+    )
 
 
 def test_import_form_has_an_indeterminate_progress_line_and_disables_submission(signed_in: TestClient) -> None:

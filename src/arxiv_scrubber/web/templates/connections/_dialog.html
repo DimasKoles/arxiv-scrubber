@@ -2,6 +2,15 @@
 {% from "connections/texts.html" import steps, cost, limits, policy, error as error_text %}
 {% from "components/terminal_progress.html" import terminal_progress %}
 {% from "components/field_help.html" import field_help, field_notice %}
+{% macro test_log(result, base_url, model) %}
+  <section class="terminal-progress" aria-live="polite" aria-atomic="true">
+    <p><strong>{{ _("Connection check") }}</strong></p>
+    {% for step in result.steps %}
+    <p>{{ step.method }} {{ step.url }}{% if step.detail %} — {{ step.detail }}{% endif %} · {{ _("HTTP %(status)s", status=step.status_code if step.status_code is not none else "—") }} · {{ _("%(ms)s ms", ms=step.latency_ms) }}</p>
+    {% endfor %}
+    <p>{{ _("Result") }}: {{ _("%(ms)s ms", ms=result.elapsed_ms) }}{% if result.input_tokens is not none %} · {{ _("tokens %(input)s / %(output)s", input=result.input_tokens, output=result.output_tokens) }}{% endif %}{% if result.cost_micros is not none %} · {{ _("%(amount)s USD", amount="%.4f"|format(result.cost_micros / 1000000)) }}{% endif %} · {{ _("checked %(time)s", time=result.checked_at|format_datetime("HH:mm")) }}</p>
+  </section>
+{% endmacro %}
 <div id="popup-box" class="popup" role="dialog" aria-modal="true" aria-labelledby="popup-title">
   <div id="connection-dialog">
   <h2 id="popup-title" tabindex="-1">{{ title }}</h2>
@@ -61,9 +70,24 @@
     </div>
     {% endif %}
     <button type="submit" class="button-primary">{{ _("Test") }}</button>
-    <div data-submit-progress hidden>{{ terminal_progress(_("Test")) }}</div>
+    <div data-submit-progress hidden class="terminal-progress" role="status" aria-live="polite" aria-atomic="true" aria-busy="true">
+      {{ terminal_progress(_("Test")) }}
+      <p><strong>{{ _("Checking connection %(name)s", name=label or title) }}</strong> · <span data-test-elapsed>{{ _("%(seconds)s s", seconds="0.0") }}</span></p>
+      {% set check_base = preset.base_url or base_url %}
+      <p>{{ _("GET %(url)s — model list", url=check_base.rstrip("/") ~ "/models") }}</p>
+      <p>{{ _("POST %(url)s — a tiny JSON request through the spend ledger", url=check_base.rstrip("/") ~ "/chat/completions") }}</p>
+    </div>
     <button type="button" class="button-secondary" onclick="document.getElementById('popup-box').remove()">{{ _("Cancel") }}</button>
   </form>
+  <script>
+    (() => {
+      const started = performance.now();
+      const timer = setInterval(() => document.querySelectorAll('[data-test-elapsed]').forEach((node) => {
+        node.textContent = `${((performance.now() - started) / 1000).toFixed(1)} s`;
+      }), 100);
+      window.addEventListener('htmx:beforeSwap', () => clearInterval(timer), {once: true});
+    })();
+  </script>
   {% endif %}
   <div id="test-result" aria-live="polite">
     {% if error %}
@@ -81,7 +105,7 @@
     {% else %}<p><a href="/connections/roles">{{ _("Configure backup") }}</a></p>{% endif %}
     {% if needs_profile %}<p class="banner banner-info" role="status">{{ step_line("profile", 1) }}. <a href="/profile">{{ _("Build your research profile") }}</a></p>{% endif %}
     {% elif result is not none %}
-    <p class="banner banner-error" role="alert">{% if result.error_model %}{{ _("The model %(model)s is not available for this key (provider status %(status)s).", model=result.error_model, status=result.error_status) }}{% else %}{{ result.detail if result.detail else error_text(result.error) }}{% endif %}</p>
+    <p class="banner banner-error" role="alert">{% if result.error_model %}{{ _("The model %(model)s is not available for this key (provider status %(status)s).", model=result.error_model, status=result.error_status) }}{% else %}{{ result.detail if result.detail else error_text(result.error, result.error_status) }}{% endif %}</p>
     <p>{{ _("This connection is saved as not working; nothing that already works was changed.") }}
       <button type="submit" form="retest-{{ connection_id }}">{{ _("Test again") }}</button></p>
     {% if preset.key == "codex_chatgpt" %}<form id="retest-{{ connection_id }}" method="post" action="/connections/codex/start"
@@ -90,10 +114,13 @@
     </form>{% else %}<form id="retest-{{ connection_id }}" method="post" action="/connections/{{ connection_id }}/test"
           hx-post="/connections/{{ connection_id }}/test" hx-target="#popup-box" hx-swap="outerHTML">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="source" value="dialog">
       {% if model %}<input type="hidden" name="model" value="{{ model }}">{% endif %}
     </form>
     {% endif %}
     {% endif %}
+    {% if result is not none %}{{ test_log(result, preset.base_url or base_url, model) }}{% endif %}
+    {% if result is not none and action_id %}<p><a href="/actions/{{ action_id }}">{{ _("Show summary") }}</a></p>{% endif %}
   </div>
   </div>
 </div>

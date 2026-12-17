@@ -12,12 +12,18 @@ from zoneinfo import TZPATH, ZoneInfo, ZoneInfoNotFoundError
 
 from babel.dates import format_date
 from fastapi import APIRouter, Depends, Form, Query, Request, Response
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from arxiv_scrubber.adapters.store.db import utcnow_iso
+from arxiv_scrubber.adapters.store.models import AnnouncementPaper, Job
 from arxiv_scrubber.domain.arxiv_calendar import PublicationTimes, publication_times
+from arxiv_scrubber.services.actions import close_action, open_action
+from arxiv_scrubber.services.estimates import estimate
 from arxiv_scrubber.services.schedule import ScheduleSettings, next_run_time, run_now
+from arxiv_scrubber.web.confirmation import confirmation_required
 from arxiv_scrubber.web.deps import get_session, require_researcher
+from arxiv_scrubber.web.estimates import next_run_estimate
 from arxiv_scrubber.web.settings import load_settings
 from arxiv_scrubber.web.templating import render, translator
 
@@ -109,6 +115,7 @@ def _next_run_line(request: Request, settings: ScheduleSettings, now: datetime) 
 @router.get("/schedule/next-run")
 def preview_next_run(
     request: Request,
+    session: Annotated[Session, Depends(get_session)],
     run_times: Annotated[list[str] | None, Query(alias="run_times[]")] = None,
     time_zone: str = "",
 ) -> Response:
@@ -118,7 +125,8 @@ def preview_next_run(
         return Response("", status_code=204)
     preview = SimpleNamespace(run_times=json.dumps(times), time_zone=zone)
     line = _next_run_line(request, preview, datetime.now(UTC))
-    return Response(translator(request).gettext("Next planned run: %(when)s") % {"when": line})
+    text = translator(request).gettext("Next planned run: %(when)s") % {"when": line}
+    return render(request, "estimates/next_run.html", line=text, next_run_estimate=next_run_estimate(session))
 
 
 def _page(
@@ -130,6 +138,7 @@ def _page(
     status_code: int = 200,
     saved: bool = False,
     run_now_count: int | None = None,
+    run_now_papers: int = 0,
 ) -> Response:
     settings = load_settings(session)
     now = datetime.now(UTC)
@@ -139,11 +148,11 @@ def _page(
     flash = [("info", translations.gettext("Schedule saved."))] if saved else []
     if run_now_count is not None:
         message = translations.ngettext(
-            "Run now started %(count)s waiting digest job.",
-            "Run now started %(count)s waiting digest jobs.",
+            "Run now started %(count)s announcement with %(papers)s paper.",
+            "Run now started %(count)s announcements with %(papers)s papers.",
             run_now_count,
         )
-        flash.append(("info", message % {"count": run_now_count}))
+        flash.append(("info", message % {"count": run_now_count, "papers": run_now_papers}))
     return render(
         request,
         "schedule.html",
@@ -153,12 +162,14 @@ def _page(
         values=values,
         errors=errors,
         next_run=_next_run_line(request, settings, now),
+        next_run_estimate=next_run_estimate(session, now),
         publications=[
             {"announced": _when(request, times.announced_at), "feed": _when(request, times.feed_refresh_at)}
             for times in _upcoming_publications(now, settings.time_zone)
         ],
         availability_url=_AVAILABILITY_URL,
         browser_time_zone_prefill=browser_time_zone_prefill,
+        run_now_count=run_now_count,
     )
 
 
@@ -192,9 +203,46 @@ def save_schedule(
 
 
 @router.post("/schedule/run-now")
-def schedule_run_now(request: Request, session: Annotated[Session, Depends(get_session)]) -> Response:
+def schedule_run_now(
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    confirmed: Annotated[str, Form()] = "",
+    confirmed_upper: Annotated[str, Form()] = "",
+    confirmed_shortfall: Annotated[str, Form()] = "",
+) -> Response:
     """Make waiting paid digest jobs runnable now (ADR-0021)."""
-    moved = run_now(session)
+    planned = estimate(session, "run_now", now=datetime.now(UTC))
+    if response := confirmation_required(
+        request,
+        planned,
+        load_settings(session),
+        "/schedule/run-now",
+        confirmed=confirmed,
+        confirmed_upper=confirmed_upper,
+        confirmed_shortfall=confirmed_shortfall,
+    ):
+        return response
+    queued = session.scalars(
+        select(Job).where(Job.type == "screen", Job.status == "queued", Job.next_run_at > utcnow_iso())
+    ).all()
+    announcement_ids = {
+        payload.get("announcement_id")
+        for job in queued
+        if isinstance((payload := json.loads(job.payload)), dict) and isinstance(payload.get("announcement_id"), int)
+    }
+    paper_count = (
+        session.scalar(
+            select(func.count())
+            .select_from(AnnouncementPaper)
+            .where(AnnouncementPaper.announcement_id.in_(announcement_ids))
+        )
+        if announcement_ids
+        else 0
+    )
+    action = open_action(session, "run_now", "button")
+    moved = run_now(session, action_id=action.id)
+    if moved == 0:
+        close_action(session, action.id, "finished", unit_count=0)
     session.commit()
     settings = load_settings(session)
     return _page(
@@ -203,4 +251,5 @@ def schedule_run_now(request: Request, session: Annotated[Session, Depends(get_s
         values=_stored_values(settings.run_times, settings.time_zone),
         errors={},
         run_now_count=moved,
+        run_now_papers=int(paper_count or 0),
     )

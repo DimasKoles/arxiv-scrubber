@@ -54,4 +54,5 @@
       {% if proposals.values()|map("length")|sum %}<button type="submit">{{ _("Add selected") }}</button>{% endif %}
     </form>
   {% endif %}
+  {% if action_id is defined and action_id %}<p><a href="/actions/{{ action_id }}">{{ _("Show summary") }}</a></p>{% endif %}
 {% endcall %}

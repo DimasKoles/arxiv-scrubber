@@ -21,7 +21,7 @@ from arxiv_scrubber.adapters.store.models import (
     RoleBinding,
 )
 
-from .web_helpers import add_working_connection, csrf_from
+from .web_helpers import add_working_connection, confirm_dialog, csrf_from, require_confirmation
 
 PDF = b"%PDF-1.4\n% not really readable\n"
 
@@ -68,7 +68,10 @@ def test_consent_queues_extraction_and_shows_the_running_fragment(
     with sessions() as session:
         assert session.scalars(select(Job)).all() == []
 
-    response = signed_in.post(f"/drafts/{draft_id}/consent", data={"csrf_token": token, "confirm": "yes"})
+    response = signed_in.post(
+        f"/drafts/{draft_id}/consent",
+        data={"csrf_token": token, "confirm": "yes", "confirmed": "1", "confirmed_upper": "unknown"},
+    )
 
     assert response.status_code == 303
     with sessions() as session:
@@ -253,3 +256,20 @@ def test_drafts_page_blocks_the_upload_before_submit_while_a_model_is_not_connec
     ready = signed_in.get("/drafts").text
     assert "model-notice" not in ready
     assert '<button type="submit">Upload</button>' in ready
+
+
+def test_confirming_consent_queues_extraction(signed_in: TestClient, sessions: sessionmaker[Session]) -> None:
+    draft_id = _draft_id(_upload(signed_in))
+    require_confirmation(sessions)
+    asked = signed_in.post(
+        f"/drafts/{draft_id}/consent",
+        data={"csrf_token": csrf_from(signed_in, f"/drafts/{draft_id}"), "confirm": "yes"},
+    )
+    assert 'id="spend-confirmation"' in asked.text
+
+    confirmed = confirm_dialog(signed_in, asked.text, htmx=False)
+
+    assert confirmed.status_code == 303 and confirmed.headers["location"] == f"/drafts/{draft_id}"
+    with sessions() as session:
+        draft = session.get(Draft, draft_id)
+        assert draft is not None and draft.consent_at is not None and draft.status == "queued"

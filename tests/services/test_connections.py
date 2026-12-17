@@ -31,6 +31,7 @@ from arxiv_scrubber.services import connections
 
 KEY = "sk-key-that-must-not-leak"
 RAW = "raw-provider-text-that-must-not-leak"
+HAIKU = "anthropic/claude-haiku-5.5"
 
 
 def _sessions(tmp_path: Path, *, budget: int = 1_000_000) -> sessionmaker[Session]:
@@ -250,6 +251,41 @@ def test_connection_test_calls_each_distinct_bound_model(tmp_path: Path) -> None
         assert called_models == ["gpt-5-mini", "gpt-6.1-terra"]
 
 
+def test_transient_retest_keeps_a_working_connection_and_its_roles(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions() as session:
+        connection = _new(session, "openrouter")
+        connections.test(session, connection.id, client=_provider(models=_openrouter_models()))
+        session.add(RoleBinding(role="reading", connection_id=connection.id, model=HAIKU, evaluated=1))
+        session.commit()
+
+        result = connections.test(
+            session,
+            connection.id,
+            client=_provider(models=_openrouter_models(), chat=_status(503)),
+            model=HAIKU,
+        )
+
+        assert (result.ok, result.error, result.model, result.kept_working) == (
+            False,
+            connections.PROVIDER_UNAVAILABLE,
+            HAIKU,
+            True,
+        )
+        assert (connection.status, connection.last_error) == ("working", connections.PROVIDER_UNAVAILABLE)
+        assert session.get(RoleBinding, "reading").connection_id == connection.id  # type: ignore[union-attr]
+
+
+def test_connection_test_uses_its_own_ledger_stage(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions() as session:
+        connection = _new(session, "openrouter")
+
+        connections.test(session, connection.id, client=_provider(models=_openrouter_models()))
+
+        assert {entry.stage for entry in session.scalars(select(SpendEntry))} == {"connection_test"}
+
+
 def test_model_404_names_the_model_without_retaining_provider_text(tmp_path: Path) -> None:
     sessions = _sessions(tmp_path)
     with sessions() as session:
@@ -453,7 +489,7 @@ def _timeout(request: httpx.Request) -> httpx.Response:
         ),
         (200, None, [_priced("other/model")], connections.MODEL_UNAVAILABLE),
         (200, _status(404), [_priced("anthropic/claude-haiku-5.5")], connections.MODEL_UNAVAILABLE),
-        (200, _status(503), [_priced("anthropic/claude-haiku-5.5")], connections.NO_ANSWER),
+        (200, _status(503), [_priced("anthropic/claude-haiku-5.5")], connections.PROVIDER_UNAVAILABLE),
         (200, _timeout, [_priced("anthropic/claude-haiku-5.5")], connections.NO_ANSWER),
         (
             200,
@@ -491,7 +527,78 @@ def test_each_failure_is_named_and_the_working_connection_stays_in_use(
         assert binding is not None and binding.connection_id == working.id
         assert expected.startswith("connection.error.")
         assert RAW not in " ".join([candidate.last_error or "", caplog.text])
-        assert KEY not in " ".join([candidate.last_error or "", caplog.text, json.dumps(result.__dict__)])
+        assert KEY not in " ".join([candidate.last_error or "", caplog.text, json.dumps(result.__dict__, default=repr)])
+
+
+@pytest.mark.parametrize(
+    ("chat", "kept"),
+    [
+        (_status(503), True),
+        (_status(429), True),
+        (_timeout, True),
+        (lambda _: httpx.Response(429, text=f"You exceeded your current quota {RAW}"), True),
+        (_status(401), False),
+        (_status(402), False),
+        (_status(400), False),
+        (lambda _: httpx.Response(429, text=f"Your credit balance is too low {RAW}"), False),
+    ],
+)
+def test_only_a_transient_failure_keeps_a_working_connection_working(
+    tmp_path: Path, chat: Callable[[httpx.Request], httpx.Response], kept: bool
+) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions() as session:
+        connection = _new(session, "openrouter")
+        connections.test(session, connection.id, client=_provider(models=_openrouter_models()))
+
+        result = connections.test(
+            session, connection.id, client=_provider(models=_openrouter_models(), chat=chat), model=HAIKU
+        )
+
+        assert not result.ok
+        assert (result.kept_working, connection.status) == (kept, "working" if kept else "failing")
+
+
+def test_credit_and_quota_refusals_on_a_429_keep_their_own_messages(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions() as session:
+        connection = _new(session, "openrouter")
+        credit = connections.test(
+            session,
+            connection.id,
+            client=_provider(
+                models=_openrouter_models(),
+                chat=lambda _: httpx.Response(429, text=f"Your credit balance is too low {RAW}"),
+            ),
+        )
+        quota = connections.test(
+            session,
+            connection.id,
+            client=_provider(
+                models=_openrouter_models(),
+                chat=lambda _: httpx.Response(429, text=f"You exceeded your current quota {RAW}"),
+            ),
+        )
+
+        assert (credit.error, credit.error_status) == (connections.NO_CREDIT, 429)
+        assert (quota.error, quota.error_status) == (connections.FREE_LIMIT_USED, 429)
+
+
+def test_the_probe_totals_cover_the_probe_of_every_role_model(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with sessions() as session:
+        connection = _new(session, "openai")
+
+        result = connections.test(
+            session,
+            connection.id,
+            client=_provider(models=[{"id": "gpt-5-mini"}, {"id": "gpt-6.1-terra"}], chat=lambda _: _ok_reply(0.5)),
+        )
+
+        entries = session.scalars(select(SpendEntry).where(SpendEntry.stage == "connection_test")).all()
+        assert len(entries) == 2
+        assert (result.input_tokens, result.output_tokens) == (20, 8)
+        assert result.cost_micros == sum(entry.actual_micros or 0 for entry in entries) > 0
 
 
 def test_delete_is_refused_while_a_role_uses_the_connection(tmp_path: Path) -> None:

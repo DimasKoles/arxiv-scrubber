@@ -20,6 +20,7 @@ from arxiv_scrubber.adapters.llm.fake import FakeChatModel
 from arxiv_scrubber.adapters.store.db import make_engine, session_factory
 from arxiv_scrubber.adapters.store.migrate import DATABASE_FILENAME, run_migrations
 from arxiv_scrubber.adapters.store.models import (
+    Action,
     AIConnection,
     Claim,
     Draft,
@@ -146,6 +147,8 @@ def test_consent_queues_extraction_once(tmp_path: Path) -> None:
     with sessions() as session:
         draft = session.get(Draft, draft_id)
         assert draft is not None and draft.consent_at is not None and draft.status == "queued"
+        action = session.scalars(select(Action).where(Action.kind == "draft_extraction")).one()
+        assert action.unit_count == 1
         jobs = session.scalars(select(Job)).all()
         assert [(job.type, job.idempotency_key, json.loads(job.payload)) for job in jobs] == [
             ("extract_draft", f"extract:{draft_id}", {"draft_id": draft_id})

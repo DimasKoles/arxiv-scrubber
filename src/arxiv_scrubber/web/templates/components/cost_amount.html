@@ -1,0 +1,14 @@
+{#- cost_amount: an amount in USD with where it comes from; amount is the formatted number or none, source a journal cost source. -#}
+{% macro cost_amount(amount, source) %}
+{% set notes = {
+  "reported": _("reported by the provider"),
+  "estimate": _("estimate — the provider gave no price"),
+  "unsourced": _("source not recorded"),
+  "counted_not_priced": _("counted, not priced"),
+  "billed_on_free_connection": _("billed on a free connection"),
+  "interrupted": _("interrupted — the provider may have billed it, not included in the total"),
+  "not_billed": _("not billed"),
+  "not_settled": _("not settled yet"),
+} %}
+<span class="cost-amount">{% if amount %}<strong>{{ _("%(amount)s USD", amount=amount|format_usd_number) }}</strong>{% endif %}<small class="cost-source">{{ notes.get(source, "") }}</small></span>
+{% endmacro %}

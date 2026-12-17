@@ -15,7 +15,7 @@
 {% include "digest_status.html" %}
 {% if restored_from_search %}{{ banner("info", _("This day was restored from arXiv search and may differ slightly from the original listing.")) }}{% endif %}
 {% if budget_reached %}{{ banner("warning", _("Budget reached; some papers were not deep-analysed.")) }}{% endif %}
-{% if state == "ready" %}
+{% if has_ready_categories %}
   <form class="digest-controls" method="get">
     <label>{{ _("Sort") }}
       <select name="sort">

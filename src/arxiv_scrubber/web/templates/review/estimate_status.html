@@ -10,7 +10,7 @@
   {% if retrying_job and not limit_pauses %}<p>{{ _("Last attempt failed: %(reason)s. Attempt %(attempt)s/%(maximum)s; next attempt %(when)s.", reason=retry_reason, attempt=retrying_job.attempts, maximum=retrying_job.max_attempts, when=retry_time) }}</p>{% endif %}
   {% elif review.status == "awaiting_confirmation" %}
   <p class="estimate-summary">{% trans count=review.estimate_papers %}{{ count }} paper.{% pluralize %}{{ count }} papers.{% endtrans %}
-  {% if free_limit is not none %}{{ _("Free key: no money is charged; the provider's daily request limit applies.") }}{% elif review.estimate_high_micros or not calls %}{% trans low=(review.estimate_low_micros / 1000000)|format_money, high=(review.estimate_high_micros / 1000000)|format_money %}Estimated cost: {{ low }}–{{ high }}.{% endtrans %}{% endif %}</p>
+  {% if free_limit is not none %}{{ _("Free key: no money is charged; the provider's daily request limit applies.") }}{% elif review.estimate_high_micros or not calls %}{% trans low=(review.estimate_low_micros / 1000000)|format_usd_number, high=(review.estimate_high_micros / 1000000)|format_usd_number %}Estimated cost: {{ low }}–{{ high }} USD.{% endtrans %}{% endif %}</p>
   {% if calls %}
   <ul class="estimate-calls">
     {% for call in calls %}
@@ -30,7 +30,7 @@
     {% if free_limit is not none %}
     <details{% if errors is defined and errors.get("limit") %} open{% endif %}>
       <summary>{{ _("Advanced") }}</summary>
-      <p>{{ _("Safety limit: %(cap)s, in case billing is enabled in the Google project.", cap=free_limit|format_money) }}</p>
+      <p>{{ _("Safety limit: %(cap)s, in case billing is enabled in the Google project.", cap=_("%(amount)s USD", amount=free_limit|format_usd_number)) }}</p>
       <div class="field{% if errors is defined and errors.get("limit") %} field-error{% endif %}">
         <div class="field-heading"><label for="limit">{{ _("One-off limit (USD)") }}</label>{{ field_help("review_limit_free", _("One-off limit (USD)")) }}</div>
         <input id="limit" name="limit" type="number" min="0.01" step="0.01" value="{{ limit or free_limit }}">
@@ -50,6 +50,6 @@
   </form>
   {% endif %}
   {% elif review.status == "failed" %}
-  <p class="error-text" role="alert">{{ review.last_error or _("The estimate failed.") }}</p>
+  <p class="error-text" role="alert">{{ failure_message }}</p>{% if review.error_detail %}<p>{{ _("Cause: %(cause)s", cause=review.error_detail) }}</p>{% endif %}
   {% endif %}
 {% endcall %}

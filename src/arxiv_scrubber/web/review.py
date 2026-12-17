@@ -11,16 +11,18 @@ from typing import Annotated, Any
 from babel.support import Translations
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from arxiv_scrubber.adapters.store.models import Feedback, Job, Paper, Review, Screening, Setting
+from arxiv_scrubber.adapters.store.models import Feedback, Job, Paper, Review, Screening, Setting, SpendEntry
 from arxiv_scrubber.domain.errors import ReviewInvalid
 from arxiv_scrubber.domain.messages import Message
 from arxiv_scrubber.domain.relevance import Group, order_key
 from arxiv_scrubber.domain.review import ReviewStatus
 from arxiv_scrubber.services.connections import limit_pauses
 from arxiv_scrubber.services.review import (
+    STOPPED,
+    WAITING_FOR_ARXIV,
     category_count,
     confirm,
     estimate_calls,
@@ -30,6 +32,7 @@ from arxiv_scrubber.services.review import (
     rerun,
     start_estimate,
 )
+from arxiv_scrubber.web.actions import review_action_context
 from arxiv_scrubber.web.deps import get_session, require_researcher
 from arxiv_scrubber.web.messages import render_message, role_title
 from arxiv_scrubber.web.model_notice import ModelNotice, model_notice
@@ -92,6 +95,7 @@ def _date_values() -> dict[str, str]:
 
 def _start_page(
     request: Request,
+    session: Session,
     values: dict[str, str],
     errors: dict[str, str],
     notice: ModelNotice | None,
@@ -106,6 +110,7 @@ def _start_page(
         values=values,
         errors=errors,
         model_notice=notice,
+        previous_reviews=_previous_reviews(session),
     )
 
 
@@ -116,7 +121,34 @@ def _model_notice(request: Request, session: Session) -> ModelNotice | None:
 @router.get("/review/start")
 def review_start_form(request: Request, session: Annotated[Session, Depends(get_session)]) -> Response:
     """Show the period form, prefilled with the last thirty days, behind a notice when a model is not connected."""
-    return _start_page(request, _date_values(), {}, _model_notice(request, session))
+    return _start_page(request, session, _date_values(), {}, _model_notice(request, session))
+
+
+def _previous_reviews(session: Session) -> list[dict[str, object]]:
+    """Summarise prior review runs without exposing model output or provider errors."""
+    reviews = session.scalars(select(Review).order_by(Review.created_at.desc(), Review.id.desc()).limit(10)).all()
+    return [
+        {
+            "id": review.id,
+            "period_start": review.period_start,
+            "period_end": review.period_end,
+            "status": review.status,
+            "papers": session.scalar(
+                select(func.count()).select_from(Screening).where(Screening.review_id == review.id)
+            )
+            or 0,
+            "spent_usd": (
+                session.scalar(
+                    select(func.coalesce(func.sum(SpendEntry.actual_micros), 0)).where(
+                        SpendEntry.review_id == review.id, SpendEntry.status == "settled"
+                    )
+                )
+                or 0
+            )
+            / 1_000_000,
+        }
+        for review in reviews
+    ]
 
 
 @router.post("/review/start")
@@ -136,7 +168,7 @@ def start_review(
             for name, value in values.items()
             if _parse_date(value) is None
         }
-        return _start_page(request, values, errors, _model_notice(request, session), status_code=422)
+        return _start_page(request, session, values, errors, _model_notice(request, session), status_code=422)
     try:
         review = start_estimate(session, start, end, now=datetime.now(UTC))
         session.commit()
@@ -148,7 +180,7 @@ def start_review(
             failures: dict[str, str] = {}
         else:
             failures = {"period_end": render_message(error.message, translator(request))}
-        return _start_page(request, values, failures, notice, status_code=422)
+        return _start_page(request, session, values, failures, notice, status_code=422)
     return RedirectResponse(f"/review/{review.id}", status_code=303)
 
 
@@ -206,8 +238,19 @@ def _review_context(session: Session, review: Review, translations: Translations
         "entry_count": len(direct) + len(other) + len(hidden),
         "running": review.status in {ReviewStatus.ESTIMATING.value, ReviewStatus.RUNNING.value},
         "progress": _review_progress(session, review),
+        "failure_message": _failure_message(review, translations),
+        **review_action_context(session, review.id, translations),
         **_retry_context(session, review.id, translations),
     }
+
+
+def _failure_message(review: Review, translations: Translations) -> str:
+    # Rows written before the message keys existed hold the English text itself.
+    if review.last_error in {"review.stopped", STOPPED}:
+        return translations.gettext("The review stopped because of an error.")
+    if review.last_error == WAITING_FOR_ARXIV:
+        return translations.gettext("Waiting for arXiv.")
+    return review.last_error or translations.gettext("The review failed.")
 
 
 # Share of the overall bar given to each stage: listing, judging, deep analysis.
@@ -383,6 +426,7 @@ def review_status(request: Request, review_id: int, session: Annotated[Session, 
             free_warnings=free_limit_warnings(session, review, day=datetime.now(UTC).date().isoformat()),
             free_limit=free_limit_usd(session, review),
             running=review.status == "estimating",
+            failure_message=_failure_message(review, translator(request)),
             **_retry_context(session, review.id, translator(request)),
         )
     response = render(request, "review/status.html", **_review_context(session, review, translator(request)))

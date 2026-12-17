@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from arxiv_scrubber.adapters.store.models import Claim, Job, Paper, PaperVersion, Screening, Search, Verdict
 
-from .web_helpers import csrf_from
+from .web_helpers import confirm_dialog, csrf_from, require_confirmation
 
 STAMP = "2026-11-27T21:00:00Z"
 
@@ -242,8 +242,12 @@ def test_stale_verdict_offers_reanalysis_and_enqueue_is_idempotent(
     assert "Analyse again" in page.text
 
     token = csrf_from(signed_in, f"/papers/{paper_id}")
-    queued = signed_in.post(f"/papers/{paper_id}/reanalyse", data={"csrf_token": token})
-    duplicate = signed_in.post(f"/papers/{paper_id}/reanalyse", data={"csrf_token": token})
+    queued = signed_in.post(
+        f"/papers/{paper_id}/reanalyse", data={"csrf_token": token, "confirmed": "1", "confirmed_upper": "unknown"}
+    )
+    duplicate = signed_in.post(
+        f"/papers/{paper_id}/reanalyse", data={"csrf_token": token, "confirmed": "1", "confirmed_upper": "unknown"}
+    )
 
     assert queued.status_code == duplicate.status_code == 200
     assert 'id="analysis-status"' in queued.text
@@ -281,3 +285,25 @@ def test_screened_only_and_failed_analysis_are_explained(
 
 def test_unknown_paper_is_not_found(signed_in: TestClient) -> None:
     assert signed_in.get("/papers/999").status_code == 404
+
+
+def test_confirming_reanalysis_replaces_the_dialog_with_the_status(
+    signed_in: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    paper_id, _ = _seed_detail(sessions, stale_reason="new_version")
+    require_confirmation(sessions)
+    headers = {"HX-Request": "true"}
+
+    asked = signed_in.post(
+        f"/papers/{paper_id}/reanalyse",
+        data={"csrf_token": csrf_from(signed_in, f"/papers/{paper_id}")},
+        headers=headers,
+    )
+    assert 'id="spend-confirmation"' in asked.text
+
+    confirmed = confirm_dialog(signed_in, asked.text, htmx=True)
+
+    assert 'id="spend-confirmation"' not in confirmed.text
+    assert 'id="analysis-status"' in confirmed.text and "Analysis queued" in confirmed.text
+    with sessions() as session:
+        assert len(session.scalars(select(Job).where(Job.type == "analyse_paper")).all()) == 1

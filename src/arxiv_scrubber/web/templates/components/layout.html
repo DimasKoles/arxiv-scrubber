@@ -27,6 +27,7 @@
           <a href="/ask"{% if next_path.startswith("/ask") %} aria-current="page"{% endif %}>{{ _("Ask about papers") }}</a>
           <a href="/overview"{% if next_path == "/" or next_path.startswith("/overview") %} aria-current="page"{% endif %}>{{ _("Overview") }}</a>
           <a href="/analytics"{% if next_path.startswith("/analytics") %} aria-current="page"{% endif %}>{{ _("Analytics") }}</a>
+          <a href="/journal"{% if next_path.startswith("/journal") %} aria-current="page"{% endif %}>{{ _("Activity journal") }}</a>
         </div>
       </div>
       <details class="nav-group">

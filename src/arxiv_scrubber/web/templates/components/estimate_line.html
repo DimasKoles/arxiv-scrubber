@@ -1,0 +1,46 @@
+{#- Estimate next to a start button (SCR-04) and next to the next scheduled run (SCR-07). -#}
+{% from "components/banner.html" import banner %}
+{% macro estimate_slot(kind, query="", event="", ready="", vals="", include="") %}
+<div class="estimate-slot" data-estimate-slot hx-get="/estimates/{{ kind }}{{ query }}" hx-trigger="load{% if ready %}[{{ ready }}]{% endif %}{% if event %}, {{ event }} from:closest form delay:500ms{% endif %}" hx-swap="innerHTML"{% if vals %} hx-vals="{{ vals }}"{% endif %}{% if include %} hx-include="{{ include }}"{% endif %} role="status">{{ _("estimating…") }}</div>
+{% endmacro %}
+{% macro estimate_line(e) %}
+{% set budgets = {"daily": _("from the daily budget"), "question_limit": _("from the question limit"), "review_limit": _("from the initial review limit")} %}
+<div class="estimate-line" data-estimate-kind="{{ e.kind }}">
+  <p class="estimate-main">
+  {%- if e.units == 0 -%}
+    {{ _("no history yet") }}
+  {%- elif e.unit_name == "papers" -%}
+    {% trans count=e.units %}≈ {{ count }} paper{% pluralize %}≈ {{ count }} papers{% endtrans %}
+  {%- elif e.unit_name == "identifiers" -%}
+    {% trans count=e.units %}≈ {{ count }} identifier{% pluralize %}≈ {{ count }} identifiers{% endtrans %}
+  {%- elif e.unit_name == "drafts" -%}
+    {% trans count=e.units %}≈ {{ count }} draft{% pluralize %}≈ {{ count }} drafts{% endtrans %}
+  {%- else -%}
+    {% trans count=e.units %}≈ {{ count }} question{% pluralize %}≈ {{ count }} questions{% endtrans %}
+  {%- endif %}
+  {%- for use in e.uses %} · {% if use.backup %}{{ _("backup:") }} {% endif -%}
+    {% trans count=use.calls|round|int %}{{ count }} call{% pluralize %}{{ count }} calls{% endtrans %} {{ _("%(model)s via %(connection)s", model=use.model, connection=use.connection) -}}
+    {%- if use.counted %} ({% if use.quota_left is not none %}{% trans count=use.quota_left %}counts against its daily limit, {{ count }} left{% pluralize %}counts against its daily limit, {{ count }} left{% endtrans %}{% else %}{{ _("counts against its daily limit") }}{% endif %}){% endif -%}
+  {%- endfor %}
+  {%- if e.high_micros is none %} · {{ _("price not known yet") }}
+  {%- elif e.high_micros > 0 %} · {{ _("%(low)s–%(high)s USD", low=micros_to_usd(e.low_micros)|format_usd_number, high=micros_to_usd(e.high_micros)|format_usd_number) }}
+  {%- else %} · {{ _("no money") }}{% endif %}
+  </p>
+  <p class="estimate-source">
+  {%- if budgets.get(e.budget) %}{{ budgets[e.budget] }} · {% endif -%}
+  {%- if e.from_recent_announcements %}{{ _("estimate based on recent announcements") }}
+  {%- elif e.source == "history" %}{{ _("estimate from your recent actions") }}
+  {%- else %}{{ _("estimate from the price list") }}{% endif %}
+  </p>
+  {%- if e.kind == "digest_run" %}
+  <p class="estimate-note">{{ _("The scheduled run never asks for confirmation: the spending budget caps it.") }}</p>
+  {%- endif %}
+  {%- if e.shortfall %}
+    {%- if e.budget_left_micros is not none and e.high_micros is not none and e.high_micros > e.budget_left_micros %}
+      {{ banner("warning", _("Only %(left)s USD is left in this budget. The action will stop when it runs out; about %(share)s%% is likely to be done.", left=micros_to_usd(e.budget_left_micros)|format_usd_number, share=((e.likely_done_share or 0) * 100)|round|int)) }}
+    {%- else %}
+      {{ banner("warning", _("A daily limit may run out. The action will stop when it does; about %(share)s%% is likely to be done.", share=((e.likely_done_share or 0) * 100)|round|int)) }}
+    {%- endif %}
+  {%- endif %}
+</div>
+{% endmacro %}

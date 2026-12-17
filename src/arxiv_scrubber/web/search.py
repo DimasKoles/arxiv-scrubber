@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
@@ -14,13 +14,17 @@ from sqlalchemy.orm import Session
 from arxiv_scrubber.adapters.store.models import Paper, Screening, Search
 from arxiv_scrubber.domain.errors import InvalidPeriod, PeriodTooLong, SearchInvalid
 from arxiv_scrubber.domain.relevance import Relation, below_threshold_reason
+from arxiv_scrubber.services.actions import latest_action_id
+from arxiv_scrubber.services.estimates import estimate, recent_announcement_papers
 from arxiv_scrubber.services.ranking import shown_relevance
 from arxiv_scrubber.services.search import start_search
+from arxiv_scrubber.web.confirmation import confirmation_required
 from arxiv_scrubber.web.deps import get_session, require_researcher
 from arxiv_scrubber.web.groups import arrange, group_of
 from arxiv_scrubber.web.messages import render_message
 from arxiv_scrubber.web.model_notice import model_notice
 from arxiv_scrubber.web.revision import original_month, replaced_paper_ids
+from arxiv_scrubber.web.settings import load_settings
 from arxiv_scrubber.web.templating import render, translator
 
 router = APIRouter(dependencies=[Depends(require_researcher)])
@@ -92,6 +96,9 @@ def create_search(
     session: Annotated[Session, Depends(get_session)],
     period_start: Annotated[str, Form()] = "",
     period_end: Annotated[str, Form()] = "",
+    confirmed: Annotated[str, Form()] = "",
+    confirmed_upper: Annotated[str, Form()] = "",
+    confirmed_shortfall: Annotated[str, Form()] = "",
 ) -> Response:
     """Start a validated historical search and send the Researcher to its result."""
     values = {"period_start": period_start, "period_end": period_end}
@@ -104,6 +111,26 @@ def create_search(
             if _parse_date(value) is None
         }
         return _form_page(request, session, values, errors, status_code=422)
+    announcement_days = sum(
+        1 for offset in range((end - start).days + 1) if (start + timedelta(days=offset)).weekday() < 5
+    )
+    planned = estimate(
+        session,
+        "period_search",
+        now=datetime.now(UTC),
+        units=announcement_days * recent_announcement_papers(session),
+    )
+    if response := confirmation_required(
+        request,
+        planned,
+        load_settings(session),
+        "/search",
+        confirmed=confirmed,
+        confirmed_upper=confirmed_upper,
+        confirmed_shortfall=confirmed_shortfall,
+        fields={"period_start": period_start, "period_end": period_end},
+    ):
+        return response
     try:
         search = start_search(session, start, end, now=datetime.now(UTC))
     except PeriodTooLong as error:
@@ -190,7 +217,14 @@ def search_result(request: Request, search_id: int, session: Annotated[Session, 
         raise HTTPException(status_code=404)
     entries, budget_reached, running = _result_context(session, search)
     if request.headers.get("HX-Request"):
-        return render(request, "search_status.html", search=search, entries=entries, running=running)
+        return render(
+            request,
+            "search_status.html",
+            search=search,
+            entries=entries,
+            running=running,
+            action_id=latest_action_id(session, "period_search", "search", search.id),
+        )
     return render(
         request,
         "search_result.html",
@@ -199,4 +233,5 @@ def search_result(request: Request, search_id: int, session: Annotated[Session, 
         entries=entries,
         budget_reached=budget_reached,
         running=running,
+        action_id=latest_action_id(session, "period_search", "search", search.id),
     )

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/estimate_line.html" import estimate_slot, estimate_line with context %}
 {% from "components/empty_state.html" import empty_state %}
 {% from "components/field_help.html" import field_help %}
 {% from "status_labels.html" import status_label, job_label, role_label %}
@@ -27,7 +28,7 @@
   {% set reason = _("the model limit was reached") if group.reason == "limit_reached" else _("the subscription sign-in expired") %}
   <p>{% trans count=group.waiting|length, reason=reason, when=group.resumes_at|format_datetime("EEE, d MMMM, HH:mm") %}{{ count }} job paused: {{ reason }}; resumes {{ when }}.{% pluralize %}{{ count }} jobs paused: {{ reason }}; resumes {{ when }}.{% endtrans %}</p>
   {% if group.reason == "limit_reached" %}
-  <form method="post" action="/schedule/run-now"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">{{ _("Run now") }}</button></form>
+  <form method="post" action="/schedule/run-now"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">{{ estimate_slot("run_now") }}<button type="submit">{{ _("Run now") }}</button></form>
   {% else %}
   <p><a href="/connections">{{ _("Check the connections") }}</a></p>
   {% endif %}
@@ -40,6 +41,16 @@
 </section>
 {% endfor %}
 {% endif %}
+{% if active_jobs %}
+<section id="running">
+  <h2>{{ _("Running now") }}</h2>
+  <ul>
+  {% for line in active_jobs %}
+    <li>{{ job_label(line.job.type) }}{% if line.category %}: {{ line.category }}{% if line.announce_date %} {{ _("on %(date)s", date=line.announce_date|format_date) }}{% endif %}{% endif %} — {{ _("attempt %(attempt)s", attempt=line.job.attempts) }}, {{ line.elapsed|format_duration }}{% if line.papers is not none %}, {% trans count=line.papers %}{{ count }} paper{% pluralize %}{{ count }} papers{% endtrans %}{% endif %}{% if line.connection %} — {{ line.connection }} · {{ line.model }}{% endif %}{% if line.spent_micros %} — {{ _("spent %(amount)s USD today", amount=(line.spent_micros / 1000000)|format_usd_number) }}{% endif %}{% if line.interrupted %} — {{ _("seems interrupted; will continue at %(when)s", when=retry_time(line.job)) }}{% endif %}</li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
 {% if switches %}
 <section>
   <div class="field-heading"><h2>{{ _("Switched connections today") }}</h2>{{ field_help("role_switches", _("Switched connections today")) }}</div>
@@ -50,6 +61,7 @@
 </section>
 {% endif %}
 <p>{{ _("Next run: %(when)s", when=next_run) }}</p>
+{{ estimate_line(next_run_estimate) }}
 {% for line in late_runs %}
 <p>{{ _("Ran late: %(details)s", details=line) }}</p>
 {% endfor %}

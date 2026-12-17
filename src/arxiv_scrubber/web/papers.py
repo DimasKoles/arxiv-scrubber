@@ -6,8 +6,9 @@ import json
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Annotated
+from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -24,6 +25,11 @@ from arxiv_scrubber.adapters.store.models import (
     Verdict,
 )
 from arxiv_scrubber.domain.relevance import Relation, below_threshold_reason
+from arxiv_scrubber.services.actions import action_context, latest_action_id, open_action
+from arxiv_scrubber.services.estimates import estimate
+from arxiv_scrubber.services.journal import format_amount
+from arxiv_scrubber.services.provenance import Analysed, Cost, Provenance, provenance
+from arxiv_scrubber.web.confirmation import confirmation_required
 from arxiv_scrubber.web.deps import get_session, require_researcher
 from arxiv_scrubber.web.settings import load_settings
 from arxiv_scrubber.web.templating import render
@@ -65,6 +71,8 @@ class PaperVerdict:
     paper_version: int
     stale_reason: str | None
     mark: str | None = None
+    model: str | None = None
+    made_at: str | None = None
 
 
 def _display_items(value: str) -> tuple[str, ...]:
@@ -112,7 +120,81 @@ def _stale_label(value: str | None) -> str | None:
     return {"new_version": "new paper version", "claim_changed": "claim changed"}.get(value, value)
 
 
-def _verdicts(session: Session, paper_id: int) -> list[PaperVerdict]:
+@dataclass(frozen=True)
+class RunView:
+    at: str
+    model: str | None
+    connection: str | None
+    text_source: str | None
+    version: int | None
+    cost: str | None
+
+
+@dataclass(frozen=True)
+class ProvenanceView:
+    judged: RunView | None
+    analysed: RunView | None
+    analysis_unrecorded: bool
+    earlier: tuple[RunView, ...]
+    spent: str | None
+    shared: str | None
+    batch_size: int | None
+    batches: int
+    quota_calls: int
+    journal_url: str
+
+
+def _local(value: str, zone: ZoneInfo) -> str:
+    moment = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).astimezone(zone)
+    return f"{moment:%Y-%m-%d %H:%M} {moment.tzname()}"
+
+
+def _run_view(run: Analysed, zone: ZoneInfo) -> RunView:
+    cost = run.cost
+    return RunView(
+        at=_local(run.at, zone),
+        model=run.model,
+        connection=run.connection_label,
+        text_source=run.text_source,
+        version=run.version,
+        cost=format_amount(cost.money_micros) if cost is not None and cost.money_micros else None,
+    )
+
+
+def _spent(cost: Cost) -> tuple[str | None, str | None]:
+    if not cost.calls or cost.calls == cost.quota_calls:
+        return None, None
+    return format_amount(cost.money_micros), format_amount(cost.shared_micros) if cost.shared_micros else None
+
+
+def _provenance_view(report: Provenance, paper_id: int, zone: ZoneInfo) -> ProvenanceView:
+    judged = report.judged
+    spent, shared = _spent(report.cost)
+    sizes = report.cost.batch_sizes
+    return ProvenanceView(
+        judged=RunView(
+            _local(judged.at, zone),
+            judged.model,
+            judged.connection_label,
+            "full_text" if judged.full_text_read else "abstract",
+            None,
+            None,
+        )
+        if judged is not None
+        else None,
+        analysed=_run_view(report.analysed, zone) if report.analysed is not None else None,
+        analysis_unrecorded=report.analysis_unrecorded,
+        earlier=tuple(_run_view(run, zone) for run in report.earlier),
+        spent=spent,
+        shared=shared,
+        batch_size=sizes[-1] if sizes else None,
+        batches=len(sizes),
+        quota_calls=report.cost.quota_calls,
+        journal_url=f"/journal?paper={paper_id}",
+    )
+
+
+def _verdicts(session: Session, paper_id: int, zone: ZoneInfo) -> list[PaperVerdict]:
     rows = session.execute(
         select(Verdict, Claim, PaperVersion, Feedback.mark)
         .join(Claim, Claim.id == Verdict.claim_id)
@@ -133,6 +215,8 @@ def _verdicts(session: Session, paper_id: int) -> list[PaperVerdict]:
             paper_version=version.version,
             stale_reason=_stale_label(verdict.stale_reason),
             mark=mark,
+            model=verdict.model,
+            made_at=_local(verdict.created_at, zone),
         )
         for verdict, claim, version, mark in rows
     ]
@@ -159,6 +243,7 @@ def _context(session: Session, paper_id: int) -> dict[str, object]:
         session.get(Announcement, screening.announcement_id) if screening and screening.announcement_id else None
     )
     settings = load_settings(session)
+    zone = ZoneInfo(settings.time_zone)
     status = screening.status if screening is not None else None
     threshold_reason = None
     if screening and screening.grp == "none" and screening.relation is not None:
@@ -197,8 +282,10 @@ def _context(session: Session, paper_id: int) -> dict[str, object]:
             screening_status=status,
             failure_reason=screening.failure_reason if screening is not None else None,
         ),
-        "verdicts": _verdicts(session, paper.id),
+        "verdicts": _verdicts(session, paper.id, zone),
+        "provenance": _provenance_view(provenance(session, paper.id), paper.id, zone),
         "analysis_running": _active_job(session, version.id, settings.profile_revision) is not None,
+        "action_id": latest_action_id(session, "analyse_now", "paper", paper.id),
     }
 
 
@@ -212,23 +299,54 @@ def paper_page(request: Request, paper_id: int, session: Annotated[Session, Depe
 
 
 @router.post("/papers/{paper_id}/reanalyse")
-def reanalyse(request: Request, paper_id: int, session: Annotated[Session, Depends(get_session)]) -> Response:
+def reanalyse(
+    request: Request,
+    paper_id: int,
+    session: Annotated[Session, Depends(get_session)],
+    confirmed: Annotated[str, Form()] = "",
+    confirmed_upper: Annotated[str, Form()] = "",
+    confirmed_shortfall: Annotated[str, Form()] = "",
+) -> Response:
     """Queue exactly one current-version deep-analysis job for the active profile revision."""
     paper = session.get(Paper, paper_id)
     if paper is None:
         raise HTTPException(status_code=404)
     version = _latest_version(session, paper)
     settings = load_settings(session)
+    planned = estimate(session, "analyse_now", now=datetime.now(UTC))
+    if response := confirmation_required(
+        request,
+        planned,
+        settings,
+        f"/papers/{paper_id}/reanalyse",
+        confirmed=confirmed,
+        confirmed_upper=confirmed_upper,
+        confirmed_shortfall=confirmed_shortfall,
+    ):
+        return response
     screening = _screening(session, paper.id)
-    job = enqueue(
-        session,
-        "analyse_paper",
-        {"paper_version_id": version.id, "screening_id": screening.id if screening is not None else None},
-        idempotency_key=f"analyse:{version.id}:{settings.profile_revision}",
-        run_at=datetime.now(UTC),
-    )
+    active = _active_job(session, version.id, settings.profile_revision)
+    if active is None:
+        action = open_action(session, "analyse_now", "button", ("paper", paper.id))
+        with action_context(action.id):
+            job = enqueue(
+                session,
+                "analyse_paper",
+                {"paper_version_id": version.id, "screening_id": screening.id if screening is not None else None},
+                idempotency_key=f"analyse:{version.id}:{settings.profile_revision}",
+                run_at=datetime.now(UTC),
+            )
+    else:
+        job = None
     if job is not None and screening is not None:
         screening.status = "analysis_queued"
         screening.updated_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     session.commit()
-    return render(request, "analysis_status.html", paper_id=paper.id, queued=job is not None, running=True)
+    return render(
+        request,
+        "analysis_status.html",
+        paper_id=paper.id,
+        queued=job is not None,
+        running=True,
+        action_id=latest_action_id(session, "analyse_now", "paper", paper.id),
+    )

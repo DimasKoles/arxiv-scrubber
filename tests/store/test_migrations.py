@@ -49,6 +49,7 @@ REGULAR_TABLES = {
     "draft_consents",
     "role_backups",
     "role_switches",
+    "provider_prices",
 }
 VECTOR_TABLES = {"vec_profile_items", "vec_papers"}
 
@@ -805,3 +806,119 @@ def test_paper_questions_migration_caps_backfill_at_default_for_large_budgets(tm
 
     with sqlite3.connect(tmp_path / DATABASE_FILENAME) as connection:
         assert connection.execute("SELECT question_limit_micros FROM settings").fetchone() == (200000,)
+
+
+def test_connection_test_stage_and_review_error_detail_migrations_round_trip_keeping_probe_spend(
+    tmp_path: Path,
+) -> None:
+    """0022 adds the probe stage and model column; downgrading keeps the probes' cost as extract spend."""
+    config = _alembic_config(AppConfig(data_dir=tmp_path))
+    command.upgrade(config, "head")
+    database_path = tmp_path / DATABASE_FILENAME
+    with sqlite3.connect(database_path) as connection:
+        assert "error_detail" in {column[1] for column in connection.execute("PRAGMA table_info(reviews)")}
+        assert "test_model" in {column[1] for column in connection.execute("PRAGMA table_info(ai_connections)")}
+        connection.execute(
+            "INSERT INTO spend_entries (day, stage, model, reserved_micros, actual_micros, status, created_at) "
+            "VALUES ('2026-01-01', 'connection_test', 'm', 10, 7, 'settled', 'now')"
+        )
+
+    command.downgrade(config, "0021")
+    with sqlite3.connect(database_path) as connection:
+        assert "error_detail" not in {column[1] for column in connection.execute("PRAGMA table_info(reviews)")}
+        assert "test_model" not in {column[1] for column in connection.execute("PRAGMA table_info(ai_connections)")}
+        assert connection.execute("SELECT stage, actual_micros FROM spend_entries").fetchall() == [("extract", 7)]
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "INSERT INTO spend_entries (day, stage, model, reserved_micros, status, created_at) "
+                "VALUES ('2026-01-01', 'connection_test', 'm', 1, 'reserved', 'now')"
+            )
+
+    command.upgrade(config, "head")
+
+
+def test_run_transparency_migration_round_trips_a_populated_0023_database(tmp_path: Path) -> None:
+    """0024 keeps existing rows while its attribution columns stay null for legacy spend."""
+    config = _alembic_config(AppConfig(data_dir=tmp_path))
+    command.upgrade(config, "0023")
+    database_path = tmp_path / DATABASE_FILENAME
+    with sqlite3.connect(database_path) as connection:
+        connection.executescript(
+            """
+            INSERT INTO settings (id, daily_budget_micros, top_n, analysis_threshold, embedding_model,
+                profile_revision, updated_at) VALUES (1, 100000, 40, 70, 'embed', 0, 'now');
+            INSERT INTO papers (arxiv_id, latest_version, title, abstract, authors, categories, created_at, updated_at)
+            VALUES ('2601.00001', 1, 'title', 'abstract', '[]', '[]', 'now', 'now');
+            INSERT INTO paper_versions (paper_id, version, created_at) VALUES (1, 1, 'now');
+            INSERT INTO jobs (type, payload, status, attempts, max_attempts, next_run_at, created_at)
+            VALUES ('screen', '{}', 'queued', 0, 1, 'now', 'now');
+            INSERT INTO spend_entries (day, stage, job_id, model, reserved_micros, status, created_at)
+            VALUES ('2026-01-01', 'extract', 1, 'm', 10, 'reserved', 'now');
+            """
+        )
+
+    command.upgrade(config, "0024")
+    with sqlite3.connect(database_path) as connection:
+        assert connection.execute("SELECT action_id FROM spend_entries").fetchall() == [(None,)]
+        assert connection.execute("SELECT action_id FROM jobs").fetchall() == [(None,)]
+        assert {"actions", "job_events", "call_papers", "analysis_runs"} <= _table_names(database_path)
+        assert "confirm_threshold_micros" in {column[1] for column in connection.execute("PRAGMA table_info(settings)")}
+
+    command.downgrade(config, "0023")
+    with sqlite3.connect(database_path) as connection:
+        assert connection.execute("SELECT id, stage, job_id FROM spend_entries").fetchall() == [(1, "extract", 1)]
+        assert connection.execute("SELECT id, type FROM jobs").fetchall() == [(1, "screen")]
+        assert not {"actions", "job_events", "call_papers", "analysis_runs"} & _table_names(database_path)
+        assert "action_id" not in {column[1] for column in connection.execute("PRAGMA table_info(spend_entries)")}
+
+
+def test_cost_source_and_unit_count_migration_round_trip(tmp_path: Path) -> None:
+    """0025 adds validated cost provenance and action unit counts."""
+    config = _alembic_config(AppConfig(data_dir=tmp_path))
+    command.upgrade(config, "0024")
+    database_path = tmp_path / DATABASE_FILENAME
+
+    command.upgrade(config, "head")
+    with sqlite3.connect(database_path) as connection:
+        connection.execute(
+            "INSERT INTO actions (kind, trigger, started_at, unit_count) VALUES ('analyse_now', 'button', 'now', 1)"
+        )
+        connection.execute(
+            "INSERT INTO spend_entries (day, stage, model, reserved_micros, status, created_at, cost_source) "
+            "VALUES ('2026-01-01', 'extract', 'm', 10, 'settled', 'now', 'reported')"
+        )
+        connection.execute(
+            "INSERT INTO spend_entries (day, stage, model, reserved_micros, status, created_at, cost_source) "
+            "VALUES ('2026-01-01', 'extract', 'm', 10, 'settled', 'now', 'estimate')"
+        )
+        connection.execute(
+            "INSERT INTO spend_entries (day, stage, model, reserved_micros, status, created_at) "
+            "VALUES ('2026-01-01', 'extract', 'm', 10, 'reserved', 'now')"
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute("UPDATE actions SET unit_count = -1")
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute("UPDATE spend_entries SET cost_source = 'inferred'")
+
+    command.downgrade(config, "0024")
+    with sqlite3.connect(database_path) as connection:
+        assert "unit_count" not in {column[1] for column in connection.execute("PRAGMA table_info(actions)")}
+        assert "cost_source" not in {column[1] for column in connection.execute("PRAGMA table_info(spend_entries)")}
+
+
+def test_provider_prices_migration_round_trip(tmp_path: Path) -> None:
+    """0026 shares decimal provider price lists across processes."""
+    config = _alembic_config(AppConfig(data_dir=tmp_path))
+    command.upgrade(config, "0025")
+    database_path = tmp_path / DATABASE_FILENAME
+
+    command.upgrade(config, "head")
+    with sqlite3.connect(database_path) as connection:
+        connection.execute(
+            "INSERT INTO provider_prices (base_url, prices, fetched_at) "
+            "VALUES ('https://provider.test/v1', '{\"model\":[\"0.1\",\"0.2\"]}', '2026-12-17T00:00:00Z')"
+        )
+        assert connection.execute("SELECT base_url FROM provider_prices").fetchone() == ("https://provider.test/v1",)
+
+    command.downgrade(config, "0025")
+    assert "provider_prices" not in _table_names(database_path)

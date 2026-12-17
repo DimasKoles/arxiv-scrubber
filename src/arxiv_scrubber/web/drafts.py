@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from arxiv_scrubber.adapters.store.models import Draft, Proposal, Researcher, Setting
 from arxiv_scrubber.config import AppConfig
 from arxiv_scrubber.domain.errors import ClaimInvalid, DraftInvalid, ProfileInvalid
+from arxiv_scrubber.services.actions import latest_action_id
 from arxiv_scrubber.services.claims import DISCLOSURE_MESSAGE
 from arxiv_scrubber.services.drafts import (
     ConsentTarget,
@@ -25,10 +26,13 @@ from arxiv_scrubber.services.drafts import (
     give_consent,
     save_upload,
 )
+from arxiv_scrubber.services.estimates import estimate
 from arxiv_scrubber.services.profile import METHODS_DISCLOSURE_MESSAGE
+from arxiv_scrubber.web.confirmation import confirmation_required
 from arxiv_scrubber.web.deps import get_config, get_session, method_edits, require_researcher
 from arxiv_scrubber.web.messages import render_message
 from arxiv_scrubber.web.model_notice import model_notice
+from arxiv_scrubber.web.settings import load_settings
 from arxiv_scrubber.web.templating import render, translator
 
 router = APIRouter(dependencies=[Depends(require_researcher)])
@@ -82,6 +86,7 @@ def _detail_context(request: Request, session: Session, draft: Draft) -> dict[st
     researcher = session.get(Researcher, 1)
     return {
         "draft": draft,
+        "action_id": latest_action_id(session, "draft_extraction", "draft", draft.id),
         "proposals": proposals,
         "running": draft.status in _RUNNING,
         "provider": _provider(session),
@@ -166,6 +171,9 @@ def consent_page(
     draft_id: int,
     session: Annotated[Session, Depends(get_session)],
     confirm: Annotated[str, Form()] = "",
+    confirmed: Annotated[str, Form()] = "",
+    confirmed_upper: Annotated[str, Form()] = "",
+    confirmed_shortfall: Annotated[str, Form()] = "",
 ) -> Response:
     """Record consent to send this draft to the provider and queue extraction."""
     draft = _get_draft(session, draft_id)
@@ -177,6 +185,18 @@ def consent_page(
             status_code=422,
             errors={"consent": translator(request).gettext("Confirm to send this draft.")},
         )
+    planned = estimate(session, "draft_extraction", now=datetime.now(UTC))
+    if response := confirmation_required(
+        request,
+        planned,
+        load_settings(session),
+        f"/drafts/{draft_id}/consent",
+        confirmed=confirmed,
+        confirmed_upper=confirmed_upper,
+        confirmed_shortfall=confirmed_shortfall,
+        fields={"confirm": confirm},
+    ):
+        return response
     give_consent(session, draft_id, now=datetime.now(UTC))
     session.commit()
     return RedirectResponse(f"/drafts/{draft_id}", status_code=303)

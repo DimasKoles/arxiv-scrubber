@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 from babel.dates import format_date
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from arxiv_scrubber.adapters.store.models import (
@@ -79,6 +79,13 @@ class PausedDigest:
     resumes_at: datetime
 
 
+@dataclass(frozen=True)
+class ProcessingAnnouncement:
+    category: str
+    judged: int
+    total: int
+
+
 def _status_label(status: str) -> str | None:
     return {
         "ranked_only_budget": "ranked only — budget reached",
@@ -113,7 +120,7 @@ def _below_threshold_reason(screening: Screening, category: str, method_categori
     return reason.value if reason is not None else None
 
 
-def _entries(session: Session, announce_date: str) -> list[DigestEntry]:
+def _entries(session: Session, announce_date: str, ready_ids: list[int] | None = None) -> list[DigestEntry]:
     """Load all digest rows in one joined query and choose one row for duplicate papers."""
     rows = session.execute(
         select(
@@ -143,6 +150,8 @@ def _entries(session: Session, announce_date: str) -> list[DigestEntry]:
         .outerjoin(Claim, Claim.id == Verdict.claim_id)
         .where(Announcement.announce_date == announce_date)
     ).all()
+    if ready_ids is not None:
+        rows = [row for row in rows if row[0].announcement_id in ready_ids]
     by_paper: dict[int, tuple[Screening, Paper, str | None, int, str | None, str]] = {}
     verdicts: dict[tuple[int, int], list[DigestVerdict]] = {}
     for screening, paper, category, mark, kind, verdict_id, label, claim_number, claim_text in rows:
@@ -277,6 +286,29 @@ def _state(announcements: list[Announcement], paused: PausedDigest | None) -> st
     return "ready"
 
 
+def _processing_announcements(session: Session, announcements: list[Announcement]) -> list[ProcessingAnnouncement]:
+    """Return per-category judging progress for announcements that are still being processed."""
+    return [
+        ProcessingAnnouncement(
+            category=announcement.category,
+            judged=session.scalar(
+                select(func.count())
+                .select_from(Screening)
+                .where(Screening.announcement_id == announcement.id, Screening.score.is_not(None))
+            )
+            or 0,
+            total=session.scalar(
+                select(func.count())
+                .select_from(AnnouncementPaper)
+                .where(AnnouncementPaper.announcement_id == announcement.id)
+            )
+            or 0,
+        )
+        for announcement in announcements
+        if announcement.status in {"pending", "processing"}
+    ]
+
+
 def _context(
     session: Session,
     announce_date: str,
@@ -295,9 +327,10 @@ def _context(
     initial_state = _state(announcements, None)
     paused = _paused_digest(session, announcements) if initial_state == "processing" else None
     state = _state(announcements, paused)
-    entries = (
-        _sorted_entries(_filtered_entries(_entries(session, announce_date), verdict), sort) if state == "ready" else []
-    )
+    ready_ids = [announcement.id for announcement in announcements if announcement.status == "ready"]
+    entries = []
+    if ready_ids:
+        entries = _sorted_entries(_filtered_entries(_entries(session, announce_date, ready_ids), verdict), sort)
     precision_has_data = has_top_ten_precision_data(session, now=datetime.now(UTC))
     index = dates.index(announce_date) if announce_date in dates else -1
 
@@ -313,6 +346,8 @@ def _context(
         "next_date_label": display_date(dates[index + 1], "d MMMM") if 0 <= index < len(dates) - 1 else None,
         "today_date": researcher_today("UTC").isoformat(),
         "state": state,
+        "processing_announcements": _processing_announcements(session, announcements),
+        "has_ready_categories": bool(ready_ids),
         "paused": paused,
         "limit_pauses": limit_pauses(session) if paused is not None else [],
         "entries": entries,

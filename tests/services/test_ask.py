@@ -195,6 +195,12 @@ def test_russian_question_translates_before_retrieval_and_spends_twice(tmp_path:
     assert len(llm.calls) == 2
     assert len(entries) == 2 and all(entry.stage == "answer" for entry in entries)
     assert "Какие статьи" in str(llm.calls[1]["user"])
+    assert result.retrieval_query == english
+    assert result.provenance.model == "answer-model"
+    assert result.provenance.calls == 2
+    assert result.provenance.input_tokens == 2
+    assert result.provenance.output_tokens == 2
+    assert result.provenance.cost_micros == 20
 
 
 def test_translation_failure_falls_back_to_original_question(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -224,3 +230,27 @@ def test_english_question_skips_translation(tmp_path: Path, monkeypatch) -> None
 
     assert isinstance(result, Answer)
     assert len(llm.calls) == 1
+
+
+class _Estimator:
+    def __init__(self) -> None:
+        self.calls: list[tuple[int, int]] = []
+
+    def estimate_micros(self, *, model: str, prompt_chars: int, max_tokens: int) -> int | None:
+        self.calls.append((prompt_chars, max_tokens))
+        return prompt_chars + max_tokens
+
+
+def test_question_estimate_covers_thirty_abstracts_and_the_translation_call(tmp_path: Path) -> None:
+    sessions = _sessions(tmp_path)
+    with _tx(sessions) as session:
+        _add_papers(session)
+        english, russian = _Estimator(), _Estimator()
+        plain = ask_module.estimate_question_micros(session, english, "m", "en")
+        translated = ask_module.estimate_question_micros(session, russian, "m", "ru")
+
+    assert len(english.calls) == 1 and len(russian.calls) == 2
+    prompt_chars, max_tokens = english.calls[0]
+    assert max_tokens == ask_module._MAX_TOKENS and prompt_chars > 30 * len(f"Paper 1. {QUOTE}")
+    assert russian.calls[1][1] == ask_module._TRANSLATION_MAX_TOKENS
+    assert plain is not None and translated is not None and translated > plain

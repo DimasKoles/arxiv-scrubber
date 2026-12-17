@@ -26,6 +26,7 @@ from arxiv_scrubber.adapters.store.models import (
 from arxiv_scrubber.domain.errors import SearchInvalid
 from arxiv_scrubber.domain.messages import Message
 from arxiv_scrubber.domain.search import validate_period
+from arxiv_scrubber.services.actions import action_context, current_action, open_action, set_unit_count
 
 _PERIOD_ATTEMPTS = 3
 
@@ -60,8 +61,11 @@ def start_search(session: Session, start: date, end: date, *, now: datetime) -> 
     )
     session.add(search)
     session.flush()
-    job = enqueue(session, "search", {"search_id": search.id}, idempotency_key=key, run_at=now)
+    action = open_action(session, "period_search", "button", ("search", search.id), now=now)
+    with action_context(action.id):
+        job = enqueue(session, "search", {"search_id": search.id}, idempotency_key=key, run_at=now)
     if job is None:
+        session.delete(action)
         session.delete(search)
         session.flush()
         active = session.scalar(select(Job).where(Job.idempotency_key == key, Job.status.in_(("queued", "running"))))
@@ -90,6 +94,7 @@ def run_search(session: Session, search_id: int, *, source: ArxivSource, now: da
         except ArxivUnavailable as error:
             search.status, search.last_error, search.finished_at = "failed", str(error), _iso(now)
             break
+    set_unit_count(session, current_action.get(), len(paper_ids))
     enqueue(
         session,
         "screen",

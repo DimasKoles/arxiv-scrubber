@@ -10,7 +10,12 @@ import pytest
 from pydantic import BaseModel
 
 from arxiv_scrubber.adapters.llm import client as client_module
-from arxiv_scrubber.adapters.llm.client import ModelOutputInvalid, OpenAICompatibleChat, ProviderUnavailable
+from arxiv_scrubber.adapters.llm.client import (
+    ModelOutputInvalid,
+    OpenAICompatibleChat,
+    ProviderUnavailable,
+    set_price_writer,
+)
 
 
 class Reply(BaseModel):
@@ -274,6 +279,26 @@ def test_price_list_is_shared_across_clients_for_24_hours() -> None:
     assert _client(transport).estimate_micros(model="model", prompt_chars=16, max_tokens=10) == 24
     assert model_requests == 1
     assert all("api-key-that-must-not-leak" not in key for key in client_module._PRICE_CACHES)
+
+
+def test_loading_a_price_list_calls_the_injected_persistence_callback() -> None:
+    saved: list[tuple[str, dict[str, object]]] = []
+    set_price_writer(lambda base_url, prices: saved.append((base_url, prices)))
+
+    assert (
+        _client(
+            httpx.MockTransport(
+                lambda _: httpx.Response(
+                    200, json={"data": [{"id": "model", "pricing": {"prompt": "0.000001", "completion": "0.000002"}}]}
+                )
+            )
+        ).estimate_micros(model="model", prompt_chars=4, max_tokens=1)
+        == 3
+    )
+
+    assert saved == [
+        ("https://provider.test/v1", {"model": (client_module.Decimal("0.000001"), client_module.Decimal("0.000002"))})
+    ]
 
 
 def test_price_list_is_reloaded_after_24_hours(monkeypatch: pytest.MonkeyPatch) -> None:

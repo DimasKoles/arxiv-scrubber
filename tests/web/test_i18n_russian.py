@@ -10,13 +10,16 @@ from babel.messages.mofile import write_mo
 from babel.messages.pofile import read_po
 from babel.support import Translations
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session, sessionmaker
 
 from arxiv_scrubber.web import templating
 from scripts.i18n import LOCALES
+from tests.web.test_journal import PERIOD, _seed
 
 _NEUTRAL = frozenset(
     {
         "pdf",
+        "%(amount)s USD",
         "arXiv:%(id)s",
         "arXiv:%(id)sv%(version)s",
         "arXiv: %(arxiv)s",
@@ -26,7 +29,18 @@ _NEUTRAL = frozenset(
         "Русский",
     }
 )
-_PAGES = ["/", "/profile", "/claims", "/imports/new", "/drafts", "/feedback", "/settings", "/schedule", "/status"]
+_PAGES = [
+    "/",
+    "/profile",
+    "/claims",
+    "/imports/new",
+    "/drafts",
+    "/feedback",
+    "/settings",
+    "/schedule",
+    "/status",
+    "/journal",
+]
 
 
 @pytest.fixture(scope="module")
@@ -111,3 +125,17 @@ def test_a_text_without_translation_shows_english_not_an_identifier(russian: Pat
     assert (
         translations.gettext("A text added after the catalog was built") == "A text added after the catalog was built"
     )
+
+
+def test_journal_page_and_export_render_in_russian_with_one_amount_format(
+    signed_in: TestClient, sessions: sessionmaker[Session], recorded: list[str]
+) -> None:
+    _seed(sessions)
+    cookies = {"lang": "ru"}
+
+    page = signed_in.get(f"/journal?{PERIOD}", cookies=cookies)
+    export = signed_in.get(f"/journal/export?{PERIOD}", cookies=cookies)
+
+    assert "0,0021 USD" in page.text and "0.0021" not in page.text
+    assert "0,0021 USD" in export.text
+    assert recorded == []
